@@ -18,6 +18,8 @@ jobs:
       VERSION: 2.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, so the release notes can list what changed
 
       # ---------------------------------------------------------------- clip firmware
       - name: Install the Arduino tools
@@ -85,13 +87,32 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
 
       # ---------------------------------------------------------------- publish
+      - name: Write the release notes (what changed since the last release)
+        run: |
+          PREV=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          {
+            echo "## What changed"
+            echo
+            if [ -n "$PREV" ]; then
+              git log --no-merges --format='- **%s**%n%n%b' "$PREV"..HEAD | sed '/^Co-Authored-By/d'
+              echo
+              echo "Compared with $PREV: https://github.com/${{ github.repository }}/compare/$PREV...v$VERSION"
+            else
+              echo "- First release"
+            fi
+            echo
+            echo "## Install"
+            echo
+            echo "- **Phone:** in the app, Clip tab → Check for updates → Update app. Or download KotobaLens.apk below and open it."
+            echo "- **Clip, first time:** install firmware-full.bin with the web installer (guide Step 5)."
+            echo "- **Clip, later:** the app's Clip tab → Update clip. To go back, Clip tab → Older versions."
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: Kotoba Lens ${{ env.VERSION }}
-          body: |
-            **Phone:** download KotobaLens.apk and open it (or use the app's Clip tab → Check for updates).
-            **Clip, first time:** flash firmware-full.bin with the web flasher (see the guide).
-            **Clip, later:** the app's Clip tab → Update clip (uses firmware-ota.bin).
+          body_path: release-notes.md
           files: out/*

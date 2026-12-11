@@ -35,7 +35,13 @@ class Updater(private val ctx: Context) {
     private val settings = Settings.get(ctx)
 
     class Asset(val name: String, val apiUrl: String, val size: Long)
-    class Release(val tag: String, val version: String, val assets: List<Asset>) {
+    class Release(
+        val tag: String,
+        val version: String,
+        val assets: List<Asset>,
+        val notes: String = "",      // "What changed", from the release page
+        val date: String = "",       // yyyy-mm-dd
+    ) {
         fun asset(name: String) = assets.firstOrNull { it.name == name }
     }
 
@@ -69,23 +75,42 @@ class Updater(private val ctx: Context) {
         return c
     }
 
+    private fun parseRelease(o: JSONObject): Release {
+        val arr = o.getJSONArray("assets")
+        val assets = (0 until arr.length()).map {
+            val a = arr.getJSONObject(it)
+            Asset(a.getString("name"), a.getString("url"), a.optLong("size"))
+        }
+        val tag = o.getString("tag_name")
+        // Keep only the "What changed" part of the release notes
+        val body = o.optString("body").substringBefore("## Install").removePrefix("## What changed").trim()
+        return Release(tag, tag.removePrefix("v"), assets, body, o.optString("published_at").take(10))
+    }
+
+    private fun repoOrError(): String {
+        val repo = settings.githubRepo
+        require(repo.contains('/')) { "Enter your GitHub repository in Settings (like yourname/kotoba-lens)" }
+        return repo
+    }
+
     /** Reads the newest release of your repository. */
     suspend fun latest(): Result<Release> = withContext(Dispatchers.IO) {
         runCatching {
-            val repo = settings.githubRepo
-            require(repo.contains('/')) { "Enter your GitHub repository in Settings (like yourname/kotoba-lens)" }
-            val c = open("https://api.github.com/repos/$repo/releases/latest", "application/vnd.github+json")
+            val c = open("https://api.github.com/repos/${repoOrError()}/releases/latest", "application/vnd.github+json")
             val code = c.responseCode
             if (code == 404) error("No release found. Has the GitHub build finished? (Private repo? Add a token.)")
             if (code != 200) error("GitHub answered $code")
-            val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            val arr = o.getJSONArray("assets")
-            val assets = (0 until arr.length()).map {
-                val a = arr.getJSONObject(it)
-                Asset(a.getString("name"), a.getString("url"), a.optLong("size"))
-            }
-            val tag = o.getString("tag_name")
-            Release(tag, tag.removePrefix("v"), assets)
+            parseRelease(JSONObject(c.inputStream.bufferedReader().use { it.readText() }))
+        }
+    }
+
+    /** The most recent releases, newest first, so you can go back to an earlier version of the clip's firmware. */
+    suspend fun recent(count: Int = 15): Result<List<Release>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = open("https://api.github.com/repos/${repoOrError()}/releases?per_page=$count", "application/vnd.github+json")
+            if (c.responseCode != 200) error("GitHub answered ${c.responseCode}")
+            val arr = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+            (0 until arr.length()).map { parseRelease(arr.getJSONObject(it)) }
         }
     }
 

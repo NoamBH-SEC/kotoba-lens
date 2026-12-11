@@ -530,6 +530,7 @@ fun ClipScreen() {
     val mic by AppState.clipHasMic.collectAsState()
     val progress by AppState.update.collectAsState()
     var release by remember { mutableStateOf<Updater.Release?>(null) }
+    var older by remember { mutableStateOf<List<Updater.Release>>(emptyList()) }
     var offlineStatus by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val appVersion = remember {
@@ -581,7 +582,33 @@ fun ClipScreen() {
             }
             Hint("Keep the clip charged and near the phone while it updates (about a minute).")
         }
+        release?.let { r -> if (r.notes.isNotBlank()) Text("What's new in ${r.version}:\n" + r.notes.take(600), style = MaterialTheme.typography.bodySmall) }
         if (progress.isNotEmpty()) Text(progress, modifier = Modifier.padding(vertical = 6.dp))
+
+        Title("Older versions")
+        Hint("Every build is kept on GitHub. If a new version of the clip's firmware doesn't work as expected, " +
+            "put an earlier one back on the clip here. The app itself can't go back this way (Android blocks " +
+            "installing an older app over a newer one): ask Claude to undo the change instead, which makes a " +
+            "new build with the old behaviour.")
+        OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
+            scope.launch {
+                svc.updater.recent().onSuccess { older = it }.onFailure { AppState.update.value = it.message ?: "Couldn't load" }
+            }
+        }) { Text("Show older versions") }
+        for (r in older) {
+            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(r.version + (if (r.version == fw) "  (on the clip now)" else "") + "  ·  " + r.date, fontWeight = FontWeight.Bold)
+                    if (r.notes.isNotBlank()) Hint(r.notes.take(400))
+                    OutlinedButton(onClick = {
+                        val svc = service() ?: return@OutlinedButton
+                        val b = svc.ble ?: return@OutlinedButton
+                        svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
+                    }, enabled = conn == Conn.READY && r.version != fw) { Text("Put this version on the clip") }
+                }
+            }
+        }
 
         Title("Offline AI")
         Hint("Uses Gemini Nano, built into your Galaxy S25+. No internet or SD card needed, but Android only " +
