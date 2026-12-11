@@ -26,7 +26,6 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 #include "esp_ota_ops.h"
-#include "mbedtls/sha256.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -499,7 +498,7 @@ void otaReset() {
 void otaFinish() {
   if (otaReceived != otaSize) { sendOtaAck(otaReceived, OTA_RESEND); return; }
   uint8_t sha[32];
-  mbedtls_sha256(otaBuf, otaSize, sha, 0);
+  sha256(otaBuf, otaSize, sha);
   if (memcmp(sha, otaSha, 32) != 0) {
     sendOtaAck(otaReceived, OTA_BAD_CHECKSUM);
     sendLog("Update rejected: checksum does not match");
