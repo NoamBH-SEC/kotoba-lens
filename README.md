@@ -1,26 +1,48 @@
 # Kotoba Lens
 
-A small camera clip and an Android app. The clip sees what you see and the app talks about it in simple, natural Japanese.
+A tiny camera that clips onto my glasses and quietly talks about my day in Japanese.
 
-- `firmware/KotobaLens/` is the program for the clip (Seeed XIAO ESP32S3 Sense).
-- `app/` is the Android app (Kotlin and Jetpack Compose).
-- `.github/workflows/build.yml` builds both in the cloud and publishes them as a release.
+I'm making my day-to-day life into my Japanese class. When I'm making coffee, the clip notices and says 「コーヒーを入れています。」 in my ear. When I'm walking down the street, it says something like 「今日は人が多いですね。」 or 「あの木は大きくて緑です。」. I hear the English first, so I always know what it means, and the Japanese is pitched at my level, from N5 up to N3.
 
-The full step-by-step guide is the "Japanese Kotoba Lens: Build Plan" document.
+It's built from a Seeed XIAO ESP32S3 Sense, a small battery and a button, for around $25 to $35 in parts. The clip only looks and listens. An app on my phone does the thinking, using Google's free Gemini models, and plays the voice in my earbuds.
 
-## How a change gets to your phone and clip
+## What it can do
 
-1. Edit a file on github.com (pencil icon), then **Commit changes**.
-2. The **Actions** tab builds everything (about 10 minutes).
-3. On the phone, open the app, go to **Clip → Check for updates**, then tap **Update app** or **Update clip**.
+- **Narrate:** one natural Japanese sentence about what I'm doing, or about what's around me when I'm not doing anything in particular.
+- **Assistant mode:** tells me what things are, translates signs and menus, and remembers what I ask it to.
+- **Japanese practice:** pronunciation practice with a score and tips, "How do I say…?", quizzes about what's in front of me, and a daily recap.
+- **Flashcards:** words from my day go straight into my Kaishi 1.5k deck in AnkiDroid, with audio and the photo from the moment I saw it.
+- **Offline:** a simpler mode with Gemini Nano, the AI built into the phone.
+- **Updates without a cable:** the app updates itself and the clip from this repository's releases.
 
-## Your keys
+## What's in here
 
-- Your Gemini API key goes into the app's Settings, never into this repository.
-- `app/app/kotobalens.keystore.b64` (the signing key, stored as text and unpacked by the build) signs the app so each update installs over the last one. Its password is in `app/app/build.gradle.kts`. That is fine for a personal app. If you want your own private key instead, add these secrets under **Settings → Secrets and variables → Actions**:
-  - `KEYSTORE_BASE64`
-  - `KEYSTORE_PASSWORD`
-  - `KEY_ALIAS`
-  - `KEY_PASSWORD`
+| Folder | What it is |
+|---|---|
+| `firmware/KotobaLens/` | The clip's program (Arduino, ESP32-S3) |
+| `app/` | The Android app (Kotlin, Jetpack Compose) |
+| `.github/workflows/build.yml` | Builds both in the cloud and publishes a release |
+| `CHANGELOG.md` | What changed in each version, in plain words |
 
-  Switching keys means uninstalling the old app once.
+The step-by-step build guide is the "Kotoba Lens: Build Plan" document.
+
+## Versions, and going back
+
+Every change is a separate commit with a description of what changed and why, and every build becomes a numbered release (`v2.0.5`, `v2.0.6`, …) listing the changes since the one before.
+
+- **What changed:** the [Releases](../../releases) page, or `CHANGELOG.md`.
+- **The clip's firmware went wrong:** in the app, open **Clip → Older versions** and put an earlier version back on the clip.
+- **The app went wrong:** Android won't install an older app over a newer one, so undo the change instead. On GitHub, open **Commits**, find the change, and ask Claude to revert it (or revert it yourself). That makes a new build that behaves like the old one, and the app updates to it as usual.
+- **Exactly as it was on a given day:** every release keeps its own `KotobaLens.apk` and firmware files. Uninstall the app and install the older APK from that release. This loses the app's settings and history, but not cards already in Anki.
+
+## How a change gets to the phone and the clip
+
+1. A file changes here (Claude edits it, or you edit it on github.com and click **Commit changes**).
+2. The **Actions** tab builds everything, in about 5 minutes.
+3. In the app, open **Clip → Check for updates**, then tap **Update app** or **Update clip**.
+
+## Keys and privacy
+
+- The Gemini API key lives only in the app's settings, never in this repository.
+- `app/app/kotobalens.keystore.b64` is the app's signing key, stored as text and unpacked by the build. It keeps every update installable over the last one. Its password is in `app/app/build.gradle.kts`, which is fine for a personal app. To use your own private key instead, add these secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Switching keys means uninstalling the old app once.
+- On Google's free tier, photos sent to Gemini may be used to improve Google's products. Hold the clip's button for 2 seconds to pause it anywhere private.
