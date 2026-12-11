@@ -1,0 +1,288 @@
+package com.kotobalens.features
+
+import android.content.Context
+import com.kotobalens.AppState
+import com.kotobalens.Settings
+import com.kotobalens.ai.AiResult
+import com.kotobalens.ai.Gemini
+import com.kotobalens.ai.OfflineAi
+import com.kotobalens.ai.Part
+import com.kotobalens.ai.Prompts
+import com.kotobalens.audio.Codec
+import com.kotobalens.audio.Say
+import com.kotobalens.audio.Speech
+import com.kotobalens.ble.BleClient
+import com.kotobalens.ble.Protocol
+import com.kotobalens.data.Card
+import com.kotobalens.data.Entry
+import com.kotobalens.data.Store
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+
+/**
+ * The brain: what happens when a photo, a button press or a voice recording arrives from the clip.
+ */
+class Pipeline(
+    ctx: Context,
+    private val store: Store,
+    private val gemini: Gemini,
+    private val offline: OfflineAi,
+    private val speech: Speech,
+    private val ble: () -> BleClient?,
+) {
+    private val s = Settings.get(ctx)
+    private val busy = Mutex()
+
+    private var lastPhoto: ByteArray? = null
+    private var lastPhotoAt = 0L
+
+    // The open quiz question, if any
+    private var quizQuestion = ""
+    private var quizAnswer = ""
+    private var quizSay: List<Say> = emptyList()
+    private var quizCard: JSONObject? = null
+    private var quizPhoto = ""
+
+    private suspend fun beep(kind: Int) { ble()?.command(Protocol.CMD_BEEP, kind.toByte()) }
+
+    private fun status(text: String) { AppState.busy.value = text }
+
+    // ------------------------------------------------------------ photos
+    suspend fun onPhoto(jpeg: ByteArray, reason: Int) {
+        lastPhoto = jpeg
+        lastPhotoAt = System.currentTimeMillis()
+        if (AppState.paused.value) return
+        val pressed = reason != Protocol.REASON_AUTO
+        // An automatic photo while still busy with the last one is skipped (the clip sends another later).
+        if (!pressed && busy.isLocked) return
+        busy.withLock {
+            try {
+                if (s.extras && s.quiz) quizFromPhoto(jpeg, pressed)
+                else describe(jpeg, pressed)
+            } finally {
+                status("")
+            }
+        }
+    }
+
+    private fun useOfflineFirst() = s.offline == "always"
+
+    /** Asks the AI (online, or the phone's built-in model), returns the parsed JSON or null. */
+    private suspend fun ask(system: String, parts: List<Part>, json: Boolean = true, search: Boolean = false,
+                            offlinePhoto: ByteArray? = null): Pair<JSONObject?, AiResult> {
+        if (!useOfflineFirst()) {
+            val r = gemini.generate(system, parts, json = json, search = search)
+            if (r.ok) return Gemini.parseJson(r.text) to r
+            AppState.log(r.error)
+            if (s.offline == "off" || offlinePhoto == null) return null to r
+        }
+        if (offlinePhoto != null && s.offline != "off") {
+            status("Thinking (offline)…")
+            val text = offline.run(Prompts.offline(s), offlinePhoto)
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isNotEmpty()) {
+                val o = JSONObject().put("sentence", lines[0]).put("reading", lines.getOrElse(1) { "" })
+                    .put("english", lines.getOrElse(2) { "" }).put("changed", true).put("offline", true)
+                return o to AiResult(true, text, "gemini-nano (offline)")
+            }
+            return null to AiResult(false, "", "", "Offline AI needs the app open on screen")
+        }
+        return null to AiResult(false, "", "", "No answer")
+    }
+
+    private suspend fun describe(jpeg: ByteArray, pressed: Boolean) {
+        status("Looking…")
+        val recent = store.recent(5)
+        val assistant = s.mode == "assistant"
+        val (sys, user) = if (assistant) Prompts.assistant(s, recent, store.memories(), pressed)
+        else Prompts.narrate(s, recent, pressed)
+        val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
+        if (o == null) {
+            if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }
+            return
+        }
+        val ja = o.optString("sentence").trim()
+        val note = o.optString("note").trim()
+        if (ja.isEmpty() && note.isEmpty()) return
+        if (assistant && !pressed && !o.optBoolean("changed", true)) {
+            AppState.log("Nothing new in view, staying quiet")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val photo = if (s.savePhotos) store.savePhoto(jpeg, now) else ""
+        val e = Entry(now, if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
+            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo)
+        store.add(e)
+        AppState.last.value = e
+        saveCard(o.optJSONObject("card"), photo)
+
+        val online = !o.optBoolean("offline")
+        // English first, Japanese first, or Japanese only (Settings). In assistant mode the English is the
+        // useful information; in basic mode it is the meaning of the Japanese.
+        val english = if (assistant) note else e.en
+        val extra = if (assistant) "" else note                  // tip about a sign or menu
+        val says = ArrayList<Say>()
+        when (s.englishMode) {
+            1 -> { says.add(Say(english, true)); says.add(Say(ja, false)); says.add(Say(extra, true)) }
+            2 -> { says.add(Say(ja, false)); says.add(Say(english, true)); says.add(Say(extra, true)) }
+            else -> { if (assistant) says.add(Say(note, true)); says.add(Say(ja, false)) }
+        }
+        status("Speaking…")
+        speech.speak(says.filter { it.text.isNotBlank() }, online)
+    }
+
+    private fun saveCard(card: JSONObject?, photo: String) {
+        if (!(s.extras && s.flashcards)) return
+        Card.fromAi(card, photo)?.let { if (store.addCard(it)) AppState.log("New flashcard: ${it.word}") }
+    }
+
+    // ------------------------------------------------------------ quiz
+    private suspend fun quizFromPhoto(jpeg: ByteArray, pressed: Boolean) {
+        if (quizQuestion.isNotEmpty() && !pressed) return       // still waiting for an answer
+        status("Making a quiz question…")
+        val (sys, user) = Prompts.quiz(s, store.recent(5))
+        val r = gemini.generate(sys, listOf(Part.Image(jpeg), Part.Text(user)))
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log(r.error); return }
+        quizQuestion = o.optString("question")
+        quizAnswer = o.optString("answer") + " (" + o.optString("answer_reading") + ", " + o.optString("answer_english") + ")"
+        quizSay = listOf(Say(o.optString("answer"), false), Say(o.optString("answer_english"), true))
+        quizCard = o.optJSONObject("card")
+        quizPhoto = if (s.savePhotos) store.savePhoto(jpeg, System.currentTimeMillis()) else ""
+        AppState.quizQuestion.value = quizQuestion + "  (" + o.optString("question_english") + ")"
+        val says = ArrayList<Say>()
+        val hint = o.optString("hint")
+        if (hint.isNotBlank()) says.add(Say("Look at $hint.", true))
+        says.add(Say(quizQuestion, false))
+        status("Asking…")
+        speech.speak(says)
+        beep(Protocol.BEEP_QUIZ)
+    }
+
+    private fun clearQuiz() {
+        quizQuestion = ""; quizAnswer = ""; quizSay = emptyList(); quizCard = null
+        AppState.quizQuestion.value = ""
+    }
+
+    // ------------------------------------------------------------ button presses
+    /** Two presses: repeat the last sentence (or give the quiz answer). */
+    suspend fun onDoublePress() {
+        if (quizQuestion.isNotEmpty()) {
+            busy.withLock {
+                speech.speak(listOf(Say("The answer is", true)) + quizSay)
+                saveCard(quizCard, quizPhoto)
+                clearQuiz()
+            }
+            return
+        }
+        speech.repeat()
+    }
+
+    // ------------------------------------------------------------ voice
+    suspend fun onVoice(data: ByteArray, rate: Int, codec: Int) {
+        if (data.size < rate / 4) { AppState.log("Recording too short"); return }
+        busy.withLock {
+            try { handleVoice(data, rate, codec) } finally { status("") }
+        }
+    }
+
+    private suspend fun handleVoice(data: ByteArray, rate: Int, codec: Int) {
+        status("Listening…")
+        val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
+        val wav = Codec.toWav(pcm)
+        val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
+        val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh)
+        val parts = ArrayList<Part>()
+        parts.add(Part.Audio(wav))
+        if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
+        parts.add(Part.Text(user))
+        val r = gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.5)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) {
+            beep(Protocol.BEEP_ERROR)
+            AppState.log(if (r.noConnection) "Voice needs internet" else "Voice: ${r.error}")
+            return
+        }
+        val intent = o.optString("intent")
+        val heard = o.optString("heard")
+        AppState.log("Heard: \"$heard\" → $intent")
+
+        if (intent == "repeat") { speech.repeatSlowly(); return }
+
+        val remember = o.optString("remember").trim()
+        if (s.summaries && remember.isNotEmpty()) {
+            store.addMemory(remember)
+            AppState.log("Remembered: $remember")
+        }
+        val now = System.currentTimeMillis()
+        val ja = o.optString("say_ja").trim()
+        val en = o.optString("say_en").trim()
+        val e = Entry(now, "voice", ja, o.optString("reading"), o.optString("meaning"),
+            en + (if (!o.isNull("score")) "  (score ${o.optInt("score")})" else ""), heard, r.model)
+        store.add(e)
+        AppState.last.value = e
+        val photo = if (photoFresh && s.savePhotos) lastPhoto?.let { store.savePhoto(it, now) } ?: "" else ""
+        saveCard(o.optJSONObject("card"), photo)
+        if (intent == "quiz_answer") clearQuiz()
+
+        val says = ArrayList<Say>()
+        if (en.isNotEmpty()) says.add(Say(en, true))
+        if (ja.isNotEmpty()) says.add(Say(ja, false))
+        if (says.isEmpty() && remember.isNotEmpty()) says.add(Say("OK, I'll remember that.", true))
+        status("Speaking…")
+        speech.speak(says)
+    }
+
+    // ------------------------------------------------------------ learning screen
+    class Recap(val ja: String, val reading: String, val en: String, val cards: Int, val error: String = "")
+
+    /** Makes today's recap and adds its words to the flashcard list. */
+    suspend fun dailyRecap(day: String): Recap {
+        val entries = store.entries(day).filter { it.ja.isNotBlank() }
+        if (entries.isEmpty()) return Recap("", "", "", 0, "Nothing was said on that day yet.")
+        val (sys, user) = Prompts.recap(s, entries.takeLast(150))
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.5)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) return Recap("", "", "", 0, r.error.ifBlank { "The answer couldn't be read" })
+        var added = 0
+        val arr = o.optJSONArray("cards")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val c = Card.fromAi(arr.optJSONObject(i)) ?: continue
+            // attach a photo from the moment the sentence was said, if there is one
+            val photo = entries.firstOrNull { it.ja == c.sentence && it.photo.isNotBlank() }?.photo ?: ""
+            if (store.addCard(c.copy(id = System.currentTimeMillis() + i, photo = photo))) added++
+        }
+        val rec = Recap(o.optString("recap"), o.optString("recap_reading"), o.optString("recap_english"), added)
+        store.add(Entry(System.currentTimeMillis(), "recap", rec.ja, rec.reading, rec.en, model = r.model))
+        return rec
+    }
+
+    suspend fun speakRecap(rec: Recap) {
+        speech.speak(listOf(Say(rec.ja, false), Say(rec.en, true)))
+    }
+
+    /** Summary of a day for the Memories screen. */
+    suspend fun summarise(day: String): String {
+        val entries = store.entries(day)
+        if (entries.isEmpty()) return "Nothing recorded on $day."
+        val dayMems = store.memories().filter {
+            java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() == day
+        }
+        val (sys, user) = Prompts.summary(entries.takeLast(200), dayMems)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, temperature = 0.4)
+        if (!r.ok) return "Couldn't make a summary: ${r.error}"
+        store.saveSummary(day, r.text.trim())
+        return r.text.trim()
+    }
+
+    /** "Ask" box in the app: type a question instead of speaking it. */
+    suspend fun askTyped(question: String): String {
+        val r = gemini.generate(
+            "Answer briefly for a Japanese learner. If useful, include how to say it in natural Japanese with the " +
+                "reading in hiragana. Plain text, no markdown.",
+            listOf(Part.Text(question)), json = false, search = s.search, temperature = 0.5,
+        )
+        return if (r.ok) r.text.trim() else r.error
+    }
+}

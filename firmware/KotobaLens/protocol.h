@@ -1,0 +1,62 @@
+// Bluetooth messages between the clip and the phone app.
+// The app has the same numbers in Protocol.kt - change both together.
+#pragma once
+
+#define SERVICE_UUID   "7d1a0001-5b3c-4e2a-9f10-6a1c2b3d4e5f"
+#define TX_CHAR_UUID   "7d1a0002-5b3c-4e2a-9f10-6a1c2b3d4e5f"  // clip -> phone (notify)
+#define RX_CHAR_UUID   "7d1a0003-5b3c-4e2a-9f10-6a1c2b3d4e5f"  // phone -> clip (write)
+
+// Clip -> phone (first byte of each notification)
+#define MSG_PHOTO_BEGIN  0x01  // [id][len u32][reason u8][diff u8]
+#define MSG_PHOTO_CHUNK  0x02  // [id][offset u32][bytes...]
+#define MSG_PHOTO_END    0x03  // [id][crc32 u32]
+#define MSG_MIC_BEGIN    0x04  // [id][len u32][rate u16][codec u8][purpose u8]
+#define MSG_MIC_CHUNK    0x05  // [id][offset u32][bytes...]
+#define MSG_MIC_END      0x06  // [id][crc32 u32]
+#define MSG_EVENT        0x07  // [event u8][arg u8]
+#define MSG_STATUS       0x08  // [json text]
+#define MSG_OTA_ACK      0x09  // [offset u32][state u8]
+#define MSG_LOG          0x0A  // [text]
+
+// Phone -> clip
+#define CMD_SET_CONFIG   0x10  // [json text]
+#define CMD_CAPTURE      0x11  // take and send a photo now
+#define CMD_PAUSE        0x12  // [on u8]
+#define CMD_RECORD       0x13  // [max ms u16][purpose u8]
+#define CMD_SPK_BEGIN    0x14  // [len u32][rate u16][codec u8]
+#define CMD_SPK_CHUNK    0x15  // [offset u32][bytes...]
+#define CMD_SPK_END      0x16  // play it
+#define CMD_BEEP         0x17  // [kind u8]
+#define CMD_OTA_BEGIN    0x18  // [size u32][sha256 32 bytes]
+#define CMD_OTA_CHUNK    0x19  // [offset u32][bytes...]
+#define CMD_OTA_END      0x1A
+#define CMD_OTA_ABORT    0x1B
+#define CMD_GET_STATUS   0x1C
+#define CMD_STOP_RECORD  0x1D
+#define CMD_SLEEP        0x1E
+
+// Events (MSG_EVENT)
+#define EV_PRESS_1       1   // one press
+#define EV_PRESS_2       2   // two presses
+#define EV_TALK_START    3   // three presses: recording started
+#define EV_PAUSE         4   // arg: 1 paused, 0 resumed
+#define EV_PAIRING       5   // pairing mode opened
+#define EV_TALK_END      6   // recording finished, audio follows
+#define EV_SLEEPING      7   // going to deep sleep
+
+// Photo reasons
+#define REASON_AUTO      0
+#define REASON_BUTTON    1
+#define REASON_REQUEST   2
+
+// Audio codecs
+#define CODEC_PCM16      0
+#define CODEC_MULAW      1
+
+// OTA states (MSG_OTA_ACK)
+#define OTA_RECEIVING    0
+#define OTA_VERIFIED     1   // checksum matched, restarting into new firmware
+#define OTA_BAD_CHECKSUM 2
+#define OTA_TOO_BIG      3
+#define OTA_FLASH_ERROR  4
+#define OTA_RESEND       5   // offset = where to continue from

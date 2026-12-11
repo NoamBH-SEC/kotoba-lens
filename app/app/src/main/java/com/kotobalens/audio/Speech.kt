@@ -1,0 +1,208 @@
+package com.kotobalens.audio
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.kotobalens.AppState
+import com.kotobalens.Settings
+import com.kotobalens.ai.Gemini
+import com.kotobalens.ble.BleClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.Locale
+
+/** Something to say out loud. */
+class Say(val text: String, val english: Boolean)
+
+/**
+ * Turns text into speech and plays it.
+ * Voice: Gemini's natural voices first; if those are used up or there is no internet,
+ * the phone's own Android voice (Samsung or Google text-to-speech).
+ * Where it plays: the phone (its speaker, or your earbuds when they're connected) or the clip's speaker.
+ */
+class Speech(private val ctx: Context, private val gemini: Gemini, private val ble: () -> BleClient?) {
+    private val settings = Settings.get(ctx)
+    private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val playLock = Mutex()
+    private val ttsLock = Mutex()
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsOk = false
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var stopRequested = false
+
+    /** The last thing said, kept so "repeat" is instant and free. */
+    var lastAudio: Pcm? = null
+        private set
+    private var lastSays: List<Say> = emptyList()
+
+    // ------------------------------------------------------------ the phone's own voice
+    private suspend fun androidTts(): TextToSpeech? {
+        tts?.let { if (ttsOk) return it }
+        val ready = CompletableDeferred<Boolean>()
+        withContext(Dispatchers.Main) {
+            tts?.shutdown()
+            tts = TextToSpeech(ctx) { status -> ready.complete(status == TextToSpeech.SUCCESS) }
+        }
+        ttsOk = withTimeoutOrNull(8000) { ready.await() } == true
+        return if (ttsOk) tts else null
+    }
+
+    private suspend fun synthAndroid(s: Say): Pcm? = ttsLock.withLock {
+        val t = androidTts() ?: return null
+        t.language = if (s.english) Locale.US else Locale.JAPAN
+        t.setSpeechRate(settings.androidRate)
+        val file = File(ctx.cacheDir, "tts.wav")
+        file.delete()
+        val done = CompletableDeferred<Boolean>()
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { done.complete(true) }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { done.complete(false) }
+            override fun onError(utteranceId: String?, errorCode: Int) { done.complete(false) }
+        })
+        if (t.synthesizeToFile(s.text, Bundle(), file, "u" + System.nanoTime()) != TextToSpeech.SUCCESS) return null
+        if (withTimeoutOrNull(20000) { done.await() } != true) return null
+        Codec.fromWav(file.readBytes())
+    }
+
+    /** One piece of speech: Gemini voice first, then the phone's voice. */
+    suspend fun synth(s: Say, online: Boolean = true, style: String = Gemini.STYLE_NORMAL): Pcm? {
+        if (s.text.isBlank()) return null
+        if (online) gemini.tts(s.text, style)?.let { return it }
+        return synthAndroid(s)
+    }
+
+    // ------------------------------------------------------------ where to play
+    private fun earbudsConnected(): Boolean =
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+
+    private fun useClipSpeaker(): Boolean {
+        val b = ble() ?: return false
+        if (!b.ready || !AppState.clipHasSpeaker.value) return false
+        return when (settings.output) {
+            "clip" -> true
+            "auto" -> !earbudsConnected()
+            else -> false
+        }
+    }
+
+    // ------------------------------------------------------------ playing
+    /** Prepares every part first (so the pauses are even), then plays them as one. */
+    suspend fun speak(says: List<Say>, online: Boolean = true) {
+        val parts = ArrayList<Pcm>()
+        for ((i, s) in says.withIndex()) {
+            val p = synth(s, online) ?: continue
+            if (parts.isNotEmpty() && i > 0) parts.add(Codec.silence(p.rate, settings.englishPauseMs))
+            parts.add(p)
+        }
+        if (parts.isEmpty()) { AppState.log("No voice available"); return }
+        val all = Codec.concat(parts)
+        lastAudio = all
+        lastSays = says
+        play(all)
+    }
+
+    /** Plays the last speech again (free: it is kept from last time). */
+    suspend fun repeat() {
+        lastAudio?.let { play(it) }
+    }
+
+    /** Says the last Japanese again, slowly and clearly (makes a new voice request). */
+    suspend fun repeatSlowly() {
+        val ja = lastSays.lastOrNull { !it.english } ?: return
+        val p = synth(ja, true, Gemini.STYLE_SLOW) ?: synth(ja, false) ?: return
+        play(p)
+    }
+
+    suspend fun play(p: Pcm) = playLock.withLock {
+        stopRequested = false
+        if (useClipSpeaker()) {
+            val b = ble() ?: return@withLock
+            val pcm16k = Codec.resample(p, 16000)
+            val ok = b.sendSpeaker(Codec.encodeMuLaw(pcm16k), 16000)
+            if (ok) {
+                delay((pcm16k.seconds * 1000).toLong() + 300)   // wait while it plays, so speech doesn't overlap
+                return@withLock
+            }
+            AppState.log("Clip speaker didn't answer, playing on the phone instead")
+        }
+        playOnPhone(p)
+    }
+
+    private suspend fun playOnPhone(p: Pcm) = withContext(Dispatchers.IO) {
+        // Same kind of sound as navigation directions: goes to your earbuds when connected,
+        // and turns music down while it talks.
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attrs).build()
+        am.requestAudioFocus(focus)
+        val fmt = AudioFormat.Builder().setSampleRate(p.rate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+        val minBuf = AudioTrack.getMinBufferSize(p.rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val t = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt)
+            .setBufferSizeInBytes(maxOf(minBuf, p.rate)).setTransferMode(AudioTrack.MODE_STREAM).build()
+        track = t
+        try {
+            // a little silence first so Bluetooth earbuds wake up before the first word
+            val lead = ShortArray(p.rate / 5)
+            t.play()
+            t.write(lead, 0, lead.size)
+            var off = 0
+            while (off < p.samples.size && !stopRequested) {
+                val n = minOf(4096, p.samples.size - off)
+                val w = t.write(p.samples, off, n)
+                if (w <= 0) break
+                off += w
+            }
+            val total = lead.size + off
+            var waited = 0
+            while (!stopRequested && t.playbackHeadPosition < total && waited < 60000) { delay(20); waited += 20 }
+        } catch (e: Exception) {
+            AppState.log("Playback failed: ${e.message}")
+        } finally {
+            runCatching { t.stop() }
+            t.release()
+            track = null
+            am.abandonAudioFocusRequest(focus)
+        }
+    }
+
+    fun stop() {
+        stopRequested = true
+        runCatching { track?.pause(); track?.flush() }
+    }
+
+    /** Saves speech to a WAV file (for Anki cards). */
+    suspend fun toWavFile(text: String, file: File): Boolean {
+        val p = synth(Say(text, false)) ?: return false
+        file.writeBytes(Codec.toWav(p))
+        return true
+    }
+
+    fun shutdown() {
+        stop()
+        tts?.shutdown()
+        tts = null
+    }
+}

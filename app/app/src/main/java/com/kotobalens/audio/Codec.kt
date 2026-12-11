@@ -1,0 +1,126 @@
+package com.kotobalens.audio
+
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Mono 16-bit audio. */
+class Pcm(val rate: Int, val samples: ShortArray) {
+    val seconds: Double get() = samples.size.toDouble() / rate
+}
+
+/** Audio helpers. The µ-law code is the same as the clip's (helpers.h). */
+object Codec {
+    fun muLawEncode(pcm: Short): Byte {
+        val bias = 0x84
+        val clip = 32635
+        var s = pcm.toInt()
+        val sign = (s shr 8) and 0x80
+        if (sign != 0) s = -s
+        if (s > clip) s = clip
+        s += bias
+        var exponent = 7
+        var mask = 0x4000
+        while ((s and mask) == 0 && exponent > 0) { exponent--; mask = mask shr 1 }
+        val mantissa = (s shr (exponent + 3)) and 0x0F
+        return ((sign or (exponent shl 4) or mantissa).inv() and 0xFF).toByte()
+    }
+
+    fun muLawDecode(b: Byte): Short {
+        val u = b.toInt().inv() and 0xFF
+        val sign = u and 0x80
+        val exponent = (u shr 4) and 0x07
+        val mantissa = u and 0x0F
+        var s = ((mantissa shl 3) + 0x84) shl exponent
+        s -= 0x84
+        return (if (sign != 0) -s else s).toShort()
+    }
+
+    fun decodeMuLaw(data: ByteArray, rate: Int): Pcm = Pcm(rate, ShortArray(data.size) { muLawDecode(data[it]) })
+
+    fun encodeMuLaw(p: Pcm): ByteArray = ByteArray(p.samples.size) { muLawEncode(p.samples[it]) }
+
+    /** Simple linear resampling: good enough for speech. */
+    fun resample(p: Pcm, rate: Int): Pcm {
+        if (p.rate == rate || p.samples.isEmpty()) return p
+        val n = (p.samples.size.toLong() * rate / p.rate).toInt()
+        val out = ShortArray(n)
+        val step = p.rate.toDouble() / rate
+        for (i in 0 until n) {
+            val x = i * step
+            val a = x.toInt().coerceAtMost(p.samples.size - 1)
+            val b = (a + 1).coerceAtMost(p.samples.size - 1)
+            val f = x - a
+            out[i] = (p.samples[a] * (1 - f) + p.samples[b] * f).toInt().toShort()
+        }
+        return Pcm(rate, out)
+    }
+
+    fun silence(rate: Int, ms: Int): Pcm = Pcm(rate, ShortArray(rate * ms / 1000))
+
+    fun concat(parts: List<Pcm>): Pcm {
+        if (parts.isEmpty()) return Pcm(24000, ShortArray(0))
+        val rate = parts[0].rate
+        val same = parts.map { resample(it, rate) }
+        val out = ShortArray(same.sumOf { it.samples.size })
+        var o = 0
+        for (p in same) { p.samples.copyInto(out, o); o += p.samples.size }
+        return Pcm(rate, out)
+    }
+
+    fun toWav(p: Pcm): ByteArray {
+        val dataLen = p.samples.size * 2
+        val bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray()); bb.putInt(36 + dataLen); bb.put("WAVE".toByteArray())
+        bb.put("fmt ".toByteArray()); bb.putInt(16); bb.putShort(1); bb.putShort(1)
+        bb.putInt(p.rate); bb.putInt(p.rate * 2); bb.putShort(2); bb.putShort(16)
+        bb.put("data".toByteArray()); bb.putInt(dataLen)
+        for (s in p.samples) bb.putShort(s)
+        return bb.array()
+    }
+
+    /** Reads a 16-bit PCM WAV (mono or stereo; stereo is mixed down). Returns null if not one. */
+    fun fromWav(b: ByteArray): Pcm? {
+        if (b.size < 44 || String(b, 0, 4) != "RIFF" || String(b, 8, 4) != "WAVE") return null
+        val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = 12
+        var rate = 0; var channels = 1; var bits = 16
+        while (pos + 8 <= b.size) {
+            val id = String(b, pos, 4)
+            val len = bb.getInt(pos + 4)
+            if (id == "fmt ") {
+                channels = bb.getShort(pos + 10).toInt()
+                rate = bb.getInt(pos + 12)
+                bits = bb.getShort(pos + 22).toInt()
+            } else if (id == "data") {
+                if (bits != 16 || rate == 0) return null
+                val end = minOf(b.size, pos + 8 + (if (len < 0) Int.MAX_VALUE - pos - 8 else len))
+                val frames = (end - pos - 8) / (2 * channels)
+                val out = ShortArray(frames)
+                for (i in 0 until frames) {
+                    var sum = 0
+                    for (c in 0 until channels) sum += bb.getShort(pos + 8 + (i * channels + c) * 2)
+                    out[i] = (sum / channels).toShort()
+                }
+                return Pcm(rate, out)
+            }
+            pos += 8 + len + (len and 1)
+        }
+        return null
+    }
+
+    /** Raw little-endian 16-bit mono PCM. */
+    fun fromRaw(b: ByteArray, rate: Int): Pcm {
+        val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        return Pcm(rate, ShortArray(b.size / 2) { bb.getShort(it * 2) })
+    }
+
+    fun scale(p: Pcm, gain: Float): Pcm =
+        Pcm(p.rate, ShortArray(p.samples.size) { (p.samples[it] * gain).toInt().coerceIn(-32768, 32767).toShort() })
+
+    fun bytes(vararg parts: ByteArray): ByteArray {
+        val o = ByteArrayOutputStream()
+        parts.forEach { o.write(it) }
+        return o.toByteArray()
+    }
+}

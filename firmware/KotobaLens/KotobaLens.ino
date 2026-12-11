@@ -1,0 +1,820 @@
+// =====================================================================
+//  Kotoba Lens clip firmware v2 (phone mode)
+//  Seeed XIAO ESP32S3 Sense -> Bluetooth Low Energy -> Android app
+//
+//  The clip takes photos, notices when the scene changes, records short
+//  voice clips, and sends them to the phone. The phone does the AI and
+//  the voice. Optional: amplifier + speaker, battery level divider.
+//
+//  Button (D0 to GND, or the BOOT button):
+//    1 press    = "now" (describe / identify / reveal quiz answer)
+//    2 presses  = repeat the last sentence
+//    3 presses  = talk: records your voice until you press once (max 8 s)
+//    hold 2 s   = pause / resume
+//    hold 6 s   = pairing mode (forget the old phone, pair a new one)
+//
+//  Hardware settings: config.h. Everything else: the phone app.
+//  Libraries: NimBLE-Arduino (by h2zero), version 2.
+// =====================================================================
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+#include <ESP_I2S.h>
+#include <Update.h>
+#include <Preferences.h>
+#include "esp_camera.h"
+#include "img_converters.h"
+#include "esp_sleep.h"
+#include "driver/rtc_io.h"
+#include "esp_ota_ops.h"
+#include "mbedtls/sha256.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+
+#include "config.h"
+#include "protocol.h"
+#include "helpers.h"
+
+#ifndef FW_VERSION
+#define FW_VERSION "2.0.0"   // the GitHub build replaces this with 2.0.<build number>
+#endif
+
+// ---------------------------------------------------------------------
+//  Types (declared first so the Arduino IDE's automatic prototypes compile)
+// ---------------------------------------------------------------------
+enum ButtonEvent { BTN_NONE, BTN_SINGLE, BTN_DOUBLE, BTN_TRIPLE, BTN_HOLD_SHORT, BTN_HOLD_LONG };
+struct RxMsg { uint8_t *data; uint16_t len; };
+struct ClipConfig {
+  uint16_t checkSec = 4;       // how often to look for a change
+  uint16_t minGapSec = 20;     // never send auto photos closer than this
+  uint16_t maxQuietSec = 180;  // send one at least this often
+  uint8_t threshold = 14;      // 0-255 change sensitivity
+  bool autoMode = true;        // send photos on change by itself
+  bool camSleep = true;        // switch the camera off between checks
+  float volume = 0.3f;         // clip speaker volume
+};
+
+// ---------------------------------------------------------------------
+//  State
+// ---------------------------------------------------------------------
+NimBLEServer *server = nullptr;
+NimBLECharacteristic *txChar = nullptr, *rxChar = nullptr, *batChar = nullptr;
+volatile bool connected = false, secured = false;
+volatile uint16_t connHandle = 0xFFFF;
+volatile uint16_t peerMtu = 23;
+volatile int bondsAtConnect = 0;
+uint32_t pairingUntil = 0;
+uint32_t disconnectedAt = 0;
+bool wasSecured = false;
+QueueHandle_t rxQueue;
+
+ClipConfig cfg;
+bool paused = false;
+uint8_t photoId = 0, micId = 0;
+uint32_t lastCheckMs = 0, lastSentMs = 0;
+bool haveSent = false;
+const int THUMB_W = 80, THUMB_H = 60;          // VGA scaled down 8x
+uint8_t prevThumb[THUMB_W * THUMB_H];
+bool havePrevThumb = false;
+bool camOn = false;
+
+I2SClass mic, spk;
+bool micOk = false, spkOk = false;
+// Which optional parts are soldered. Set from the app (Settings > Clip hardware), kept in flash.
+Preferences prefs;
+bool speakerFitted = SPEAKER_FITTED, dividerFitted = BATTERY_DIVIDER_FITTED;
+bool recording = false;
+uint32_t recordStart = 0, recordMaxMs = 0;
+uint8_t recordPurpose = 0;
+const size_t MIC_MAX = 16000 * 12;             // 12 s of mu-law audio
+uint8_t *micBuf = nullptr;
+size_t micLen = 0;
+
+uint8_t *spkBuf = nullptr;
+uint32_t spkLen = 0, spkExpected = 0;
+uint16_t spkRate = 16000;
+uint8_t spkCodec = CODEC_MULAW;
+uint32_t i2sRate = 16000;
+
+uint8_t *otaBuf = nullptr;
+uint32_t otaSize = 0, otaReceived = 0, otaLastAck = 0, otaLastNack = 0xFFFFFFFF;
+uint8_t otaSha[32];
+bool otaActive = false;
+
+uint32_t batteryMv = 0;
+uint8_t batteryPct = 0;
+uint32_t lastBatteryMs = 0;
+bool pendingVerify = false, markedValid = false;
+
+// ---------------------------------------------------------------------
+//  Small utilities
+// ---------------------------------------------------------------------
+void led(bool on) { digitalWrite(PIN_LED, on ? LOW : HIGH); }
+
+bool pairingOpen() { return bondsAtConnect == 0 || (int32_t)(millis() - pairingUntil) < 0; }
+
+uint16_t maxPayload() {
+  uint16_t m = peerMtu;
+  if (server && connHandle != 0xFFFF) {
+    uint16_t p = server->getPeerMTU(connHandle);
+    if (p > m) m = p;
+  }
+  if (m < 23) m = 23;
+  uint16_t room = m - 3;
+  return room > 500 ? 500 : room;
+}
+
+// Sends one notification, waiting briefly if Bluetooth buffers are full.
+bool sendRaw(const uint8_t *d, size_t n) {
+  if (!secured || !txChar) return false;
+  for (int tries = 0; tries < 200; tries++) {
+    if (!secured) return false;
+    if (txChar->notify(d, n, connHandle)) return true;
+    delay(3);
+  }
+  return false;
+}
+
+// Sends a photo or voice clip as BEGIN, CHUNKs and END messages.
+bool sendBlob(uint8_t tBegin, uint8_t tChunk, uint8_t tEnd, uint8_t id,
+              const uint8_t *data, size_t len, const uint8_t *extra, size_t extraLen) {
+  uint8_t hdr[16];
+  hdr[0] = tBegin; hdr[1] = id; put32(hdr + 2, len);
+  if (extraLen > 10) extraLen = 10;
+  memcpy(hdr + 6, extra, extraLen);
+  if (!sendRaw(hdr, 6 + extraLen)) return false;
+  size_t room = maxPayload() - 6;
+  static uint8_t pkt[512];
+  for (size_t off = 0; off < len; off += room) {
+    size_t n = len - off < room ? len - off : room;
+    pkt[0] = tChunk; pkt[1] = id; put32(pkt + 2, off);
+    memcpy(pkt + 6, data + off, n);
+    if (!sendRaw(pkt, n + 6)) return false;
+  }
+  uint8_t end[6];
+  end[0] = tEnd; end[1] = id; put32(end + 2, crc32Update(0, data, len));
+  return sendRaw(end, 6);
+}
+
+void sendEvent(uint8_t ev, uint8_t arg) {
+  uint8_t m[3] = {MSG_EVENT, ev, arg};
+  sendRaw(m, 3);
+}
+
+void sendLog(const char *text) {
+  uint8_t buf[200];
+  size_t n = strlen(text);
+  if (n > 190) n = 190;
+  buf[0] = MSG_LOG;
+  memcpy(buf + 1, text, n);
+  sendRaw(buf, n + 1);
+  Serial.println(text);
+}
+
+void sendStatus() {
+  char js[240];
+  snprintf(js, sizeof js,
+           "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
+           "\"divider\":%s,\"ota\":%s,\"auto\":%s}",
+           FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
+           paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
+           dividerFitted ? "true" : "false", otaActive ? "true" : "false",
+           cfg.autoMode ? "true" : "false");
+  uint8_t buf[250];
+  size_t n = strlen(js);
+  buf[0] = MSG_STATUS;
+  memcpy(buf + 1, js, n);
+  sendRaw(buf, n + 1);
+}
+
+void sendOtaAck(uint32_t offset, uint8_t state) {
+  uint8_t m[6];
+  m[0] = MSG_OTA_ACK; put32(m + 1, offset); m[5] = state;
+  sendRaw(m, 6);
+}
+
+// ---------------------------------------------------------------------
+//  Bluetooth: only your bonded phone can use the clip
+// ---------------------------------------------------------------------
+class ServerCB : public NimBLEServerCallbacks {
+ public:
+  void onConnect(NimBLEServer *s, NimBLEConnInfo &info) {
+    connected = true;
+    secured = false;
+    connHandle = info.getConnHandle();
+    bondsAtConnect = NimBLEDevice::getNumBonds();
+    NimBLEDevice::startSecurity(connHandle);   // ask the phone to encrypt (or pair)
+  }
+  void onDisconnect(NimBLEServer *s, NimBLEConnInfo &info, int reason) {
+    connected = false;
+    secured = false;
+    connHandle = 0xFFFF;
+    disconnectedAt = millis();
+    recording = false;
+  }
+  void onMTUChange(uint16_t m, NimBLEConnInfo &info) { peerMtu = m; }
+  void onAuthenticationComplete(NimBLEConnInfo &info) {
+    if (!info.isEncrypted()) {                  // pairing failed or refused
+      server->disconnect(info.getConnHandle());
+      return;
+    }
+    bool newBond = NimBLEDevice::getNumBonds() > bondsAtConnect;
+    if (newBond && !pairingOpen()) {           // a stranger tried to pair: refuse
+      NimBLEDevice::deleteBond(info.getIdAddress());
+      server->disconnect(info.getConnHandle());
+      return;
+    }
+    pairingUntil = 0;
+    secured = true;
+    server->updateConnParams(info.getConnHandle(), 24, 40, 0, 400);  // 30-50 ms, saves power
+  }
+};
+
+void queueRx(const uint8_t *d, size_t n) {
+  if (!secured || n == 0 || n > 520) return;
+  RxMsg m;
+  m.data = (uint8_t *)malloc(n);
+  if (!m.data) return;
+  memcpy(m.data, d, n);
+  m.len = n;
+  if (xQueueSend(rxQueue, &m, 0) != pdTRUE) free(m.data);
+}
+
+// Both callback styles are declared so this builds with older and newer NimBLE 2.x.
+class RxCB : public NimBLECharacteristicCallbacks {
+ public:
+  void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &info) {
+    NimBLEAttValue v = c->getValue();
+    queueRx(v.data(), v.size());
+  }
+  uint8_t onWrite(NimBLECharacteristic *c, NimBLEAttValue &v, NimBLEConnInfo &info) {
+    queueRx(v.data(), v.size());
+    return 0;
+  }
+};
+
+void bleInit() {
+  NimBLEDevice::init(DEVICE_NAME);
+  NimBLEDevice::setMTU(517);
+  NimBLEDevice::setSecurityAuth(true, false, true);         // bond, secure connections
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCB());
+  server->advertiseOnDisconnect(true);
+
+  NimBLEService *svc = server->createService(SERVICE_UUID);
+  txChar = svc->createCharacteristic(TX_CHAR_UUID, NIMBLE_PROPERTY::NOTIFY);
+  rxChar = svc->createCharacteristic(RX_CHAR_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  rxChar->setCallbacks(new RxCB());
+  svc->start();
+
+  if (dividerFitted) {
+    NimBLEService *bs = server->createService("180F");
+    batChar = bs->createCharacteristic("2A19", NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    uint8_t p = 0;
+    batChar->setValue(&p, 1);
+    bs->start();
+  }
+  NimBLEService *dis = server->createService("180A");
+  NimBLECharacteristic *fw = dis->createCharacteristic("2A26", NIMBLE_PROPERTY::READ);
+  fw->setValue((const uint8_t *)FW_VERSION, strlen(FW_VERSION));
+  dis->start();
+
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  adv->addServiceUUID(SERVICE_UUID);
+  adv->setMinInterval(160);   // 100 ms
+  adv->setMaxInterval(320);   // 200 ms: slower advertising saves power
+  adv->start();
+}
+
+void openPairing() {
+  NimBLEDevice::deleteAllBonds();
+  pairingUntil = millis() + 120000;            // 2 minutes to pair a phone
+  if (connected) server->disconnect(connHandle);
+  Serial.println("Pairing mode: pair from the app within 2 minutes");
+}
+
+// ---------------------------------------------------------------------
+//  Camera, switched off between checks to save power
+// ---------------------------------------------------------------------
+bool cameraStart() {
+  if (camOn) return true;
+  camera_config_t c = {};
+  c.ledc_channel = LEDC_CHANNEL_0;
+  c.ledc_timer = LEDC_TIMER_0;
+  c.pin_d0 = 15; c.pin_d1 = 17; c.pin_d2 = 18; c.pin_d3 = 16;   // XIAO ESP32S3 Sense
+  c.pin_d4 = 14; c.pin_d5 = 12; c.pin_d6 = 11; c.pin_d7 = 48;
+  c.pin_xclk = 10; c.pin_pclk = 13; c.pin_vsync = 38; c.pin_href = 47;
+  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
+  c.pin_pwdn = -1; c.pin_reset = -1;
+  c.xclk_freq_hz = 20000000;
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.frame_size = FRAMESIZE_VGA;
+  c.jpeg_quality = 12;
+  c.fb_count = 2;
+  c.fb_location = CAMERA_FB_IN_PSRAM;
+  c.grab_mode = CAMERA_GRAB_LATEST;
+  if (esp_camera_init(&c) != ESP_OK) return false;
+  sensor_t *s = esp_camera_sensor_get();
+  if (s && CAMERA_UPSIDE_DOWN) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  camOn = true;
+  for (int i = 0; i < 3; i++) {                // let exposure settle
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) esp_camera_fb_return(fb);
+  }
+  return true;
+}
+
+void cameraStop() {
+  if (!camOn) return;
+  esp_camera_deinit();
+  camOn = false;
+}
+
+bool makeThumb(camera_fb_t *fb, uint8_t *thumb) {
+  if (fb->width != THUMB_W * 8 || fb->height != THUMB_H * 8) return false;
+  static uint8_t *rgb = nullptr;
+  if (!rgb) rgb = (uint8_t *)ps_malloc(THUMB_W * THUMB_H * 2);
+  if (!rgb || !jpg2rgb565(fb->buf, fb->len, rgb, JPG_SCALE_8X)) return false;
+  rgb565ToGray(rgb, THUMB_W * THUMB_H, thumb);
+  return true;
+}
+
+void sendPhoto(camera_fb_t *fb, uint8_t reason, uint8_t diff) {
+  uint8_t extra[2] = {reason, diff};
+  photoId++;
+  if (sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, fb->buf, fb->len, extra, 2)) {
+    lastSentMs = millis();
+    haveSent = true;
+  }
+}
+
+void captureNow(uint8_t reason) {
+  if (!cameraStart()) { sendLog("Camera failed to start"); return; }
+  camera_fb_t *fb = esp_camera_fb_get();       // drop one frame so the photo is fresh
+  if (fb) esp_camera_fb_return(fb);
+  fb = esp_camera_fb_get();
+  if (fb) {
+    static uint8_t thumb[THUMB_W * THUMB_H];
+    if (makeThumb(fb, thumb)) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
+    sendPhoto(fb, reason, 255);
+    esp_camera_fb_return(fb);
+  }
+  if (cfg.camSleep) cameraStop();
+}
+
+void autoCheck() {
+  if (!secured || paused || !cfg.autoMode || otaActive || recording) return;
+  if (millis() - lastCheckMs < cfg.checkSec * 1000UL) return;
+  lastCheckMs = millis();
+  if (!cameraStart()) return;
+  camera_fb_t *fb = esp_camera_fb_get();
+  if (fb) {
+    static uint8_t thumb[THUMB_W * THUMB_H];
+    bool ok = makeThumb(fb, thumb);
+    uint32_t diff = (ok && havePrevThumb) ? meanAbsDiff(thumb, prevThumb, sizeof(thumb)) : 255;
+    uint32_t since = (millis() - lastSentMs) / 1000;
+    bool go = !haveSent || (diff >= cfg.threshold && since >= cfg.minGapSec) || since >= cfg.maxQuietSec;
+    if (go) {
+      if (ok) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
+      sendPhoto(fb, REASON_AUTO, diff > 255 ? 255 : diff);
+    }
+    esp_camera_fb_return(fb);
+  }
+  if (cfg.camSleep) cameraStop();
+}
+
+// ---------------------------------------------------------------------
+//  Microphone (built into the camera board): record, then send
+// ---------------------------------------------------------------------
+bool micBegin() {
+  if (!MIC_ENABLED) return false;
+  mic.setPinsPdmRx(PIN_MIC_CLK, PIN_MIC_DATA);
+  return mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+}
+
+void startRecording(uint16_t maxMs, uint8_t purpose) {
+  if (!micOk || !micBuf || recording) return;
+  if (!micBegin()) { sendLog("Microphone failed to start"); return; }
+  int16_t junk[400];                           // the first ~25 ms are noise
+  mic.readBytes((char *)junk, sizeof(junk));
+  micLen = 0;
+  recordStart = millis();
+  recordMaxMs = maxMs < 500 ? 500 : (maxMs > 12000 ? 12000 : maxMs);
+  recordPurpose = purpose;
+  recording = true;
+  led(true);
+}
+
+void stopRecording() {
+  if (!recording) return;
+  recording = false;
+  led(false);
+  mic.end();                                   // the microphone is off unless recording
+  sendEvent(EV_TALK_END, recordPurpose);
+  uint8_t extra[4];
+  put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = recordPurpose;
+  micId++;
+  sendBlob(MSG_MIC_BEGIN, MSG_MIC_CHUNK, MSG_MIC_END, micId, micBuf, micLen, extra, 4);
+}
+
+void recordStep() {
+  static int16_t buf[512];
+  size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
+  for (size_t i = 0; i < got && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(buf[i]);
+  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs) stopRecording();
+}
+
+// ---------------------------------------------------------------------
+//  Optional speaker: plays audio the phone sends, and beeps
+// ---------------------------------------------------------------------
+void setSpkRate(uint32_t rate) {
+  if (rate == i2sRate) return;
+  spk.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  i2sRate = rate;
+}
+
+void playBuffer() {
+  if (!spkOk || !spkBuf || spkLen == 0) return;
+  setSpkRate(spkRate);
+  const int vol = (int)(cfg.volume * 256);
+  int16_t out[512];
+  size_t samples = spkCodec == CODEC_MULAW ? spkLen : spkLen / 2;
+  size_t i = 0;
+  while (i < samples) {
+    size_t n = 0;
+    while (n < 512 && i < samples) {
+      int32_t s = spkCodec == CODEC_MULAW ? muLawDecode(spkBuf[i]) : (int16_t)get16(spkBuf + 2 * i);
+      int16_t v = (int16_t)((s * vol) >> 8);
+      out[n++] = v; out[n++] = v;
+      i++;
+    }
+    spk.write((const uint8_t *)out, n * 2);
+  }
+  memset(out, 0, sizeof(out));
+  for (int k = 0; k < 4; k++) spk.write((const uint8_t *)out, sizeof(out));
+}
+
+void beep(int hz, int ms) {
+  if (!spkOk) return;
+  setSpkRate(16000);
+  const int vol = (int)(cfg.volume * 6000);
+  int16_t out[320];
+  int total = 16 * ms, done = 0;
+  while (done < total) {
+    int n = 0;
+    while (n < 320 && done < total) {
+      float env = done < 160 ? done / 160.0f : (total - done < 160 ? (total - done) / 160.0f : 1.0f);
+      int16_t v = (int16_t)(sinf(2 * PI * hz * done / 16000.0f) * vol * env);
+      out[n++] = v; out[n++] = v; done++;
+    }
+    spk.write((const uint8_t *)out, n * 2);
+  }
+}
+
+void beepKind(uint8_t kind) {
+  switch (kind) {
+    case 1: beep(660, 90); delay(50); beep(880, 120); break;    // ready / resumed
+    case 2: beep(880, 90); delay(50); beep(440, 150); break;    // paused
+    case 3: beep(330, 250); break;                              // error
+    case 4: beep(990, 80); break;                               // your turn (quiz)
+    default: beep(880, 60); break;
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Wireless firmware update (from your bonded phone only)
+// ---------------------------------------------------------------------
+// Tell the Arduino core we confirm a new firmware ourselves, so a bad update
+// can roll back to the previous one (if the bootloader supports it).
+extern "C" bool verifyRollbackLater() { return true; }
+
+void otaReset() {
+  free(otaBuf);
+  otaBuf = nullptr;
+  otaActive = false;
+  otaSize = otaReceived = otaLastAck = 0;
+  otaLastNack = 0xFFFFFFFF;
+}
+
+void otaFinish() {
+  if (otaReceived != otaSize) { sendOtaAck(otaReceived, OTA_RESEND); return; }
+  uint8_t sha[32];
+  mbedtls_sha256(otaBuf, otaSize, sha, 0);
+  if (memcmp(sha, otaSha, 32) != 0) {
+    sendOtaAck(otaReceived, OTA_BAD_CHECKSUM);
+    sendLog("Update rejected: checksum does not match");
+    otaReset();
+    return;
+  }
+  cameraStop();
+  if (!Update.begin(otaSize, U_FLASH) || Update.write(otaBuf, otaSize) != otaSize || !Update.end(true)) {
+    sendOtaAck(otaReceived, OTA_FLASH_ERROR);
+    sendLog(Update.errorString());
+    Update.abort();
+    otaReset();
+    return;
+  }
+  sendOtaAck(otaReceived, OTA_VERIFIED);
+  sendLog("Update verified, restarting into new firmware");
+  delay(800);
+  ESP.restart();
+}
+
+void otaChunk(const uint8_t *d, size_t n) {
+  if (!otaActive || n < 5) return;
+  uint32_t off = get32(d);
+  const uint8_t *data = d + 4;
+  size_t len = n - 4;
+  if (off != otaReceived) {                    // a piece went missing: ask once to resend
+    if (otaLastNack != otaReceived) { sendOtaAck(otaReceived, OTA_RESEND); otaLastNack = otaReceived; }
+    return;
+  }
+  if (otaReceived + len > otaSize) len = otaSize - otaReceived;
+  memcpy(otaBuf + otaReceived, data, len);
+  otaReceived += len;
+  otaLastNack = 0xFFFFFFFF;
+  if (otaReceived - otaLastAck >= 16384 || otaReceived == otaSize) {
+    sendOtaAck(otaReceived, OTA_RECEIVING);
+    otaLastAck = otaReceived;
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Battery (needs the two-resistor divider)
+// ---------------------------------------------------------------------
+void readBattery() {
+  if (!dividerFitted) return;
+  uint32_t s = 0;
+  for (int i = 0; i < 16; i++) s += analogReadMilliVolts(PIN_BATTERY);
+  batteryMv = (s / 16) * 2;                    // the divider halves the voltage
+  batteryPct = batteryPercent(batteryMv);
+  if (batChar) {
+    uint8_t p = batteryPct;
+    batChar->setValue(&p, 1);
+    if (secured) batChar->notify();
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Deep sleep: when no phone is connected for a while. Button wakes it.
+// ---------------------------------------------------------------------
+void goToSleep() {
+  sendEvent(EV_SLEEPING, 0);
+  delay(150);
+  cameraStop();
+  led(false);
+  rtc_gpio_pullup_en((gpio_num_t)PIN_BUTTON);
+  rtc_gpio_pulldown_dis((gpio_num_t)PIN_BUTTON);
+  rtc_gpio_pullup_en(GPIO_NUM_0);
+  rtc_gpio_pulldown_dis(GPIO_NUM_0);
+  esp_sleep_enable_ext1_wakeup((1ULL << PIN_BUTTON) | (1ULL << 0), ESP_EXT1_WAKEUP_ANY_LOW);
+  Serial.println("Deep sleep. Press the button to wake.");
+  delay(50);
+  esp_deep_sleep_start();
+}
+
+// ---------------------------------------------------------------------
+//  Commands from the phone
+// ---------------------------------------------------------------------
+// Returns true if a hardware setting changed (the clip then restarts to use it).
+bool applyConfig(const uint8_t *d, size_t n) {
+  char js[400];
+  if (n >= sizeof(js)) n = sizeof(js) - 1;
+  memcpy(js, d, n);
+  js[n] = 0;
+  cfg.checkSec = (uint16_t)jsonNum(js, "checkSec", cfg.checkSec);
+  cfg.minGapSec = (uint16_t)jsonNum(js, "minGapSec", cfg.minGapSec);
+  cfg.maxQuietSec = (uint16_t)jsonNum(js, "maxQuietSec", cfg.maxQuietSec);
+  cfg.threshold = (uint8_t)jsonNum(js, "threshold", cfg.threshold);
+  cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
+  cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
+  cfg.volume = jsonNum(js, "volume", cfg.volume);
+  if (cfg.checkSec < 1) cfg.checkSec = 1;
+  if (cfg.volume < 0) cfg.volume = 0;
+  if (cfg.volume > 1) cfg.volume = 1;
+  if (!cfg.camSleep) cameraStart();
+  bool spk = jsonBool(js, "speaker", speakerFitted), div = jsonBool(js, "divider", dividerFitted);
+  if (spk == speakerFitted && div == dividerFitted) return false;
+  prefs.putBool("spk", spk);
+  prefs.putBool("div", div);
+  return true;
+}
+
+void handleCommand(const uint8_t *d, size_t n) {
+  switch (d[0]) {
+    case CMD_SET_CONFIG:
+      if (applyConfig(d + 1, n - 1)) {
+        sendLog("Speaker/battery setting changed: restarting the clip");
+        delay(500);
+        ESP.restart();
+      }
+      sendStatus();
+      break;
+    case CMD_CAPTURE: captureNow(REASON_REQUEST); break;
+    case CMD_PAUSE:
+      paused = n > 1 && d[1];
+      if (paused) cameraStop();
+      sendStatus();
+      break;
+    case CMD_RECORD:
+      if (n >= 4) startRecording(get16(d + 1), d[3]);
+      break;
+    case CMD_STOP_RECORD: stopRecording(); break;
+    case CMD_SPK_BEGIN:
+      if (n >= 8 && spkOk) {
+        spkExpected = get32(d + 1);
+        spkRate = get16(d + 5);
+        spkCodec = d[7];
+        if (spkExpected > 16000 * 2 * 30) spkExpected = 16000 * 2 * 30;
+        free(spkBuf);
+        spkBuf = (uint8_t *)ps_malloc(spkExpected);
+        spkLen = 0;
+      }
+      break;
+    case CMD_SPK_CHUNK:
+      if (n > 5 && spkBuf) {
+        uint32_t off = get32(d + 1);
+        size_t len = n - 5;
+        if (off + len <= spkExpected) {
+          memcpy(spkBuf + off, d + 5, len);
+          if (off + len > spkLen) spkLen = off + len;
+        }
+      }
+      break;
+    case CMD_SPK_END:
+      playBuffer();
+      free(spkBuf);
+      spkBuf = nullptr;
+      spkLen = 0;
+      break;
+    case CMD_BEEP: beepKind(n > 1 ? d[1] : 0); break;
+    case CMD_OTA_BEGIN:
+      if (n >= 37) {
+        otaReset();
+        otaSize = get32(d + 1);
+        memcpy(otaSha, d + 5, 32);
+        if (otaSize == 0 || otaSize > 0x300000) { sendOtaAck(0, OTA_TOO_BIG); break; }
+        otaBuf = (uint8_t *)ps_malloc(otaSize);
+        if (!otaBuf) { sendOtaAck(0, OTA_TOO_BIG); break; }
+        otaActive = true;
+        cameraStop();
+        sendOtaAck(0, OTA_RECEIVING);
+      }
+      break;
+    case CMD_OTA_CHUNK: otaChunk(d + 1, n - 1); break;
+    case CMD_OTA_END: if (otaActive) otaFinish(); break;
+    case CMD_OTA_ABORT: otaReset(); break;
+    case CMD_GET_STATUS: readBattery(); sendStatus(); break;
+    case CMD_SLEEP: goToSleep(); break;
+    default: break;
+  }
+}
+
+void processRx() {
+  RxMsg m;
+  int handled = 0;
+  while (handled < 32 && xQueueReceive(rxQueue, &m, 0) == pdTRUE) {
+    if (m.len > 0) handleCommand(m.data, m.len);
+    free(m.data);
+    handled++;
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Button: 1, 2 or 3 presses, hold 2 s, hold 6 s
+// ---------------------------------------------------------------------
+ButtonEvent readButton() {
+  static bool down = false, longSent = false;
+  static uint32_t downAt = 0, lastUp = 0;
+  static int clicks = 0;
+  bool pressed = digitalRead(PIN_BUTTON) == LOW || digitalRead(0) == LOW;
+  uint32_t now = millis();
+  if (pressed && !down) { down = true; downAt = now; longSent = false; }
+  if (pressed && down && !longSent && now - downAt > 6000) { longSent = true; clicks = 0; return BTN_HOLD_LONG; }
+  if (!pressed && down) {
+    down = false;
+    uint32_t held = now - downAt;
+    if (longSent) return BTN_NONE;
+    if (held > 2000) { clicks = 0; return BTN_HOLD_SHORT; }
+    if (held > 30) {
+      if (recording) { clicks = 0; return BTN_SINGLE; }   // stop talking right away
+      clicks++;
+      lastUp = now;
+    }
+  }
+  if (!down && clicks > 0 && now - lastUp > 450) {
+    int c = clicks;
+    clicks = 0;
+    return c >= 3 ? BTN_TRIPLE : (c == 2 ? BTN_DOUBLE : BTN_SINGLE);
+  }
+  return BTN_NONE;
+}
+
+void handleButton(ButtonEvent e) {
+  if (e == BTN_NONE) return;
+  if (e == BTN_HOLD_LONG) { openPairing(); return; }
+  if (!secured) { beepKind(3); return; }
+  switch (e) {
+    case BTN_SINGLE:
+      if (recording) { stopRecording(); break; }
+      sendEvent(EV_PRESS_1, 0);
+      captureNow(REASON_BUTTON);
+      break;
+    case BTN_DOUBLE: sendEvent(EV_PRESS_2, 0); break;
+    case BTN_TRIPLE:
+      if (micOk) { sendEvent(EV_TALK_START, 1); startRecording(8000, 1); }
+      else beepKind(3);
+      break;
+    case BTN_HOLD_SHORT:
+      paused = !paused;
+      if (paused) cameraStop();
+      sendEvent(EV_PAUSE, paused ? 1 : 0);
+      beepKind(paused ? 2 : 1);
+      break;
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Setup and main loop
+// ---------------------------------------------------------------------
+void setup() {
+  Serial.begin(115200);
+  setCpuFrequencyMhz(CPU_MHZ);
+  pinMode(PIN_BUTTON, INPUT_PULLUP);
+  pinMode(0, INPUT_PULLUP);
+  pinMode(PIN_LED, OUTPUT);
+  led(false);
+  prefs.begin("kotoba", false);
+  speakerFitted = prefs.getBool("spk", SPEAKER_FITTED);
+  dividerFitted = prefs.getBool("div", BATTERY_DIVIDER_FITTED);
+  if (dividerFitted) {
+    analogReadResolution(12);
+    analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
+  }
+  rxQueue = xQueueCreate(96, sizeof(RxMsg));
+
+  if (!psramFound()) Serial.println("No PSRAM: set Tools > PSRAM to OPI PSRAM");
+  // Start the microphone first so it gets the I2S unit that supports it,
+  // then the speaker, then switch the microphone off until it's needed.
+  micOk = micBegin();
+  if (speakerFitted) {
+    spk.setPins(PIN_I2S_BCLK, PIN_I2S_LRC, PIN_I2S_DOUT);
+    spkOk = spk.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  }
+  if (micOk) mic.end();
+  micBuf = (uint8_t *)ps_malloc(MIC_MAX);
+
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+      st == ESP_OTA_IMG_PENDING_VERIFY) pendingVerify = true;
+
+  if (!cameraStart()) Serial.println("Camera failed: check the camera board is clicked on");
+  cameraStop();
+  bleInit();
+  readBattery();
+  disconnectedAt = millis();
+  beepKind(1);
+  Serial.printf("Kotoba Lens %s ready. Mic %s, speaker %s, %d phone(s) paired.\n", FW_VERSION,
+                micOk ? "on" : "off", spkOk ? "on" : "off", NimBLEDevice::getNumBonds());
+}
+
+void loop() {
+  processRx();
+  handleButton(readButton());
+  if (recording) recordStep();
+
+  if (secured && !wasSecured) {               // phone just connected securely
+    readBattery();
+    sendStatus();
+  }
+  wasSecured = secured;
+
+  autoCheck();
+
+  if (millis() - lastBatteryMs > 60000) {
+    lastBatteryMs = millis();
+    readBattery();
+    if (secured) sendStatus();
+  }
+
+  if ((int32_t)(millis() - pairingUntil) < 0) led((millis() / 250) % 2);   // blink while pairing
+  else if (!recording) led(false);
+
+  // A new firmware is kept only once your phone has connected to it.
+  if (pendingVerify && !markedValid) {
+    if (secured && millis() > 15000) {
+      esp_ota_mark_app_valid_cancel_rollback();
+      markedValid = true;
+      sendLog("New firmware confirmed");
+    } else if (millis() > 10UL * 60 * 1000) {
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+  }
+
+  if (!connected && !otaActive && (int32_t)(millis() - pairingUntil) >= 0 &&
+      millis() - disconnectedAt > SLEEP_AFTER_DISCONNECT_MIN * 60000UL)
+    goToSleep();
+
+  if (!recording) delay(10);
+}

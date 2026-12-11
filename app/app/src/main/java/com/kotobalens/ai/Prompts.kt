@@ -1,0 +1,198 @@
+package com.kotobalens.ai
+
+import com.kotobalens.Settings
+import com.kotobalens.data.Entry
+import com.kotobalens.data.Memory
+
+/** The instructions sent to Gemini. Edit the wording here to change how it talks. */
+object Prompts {
+
+    fun levelText(level: Int): String = when (level) {
+        1 -> "JLPT N5. One short sentence, at most about 20 characters. Very common words only. " +
+            "Simple patterns like 〜を〜ています, 〜があります, 〜に行きます."
+        2 -> "JLPT N4. One sentence that may add ONE detail (where, with what, how), " +
+            "for example using て-form, で, と, から. At most about 30 characters."
+        else -> "JLPT N3. One natural sentence; it may add a reason, a feeling or a small observation. " +
+            "At most about 40 characters."
+    }
+
+    private fun politeText(s: Settings) =
+        if (s.polite) "- Use です/ます form (for example 食べています。).\n"
+        else "- Use natural casual speech, like a friend (for example ご飯食べてるね。).\n"
+
+    private const val POV =
+        "You receive a photo from a small camera clipped to a Japanese learner's glasses or clothing: it shows " +
+            "THEIR point of view, so hands, food or screens in the frame are theirs. The photo may be dark, " +
+            "blurry or tilted: do your best.\n"
+
+    private const val SAFE =
+        "- Never mention the photo, image or camera.\n" +
+            "- Do not guess names, brands, or anything about other people's identity.\n" +
+            "- If unsure what something is, use a simpler, more general word.\n"
+
+    private const val CARD_FIELDS =
+        "{\"word\": dictionary form as normally written (kanji if usual), \"word_reading\": hiragana, " +
+            "\"word_furigana\": Anki furigana like 食[た]べる or 電車[でんしゃ], \"word_meaning\": short English, " +
+            "\"sentence\": the Japanese sentence, \"sentence_furigana\": Anki furigana for the whole sentence " +
+            "(a space before each kanji group, like 朝[あさ]ご 飯[はん]を 食[た]べています。), " +
+            "\"sentence_meaning\": English}"
+
+    private fun cardRule(s: Settings) =
+        if (s.extras && s.flashcards)
+            "- \"card\": the single most useful word in your sentence for this learner, as $CARD_FIELDS. " +
+                "Pick a word worth learning, not particles.\n"
+        else "- \"card\": null\n"
+
+    private fun recentText(recent: List<Entry>): String {
+        if (recent.isEmpty()) return "This is the first sentence today."
+        return "Previous sentences (newest first): " + recent.reversed().take(3).joinToString(" / ") { it.ja } +
+            "\nIf the scene is the same, still write a fresh sentence about a different detail, and set changed to false."
+    }
+
+    /** Basic mode: one natural Japanese sentence about what the learner is doing. */
+    fun narrate(s: Settings, recent: List<Entry>, button: Boolean): Pair<String, String> {
+        var sys = "You narrate a Japanese learner's day in Japanese. " + POV + "\n" +
+            "Write ONE sentence about what the learner is doing right now (or, if no action is clear, the most " +
+            "interesting thing in front of them), exactly as a native speaker would naturally say it out loud. " +
+            "Never translate word for word from English.\n\nLevel: " + levelText(s.level) + "\n\nRules:\n" + SAFE +
+            "- Drop the subject 私は, as Japanese speakers naturally do.\n" + politeText(s)
+        if (s.extras && s.readSigns && button)
+            sys += "- If the photo is mainly Japanese text (a sign, menu, label or screen), read the most important " +
+                "part aloud instead: \"sentence\" = that text (shortened if long), \"english\" = what it means, " +
+                "and \"note\" = one short English tip about it (for example what a menu item is).\n"
+        sys += "- \"reading\": the whole sentence in hiragana.\n" +
+            "- \"english\": a natural English translation with exactly the same meaning and level of detail.\n" +
+            "- \"changed\": false if the learner is still doing essentially the same activity with the same main " +
+            "objects as in the previous sentences; true otherwise.\n" +
+            "- \"note\": \"\" unless it is a sign or menu as above.\n" + cardRule(s) +
+            "\nReply only with JSON: {\"changed\": boolean, \"sentence\": string, \"reading\": string, " +
+            "\"english\": string, \"note\": string, \"card\": object or null}"
+        return sys to recentText(recent)
+    }
+
+    /** Full assistant mode: identify, remember and translate, like OmiGlass, with Japanese built in. */
+    fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean): Pair<String, String> {
+        val mem = if (s.summaries && memories.isNotEmpty())
+            "Things the learner asked you to remember (use them when relevant, e.g. who a dish is for or where " +
+                "they left something):\n" + memories.takeLast(30).joinToString("\n") { "- " + it.text } + "\n\n"
+        else ""
+        val sys = "You are a helpful wearable assistant for a Japanese learner. " + POV + "\n" + mem +
+            "Look at what is in front of them and give the most useful thing to know right now:\n" +
+            "- Identify the main object, food, plant, product type or place, and say what it is.\n" +
+            "- If there is text in any language, translate the important part.\n" +
+            "- If something you were told to remember is relevant, mention it.\n" +
+            (if (button) "- The learner pressed the button to ask about this, so always answer.\n"
+            else "- If nothing new or interesting is in view, set \"changed\" to false.\n") +
+            SAFE +
+            "\nAnswer with:\n" +
+            "- \"note\": the useful information in plain English, one or two short sentences.\n" +
+            "- \"sentence\": one natural Japanese sentence about the same thing, level " + levelText(s.level) + "\n" +
+            politeText(s) +
+            "- \"reading\": that sentence in hiragana.\n" +
+            "- \"english\": its English translation.\n" +
+            "- \"changed\": true if this is new compared with the previous sentences.\n" + cardRule(s) +
+            "\nReply only with JSON: {\"changed\": boolean, \"note\": string, \"sentence\": string, " +
+            "\"reading\": string, \"english\": string, \"card\": object or null}"
+        return sys to recentText(recent)
+    }
+
+    /** Quiz mode: asks the learner what something in view is called. */
+    fun quiz(s: Settings, recent: List<Entry>): Pair<String, String> {
+        val sys = "You are quizzing a Japanese learner about what they can see. " + POV +
+            "Pick ONE clear object or action in view and ask them, in simple Japanese, what it is called or what " +
+            "they are doing. Level: " + levelText(s.level) + "\n" + SAFE +
+            "Reply only with JSON: {\"question\": Japanese question (for example これは日本語で何ですか？), " +
+            "\"question_reading\": hiragana, \"question_english\": English, \"hint\": one-word English hint of what " +
+            "to look at (for example \"the cup\"), \"answer\": Japanese answer word or short phrase, " +
+            "\"answer_reading\": hiragana, \"answer_english\": English, \"card\": $CARD_FIELDS}"
+        val avoid = if (recent.isEmpty()) "" else "Avoid asking about: " + recent.takeLast(5).joinToString(", ") { it.ja }
+        return sys to avoid
+    }
+
+    /**
+     * Voice: the learner pressed three times and spoke. One request works out what they want and answers it.
+     */
+    fun voice(
+        s: Settings,
+        recent: List<Entry>,
+        memories: List<Memory>,
+        quizQuestion: String,
+        quizAnswer: String,
+        hasPhoto: Boolean,
+    ): Pair<String, String> {
+        val jobs = StringBuilder()
+        jobs.append("- \"question\": they ask something (in English or Japanese). Answer briefly and helpfully")
+        jobs.append(if (s.search) " (use Google Search for facts, news, prices or opening hours).\n" else ".\n")
+        if (hasPhoto) jobs.append("- \"describe\": they ask what something is, or what is written. Use the photo.\n")
+        jobs.append("- \"repeat\": they ask you to say the last sentence again or more slowly.\n")
+        if (s.summaries) jobs.append("- \"remember\": they ask you to remember something (\"remember that...\", " +
+            "\"this is Yuki\", \"my keys are...\"). Put the fact in \"remember\" as one clear English sentence, " +
+            "with the date and place if they said them.\n")
+        if (s.extras && s.howToSay) jobs.append("- \"how_to_say\": they ask how to say something in Japanese. " +
+            "Give the most natural way a native speaker would say it, at their level.\n")
+        if (s.extras && s.pronunciation) jobs.append("- \"pronunciation\": they are repeating a Japanese sentence " +
+            "(usually the last one) to practise. Judge their pronunciation from the audio: give a score 0-100, and in " +
+            "\"say_en\" one or two specific, kind tips (a sound, long vowel, double consonant or pitch). If it was " +
+            "good, say so. Put the correct sentence in \"say_ja\".\n")
+        if (quizQuestion.isNotBlank()) jobs.append("- \"quiz_answer\": they answer the quiz question " +
+            "\"$quizQuestion\" (correct answer: $quizAnswer). Say if they were right (accept any natural correct " +
+            "answer), and give the answer in \"say_ja\".\n")
+        jobs.append("- \"translate\": they want something translated. Translate it.\n")
+
+        val mem = if (s.summaries && memories.isNotEmpty())
+            "Things you were asked to remember:\n" + memories.takeLast(40).joinToString("\n") { "- " + it.text } + "\n\n"
+        else ""
+        val sys = "You are a Japanese learner's wearable assistant. You receive a short voice recording of them " +
+            "speaking" + (if (hasPhoto) ", and a photo from the camera on their clothing (their point of view)" else "") +
+            ".\nFirst write down exactly what they said in \"heard\". Then decide which of these they want:\n" + jobs +
+            "\n" + mem +
+            "Recent Japanese sentences you said (newest last): " + recent.takeLast(5).joinToString(" / ") { it.ja } + "\n" +
+            "Their level: " + levelText(s.level) + "\n" + politeText(s) +
+            "\nReply only with JSON: {\"intent\": one of the names above, \"heard\": string, " +
+            "\"say_en\": short English to say out loud first (or \"\"), \"say_ja\": Japanese to say out loud (or \"\"), " +
+            "\"reading\": say_ja in hiragana, \"meaning\": English meaning of say_ja, \"score\": number or null, " +
+            "\"remember\": string, \"card\": " +
+            (if (s.extras && s.flashcards) "for how_to_say, pronunciation or quiz_answer a flashcard $CARD_FIELDS, otherwise null"
+            else "null") + "}\n" +
+            "Keep spoken answers short: this is heard through earbuds while walking around."
+        return sys to "Here is what they said."
+    }
+
+    /** Daily recap: a short summary in easy Japanese plus words worth learning. */
+    fun recap(s: Settings, entries: List<Entry>): Pair<String, String> {
+        val sys = "You help a Japanese learner review their day. Below is everything their wearable said to them " +
+            "today (time, Japanese, English).\n" +
+            "1. \"recap\": a short story of their day in easy Japanese, 3 to 5 sentences, level " + levelText(s.level) +
+            "\n2. \"recap_reading\": the recap in hiragana.\n3. \"recap_english\": its English translation.\n" +
+            "4. \"cards\": the 5 to 10 most useful words from today for this learner (skip very basic words they " +
+            "surely know at this level), each as $CARD_FIELDS. Use a sentence from today when it fits, " +
+            "otherwise write a natural one.\n" +
+            "Reply only with JSON: {\"recap\": string, \"recap_reading\": string, \"recap_english\": string, \"cards\": [...]}"
+        val text = entries.joinToString("\n") {
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(it.time)) +
+                "  " + it.ja + "  (" + it.en + ")" + (if (it.note.isNotBlank()) "  note: " + it.note else "")
+        }
+        return sys to text
+    }
+
+    /** Summary of the day in English, for the Memories screen. */
+    fun summary(entries: List<Entry>, memories: List<Memory>): Pair<String, String> {
+        val sys = "Summarise this person's day from what their wearable camera assistant saw and said. Write in " +
+            "plain English: a short paragraph of what they did, then bullet points of anything worth remembering " +
+            "(places, people they mentioned, things to do). Do not invent anything. Add the key Japanese words " +
+            "from the day at the end as a list."
+        val text = entries.joinToString("\n") {
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(it.time)) +
+                "  " + it.en + (if (it.note.isNotBlank()) " / " + it.note else "") +
+                (if (it.heard.isNotBlank()) " / they said: " + it.heard else "") + "  [" + it.ja + "]"
+        } + "\n\nSaved memories today:\n" + memories.joinToString("\n") { it.text }
+        return sys to text
+    }
+
+    /** Short prompt for the phone's built-in offline model (Gemini Nano): it is small, so keep it simple. */
+    fun offline(s: Settings): String =
+        "This photo shows what a Japanese learner sees. Write ONE short, natural Japanese sentence about what " +
+            "they are doing (level " + (if (s.level == 1) "beginner" else if (s.level == 2) "elementary" else "intermediate") +
+            ", " + (if (s.polite) "です/ます form" else "casual") + ", no 私は). Then on the next line its reading in hiragana. " +
+            "Then on the next line the English meaning. Write only those three lines."
+}

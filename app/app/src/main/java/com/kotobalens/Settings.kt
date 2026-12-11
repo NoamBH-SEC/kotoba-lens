@@ -1,0 +1,113 @@
+package com.kotobalens
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+
+/** Every setting in the app, saved on the phone. Change them on the Settings screen. */
+class Settings private constructor(ctx: Context) {
+    private val p: SharedPreferences = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Goes up by one after every change, so the screens redraw. */
+    val changes = MutableStateFlow(0)
+
+    private fun edit(block: SharedPreferences.Editor.() -> Unit) {
+        p.edit().apply(block).apply()
+        changes.value = changes.value + 1
+    }
+    private fun s(k: String, d: String) = p.getString(k, d) ?: d
+    private fun i(k: String, d: Int) = p.getInt(k, d)
+    private fun f(k: String, d: Float) = p.getFloat(k, d)
+    private fun b(k: String, d: Boolean) = p.getBoolean(k, d)
+
+    // ---- Gemini ----
+    var apiKey: String get() = s("apiKey", ""); set(v) = edit { putString("apiKey", v.trim()) }
+    var visionModels: String
+        get() = s("visionModels", DEFAULT_VISION_MODELS); set(v) = edit { putString("visionModels", v.trim()) }
+    var ttsModels: String
+        get() = s("ttsModels", DEFAULT_TTS_MODELS); set(v) = edit { putString("ttsModels", v.trim()) }
+    var dailyLimit: Int get() = i("dailyLimit", 3000); set(v) = edit { putInt("dailyLimit", v) }
+
+    // ---- Japanese ----
+    var level: Int get() = i("level", 1); set(v) = edit { putInt("level", v.coerceIn(1, 3)) }
+    var polite: Boolean get() = b("polite", true); set(v) = edit { putBoolean("polite", v) }
+    /** 0 = Japanese only, 1 = English first, 2 = Japanese first. */
+    var englishMode: Int get() = i("englishMode", 1); set(v) = edit { putInt("englishMode", v.coerceIn(0, 2)) }
+    var englishPauseMs: Int get() = i("englishPauseMs", 700); set(v) = edit { putInt("englishPauseMs", v) }
+
+    // ---- Mode and feature switches ----
+    /** "narrate" = basic Japanese sentences, "assistant" = identify, remember and translate. */
+    var mode: String get() = s("mode", "narrate"); set(v) = edit { putString("mode", v) }
+    var summaries: Boolean get() = b("summaries", false); set(v) = edit { putBoolean("summaries", v) }
+    var search: Boolean get() = b("search", false); set(v) = edit { putBoolean("search", v) }
+    var extras: Boolean get() = b("extras", false); set(v) = edit { putBoolean("extras", v) }
+    var pronunciation: Boolean get() = b("pronunciation", true); set(v) = edit { putBoolean("pronunciation", v) }
+    var howToSay: Boolean get() = b("howToSay", true); set(v) = edit { putBoolean("howToSay", v) }
+    var readSigns: Boolean get() = b("readSigns", true); set(v) = edit { putBoolean("readSigns", v) }
+    var flashcards: Boolean get() = b("flashcards", true); set(v) = edit { putBoolean("flashcards", v) }
+    var quiz: Boolean get() = b("quiz", false); set(v) = edit { putBoolean("quiz", v) }
+
+    // ---- Voice and sound ----
+    var useGeminiVoice: Boolean get() = b("useGeminiVoice", true); set(v) = edit { putBoolean("useGeminiVoice", v) }
+    var voiceName: String get() = s("voiceName", "Kore"); set(v) = edit { putString("voiceName", v.trim()) }
+    var androidRate: Float get() = f("androidRate", 0.9f); set(v) = edit { putFloat("androidRate", v) }
+    /** "auto", "phone" (phone speaker or earbuds) or "clip" (the clip's own speaker). */
+    var output: String get() = s("output", "auto"); set(v) = edit { putString("output", v) }
+    var clipVolume: Float get() = f("clipVolume", 0.3f); set(v) = edit { putFloat("clipVolume", v) }
+
+    // ---- When the clip looks (sent to the clip) ----
+    var autoMode: Boolean get() = b("autoMode", true); set(v) = edit { putBoolean("autoMode", v) }
+    var checkSec: Int get() = i("checkSec", 4); set(v) = edit { putInt("checkSec", v) }
+    var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v) }
+    var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v) }
+    var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v) }
+    var camSleep: Boolean get() = b("camSleep", true); set(v) = edit { putBoolean("camSleep", v) }
+
+    // ---- Clip hardware (sent to the clip; it restarts when these change) ----
+    var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
+    var batteryFitted: Boolean get() = b("batteryFitted", false); set(v) = edit { putBoolean("batteryFitted", v) }
+
+    // ---- Offline ----
+    /** "off", "fallback" (only when online fails) or "always". Works only with the app open on screen. */
+    var offline: String get() = s("offline", "fallback"); set(v) = edit { putString("offline", v) }
+
+    // ---- History ----
+    var historyDays: Int get() = i("historyDays", 90); set(v) = edit { putInt("historyDays", v) }
+    var savePhotos: Boolean get() = b("savePhotos", true); set(v) = edit { putBoolean("savePhotos", v) }
+
+    // ---- Anki ----
+    var ankiDeck: String get() = s("ankiDeck", "Kaishi 1.5k::Kotoba Lens"); set(v) = edit { putString("ankiDeck", v.trim()) }
+    var ankiNoteType: String get() = s("ankiNoteType", "Kaishi 1.5k"); set(v) = edit { putString("ankiNoteType", v.trim()) }
+
+    // ---- Updates ----
+    /** Your GitHub repository, like "noam/kotoba-lens". */
+    var githubRepo: String get() = s("githubRepo", ""); set(v) = edit { putString("githubRepo", v.trim().removePrefix("https://github.com/").trim('/')) }
+    var githubToken: String get() = s("githubToken", ""); set(v) = edit { putString("githubToken", v.trim()) }
+
+    // ---- The paired clip ----
+    var deviceAddress: String get() = s("deviceAddress", ""); set(v) = edit { putString("deviceAddress", v) }
+    var keepScreenOn: Boolean get() = b("keepScreenOn", false); set(v) = edit { putBoolean("keepScreenOn", v) }
+
+    fun visionModelList() = visionModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    fun ttsModelList() = ttsModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** The settings the clip needs, as the JSON it reads. */
+    fun clipConfigJson(): String = JSONObject().apply {
+        put("checkSec", checkSec); put("minGapSec", minGapSec); put("maxQuietSec", maxQuietSec)
+        put("threshold", threshold); put("auto", autoMode); put("camSleep", camSleep)
+        put("volume", clipVolume.toDouble())
+        put("speaker", speakerFitted); put("divider", batteryFitted)
+    }.toString()
+
+    companion object {
+        // Best first. Each has its own free daily allowance; the app moves to the next one when one runs out
+        // and goes back to the first after midnight Pacific time, when Google resets them.
+        const val DEFAULT_VISION_MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it"
+        const val DEFAULT_TTS_MODELS = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview"
+
+        @Volatile private var instance: Settings? = null
+        fun get(ctx: Context): Settings =
+            instance ?: synchronized(this) { instance ?: Settings(ctx.applicationContext).also { instance = it } }
+    }
+}

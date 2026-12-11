@@ -1,0 +1,97 @@
+# Builds the phone app and the clip firmware in the cloud, then publishes them as a GitHub "release".
+# It runs every time you change something in the repository (or press "Run workflow" on the Actions tab).
+# The app's Clip tab downloads the newest release to update itself and the clip, with no computer.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish the release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 2.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------------------------------------------------------------- clip firmware
+      - name: Install the Arduino tools
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install the ESP32 board support and NimBLE
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install "NimBLE-Arduino"
+
+      - name: Build the firmware
+        run: |
+          # Stamp the version so the app can tell which firmware the clip runs
+          sed -i "s/#define FW_VERSION \"[^\"]*\"/#define FW_VERSION \"$VERSION\"/" firmware/KotobaLens/KotobaLens.ino
+          arduino-cli compile \
+            --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi \
+            --export-binaries \
+            --warnings default \
+            firmware/KotobaLens
+          mkdir -p out
+          B=firmware/KotobaLens/build/esp32.esp32.XIAO_ESP32S3
+          ls -la $B
+          cp $B/KotobaLens.ino.bin out/firmware-ota.bin            # sent to the clip over Bluetooth
+          cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
+          (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)
+
+      # ---------------------------------------------------------------- phone app
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Unpack the signing key kept in the repository
+        run: base64 -d app/app/kotobalens.keystore.b64 > app/app/kotobalens.keystore
+
+      - name: Use your own signing key, if you added one
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the app
+        working-directory: app
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # Empty secrets mean "use the key in the repository"
+          [ -z "$KEYSTORE_PASSWORD" ] && unset KEYSTORE_PASSWORD
+          [ -z "$KEY_ALIAS" ] && unset KEY_ALIAS
+          [ -z "$KEY_PASSWORD" ] && unset KEY_PASSWORD
+          gradle assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
+
+      # ---------------------------------------------------------------- publish
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Kotoba Lens ${{ env.VERSION }}
+          body: |
+            **Phone:** download KotobaLens.apk and open it (or use the app's Clip tab → Check for updates).
+            **Clip, first time:** flash firmware-full.bin with the web flasher (see the guide).
+            **Clip, later:** the app's Clip tab → Update clip (uses firmware-ota.bin).
+          files: out/*

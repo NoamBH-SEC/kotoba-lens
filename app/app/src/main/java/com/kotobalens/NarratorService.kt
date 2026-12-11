@@ -1,0 +1,243 @@
+package com.kotobalens
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.kotobalens.AppState.Conn
+import com.kotobalens.ai.Gemini
+import com.kotobalens.ai.OfflineAi
+import com.kotobalens.anki.AnkiExport
+import com.kotobalens.audio.Speech
+import com.kotobalens.ble.BleClient
+import com.kotobalens.ble.Protocol
+import com.kotobalens.data.Store
+import com.kotobalens.features.Pipeline
+import com.kotobalens.ota.Updater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Runs in the background (with a notification) so the clip keeps working with the screen off
+ * and the phone in your pocket.
+ */
+class NarratorService : Service(), BleClient.Listener {
+
+    companion object {
+        const val ACTION_STOP = "stop"
+        const val ACTION_PAUSE = "pause"
+        private const val CHANNEL = "narrator"
+
+        @Volatile var instance: NarratorService? = null
+            private set
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, NarratorService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, NarratorService::class.java).setAction(ACTION_STOP))
+        }
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    lateinit var settings: Settings
+    lateinit var store: Store
+    lateinit var gemini: Gemini
+    lateinit var offline: OfflineAi
+    lateinit var speech: Speech
+    lateinit var pipeline: Pipeline
+    lateinit var anki: AnkiExport
+    lateinit var updater: Updater
+    var ble: BleClient? = null
+        private set
+    private var statusJob: Job? = null
+    private var wake: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = Settings.get(this)
+        store = Store(this)
+        gemini = Gemini(this)
+        offline = OfflineAi()
+        speech = Speech(this, gemini) { ble }
+        pipeline = Pipeline(this, store, gemini, offline, speech) { ble }
+        anki = AnkiExport(this, store, speech)
+        updater = Updater(this)
+        wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
+        createChannel()
+        val n = notification("Starting…")
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        else startForeground(1, n)
+        instance = this
+        AppState.running.value = true
+        ble = BleClient(this, scope, this).also { it.start() }
+        scope.launch { store.cleanUp(settings.historyDays) }
+        // Keep the notification up to date
+        scope.launch {
+            AppState.conn.collectLatest { c ->
+                val text = when (c) {
+                    Conn.READY -> "Connected" + (if (AppState.paused.value) " (paused)" else "") +
+                        (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
+                    Conn.PAIRING -> "Pairing…"
+                    Conn.CONNECTING -> "Connecting to the clip…"
+                    Conn.SCANNING -> "Looking for the clip…"
+                    Conn.OFF -> "Off"
+                }
+                getSystemService(NotificationManager::class.java).notify(1, notification(text))
+            }
+        }
+        // Send changed settings to the clip
+        scope.launch {
+            settings.changes.drop(1).collectLatest {
+                delay(800)
+                sendConfig()
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_PAUSE -> setPaused(!AppState.paused.value)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        instance = null
+        AppState.running.value = false
+        ble?.stop()
+        speech.shutdown()
+        scope.cancel()
+        AppState.conn.value = Conn.OFF
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ helpers
+    private fun createChannel() {
+        val ch = NotificationChannel(CHANNEL, "Kotoba Lens", NotificationManager.IMPORTANCE_LOW)
+        ch.description = "Shows that the narrator is running"
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val pause = PendingIntent.getService(this, 1,
+            Intent(this, NarratorService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 2,
+            Intent(this, NarratorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Kotoba Lens")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, if (AppState.paused.value) "Resume" else "Pause", pause).build())
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+    }
+
+    /** Runs work with the phone kept awake until it finishes. */
+    private fun work(block: suspend () -> Unit) {
+        scope.launch {
+            wake?.acquire(3 * 60_000L)
+            try { block() } catch (e: Exception) { AppState.log("Error: ${e.message}") }
+            finally { if (wake?.isHeld == true) wake?.release() }
+        }
+    }
+
+    suspend fun sendConfig() {
+        val b = ble ?: return
+        if (b.ready) b.commandText(Protocol.CMD_SET_CONFIG, settings.clipConfigJson())
+    }
+
+    fun setPaused(p: Boolean) {
+        AppState.paused.value = p
+        scope.launch { ble?.command(Protocol.CMD_PAUSE, if (p) 1 else 0) }
+        speech.stop()
+        getSystemService(NotificationManager::class.java).notify(1, notification(if (p) "Paused" else "Running"))
+    }
+
+    // Buttons on the Home screen
+    fun captureNow() = scope.launch { ble?.command(Protocol.CMD_CAPTURE) }
+    fun repeatLast() = work { pipeline.onDoublePress() }
+    fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
+    fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
+    fun forgetClip() { ble?.forget(); ble?.start() }
+    fun reconnect() { ble?.stop(); ble?.start() }
+
+    // ------------------------------------------------------------ from the clip
+    override fun onReady() {
+        scope.launch {
+            sendConfig()
+            ble?.command(Protocol.CMD_PAUSE, if (AppState.paused.value) 1 else 0)
+            ble?.command(Protocol.CMD_GET_STATUS)
+            ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_READY.toByte())
+        }
+        statusJob?.cancel()
+        statusJob = scope.launch {
+            while (true) { delay(5 * 60_000L); ble?.command(Protocol.CMD_GET_STATUS) }
+        }
+    }
+
+    override fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int) {
+        AppState.log("Photo ${jpeg.size / 1024} KB (" + when (reason) {
+            Protocol.REASON_BUTTON -> "button"; Protocol.REASON_REQUEST -> "app"; else -> "auto, change $diff"
+        } + ")")
+        work { pipeline.onPhoto(jpeg, reason) }
+    }
+
+    override fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int) {
+        AppState.log("Recording ${data.size * 1000L / rate} ms")
+        work { pipeline.onVoice(data, rate, codec) }
+    }
+
+    override fun onEvent(ev: Int, arg: Int) {
+        when (ev) {
+            Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
+            Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)" }
+            Protocol.EV_PAUSE -> { AppState.paused.value = arg == 1; if (arg == 1) speech.stop() }
+            Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
+            Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")
+        }
+    }
+
+    override fun onStatus(json: String) {
+        runCatching {
+            val o = JSONObject(json)
+            AppState.clipFirmware.value = o.optString("fw", AppState.clipFirmware.value)
+            if (o.optBoolean("divider")) {
+                AppState.battery.value = o.optInt("bat", -1)
+                AppState.batteryMv.value = o.optInt("mv", 0)
+            }
+            AppState.clipHasSpeaker.value = o.optBoolean("speaker")
+            AppState.clipHasMic.value = o.optBoolean("mic")
+            AppState.paused.value = o.optBoolean("paused")
+        }
+    }
+
+    override fun onOtaAck(offset: Long, state: Int) = updater.onOtaAck(offset, state)
+
+    @Suppress("unused")
+    private fun geminiFor(): Gemini = gemini
+}

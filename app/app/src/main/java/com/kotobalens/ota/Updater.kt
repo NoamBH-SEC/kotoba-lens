@@ -1,0 +1,251 @@
+package com.kotobalens.ota
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.kotobalens.AppState
+import com.kotobalens.Settings
+import com.kotobalens.ble.BleClient
+import com.kotobalens.ble.Protocol
+import com.kotobalens.ble.put32
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Updates without a computer.
+ * Your GitHub repository builds the app and the clip firmware in the cloud and publishes them as a "release".
+ * This downloads them: the app installs like any downloaded app; the firmware goes to the clip over Bluetooth.
+ *
+ * How the clip update is kept safe:
+ *  - Only your paired phone can send it (the Bluetooth link is encrypted and bonded).
+ *  - The phone sends a SHA-256 fingerprint of the file first. The clip checks the whole file against it before
+ *    installing, so a damaged or incomplete file is thrown away.
+ *  - The clip keeps its old firmware. If the new one doesn't start and reconnect to your phone within
+ *    10 minutes, it goes back to the old one by itself.
+ */
+class Updater(private val ctx: Context) {
+    private val settings = Settings.get(ctx)
+
+    class Asset(val name: String, val apiUrl: String, val size: Long)
+    class Release(val tag: String, val version: String, val assets: List<Asset>) {
+        fun asset(name: String) = assets.firstOrNull { it.name == name }
+    }
+
+    companion object {
+        const val FIRMWARE_ASSET = "firmware-ota.bin"
+        const val FIRMWARE_SHA_ASSET = "firmware-ota.bin.sha256"
+        const val APK_ASSET = "KotobaLens.apk"
+
+        /** Compares versions like 2.0.14 and 2.0.9 by number. */
+        fun newer(a: String, b: String): Boolean {
+            val x = a.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+            val y = b.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+            for (i in 0 until maxOf(x.size, y.size)) {
+                val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
+                if (d != 0) return d > 0
+            }
+            return false
+        }
+
+        fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
+        fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun open(url: String, accept: String): HttpURLConnection {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 60000
+        c.setRequestProperty("Accept", accept)
+        c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        if (settings.githubToken.isNotBlank()) c.setRequestProperty("Authorization", "Bearer " + settings.githubToken)
+        return c
+    }
+
+    /** Reads the newest release of your repository. */
+    suspend fun latest(): Result<Release> = withContext(Dispatchers.IO) {
+        runCatching {
+            val repo = settings.githubRepo
+            require(repo.contains('/')) { "Enter your GitHub repository in Settings (like yourname/kotoba-lens)" }
+            val c = open("https://api.github.com/repos/$repo/releases/latest", "application/vnd.github+json")
+            val code = c.responseCode
+            if (code == 404) error("No release found. Has the GitHub build finished? (Private repo? Add a token.)")
+            if (code != 200) error("GitHub answered $code")
+            val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            val arr = o.getJSONArray("assets")
+            val assets = (0 until arr.length()).map {
+                val a = arr.getJSONObject(it)
+                Asset(a.getString("name"), a.getString("url"), a.optLong("size"))
+            }
+            val tag = o.getString("tag_name")
+            Release(tag, tag.removePrefix("v"), assets)
+        }
+    }
+
+    /** Downloads a release file (works for private repositories too, with a token). */
+    suspend fun download(a: Asset, progress: (String) -> Unit): ByteArray = withContext(Dispatchers.IO) {
+        var c = open(a.apiUrl, "application/octet-stream")
+        c.instanceFollowRedirects = false
+        if (c.responseCode in 301..308) {
+            // GitHub sends us to its file server; that link already carries permission, so no token is sent there.
+            val loc = c.getHeaderField("Location") ?: error("Download failed (no address)")
+            c.disconnect()
+            c = URL(loc).openConnection() as HttpURLConnection
+            c.connectTimeout = 15000
+            c.readTimeout = 60000
+        }
+        if (c.responseCode != 200) error("Download failed (${c.responseCode})")
+        val out = java.io.ByteArrayOutputStream()
+        c.inputStream.use { ins ->
+            val buf = ByteArray(16384)
+            var total = 0L
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                total += n
+                if (a.size > 0) progress("Downloading ${a.name}: ${total * 100 / a.size}%")
+            }
+        }
+        out.toByteArray()
+    }
+
+    // ------------------------------------------------------------ the app itself
+    /** Downloads the new app and opens Android's installer (you tap Update). */
+    suspend fun updateApp(r: Release, progress: (String) -> Unit): String {
+        val a = r.asset(APK_ASSET) ?: return "This release has no app file."
+        val bytes = runCatching { download(a, progress) }.getOrElse { return it.message ?: "Download failed" }
+        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+        val f = File(dir, APK_ASSET)
+        f.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(i)
+        return "Opening the installer…"
+    }
+
+    // ------------------------------------------------------------ the clip
+    private var ack: CompletableDeferred<Pair<Long, Int>>? = null
+    @Volatile private var resendFrom = -1L
+    @Volatile private var finalState = -1
+
+    /** The service passes the clip's replies here. */
+    fun onOtaAck(offset: Long, state: Int) {
+        when (state) {
+            Protocol.OTA_RESEND -> resendFrom = offset
+            Protocol.OTA_RECEIVING -> {}
+            else -> finalState = state
+        }
+        ack?.complete(offset to state)
+    }
+
+    private suspend fun waitAck(ms: Long): Pair<Long, Int>? {
+        val d = CompletableDeferred<Pair<Long, Int>>()
+        ack = d
+        return withTimeoutOrNull(ms) { d.await() }
+    }
+
+    /** Sends new firmware to the clip. Returns a message for the screen. */
+    suspend fun updateClip(ble: BleClient, r: Release, progress: (String) -> Unit): String {
+        if (!ble.ready) return "Connect the clip first."
+        val a = r.asset(FIRMWARE_ASSET) ?: return "This release has no firmware file."
+        val bin = runCatching { download(a, progress) }.getOrElse { return it.message ?: "Download failed" }
+        // Check the download against the fingerprint published with it
+        val sha = sha256(bin)
+        r.asset(FIRMWARE_SHA_ASSET)?.let { sa ->
+            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrDefault("")
+            if (published.length == 64 && published != hex(sha)) return "The download was damaged (fingerprint didn't match). Try again."
+        }
+        if (bin.size > 0x300000) return "Firmware file is too big for the clip."
+
+        finalState = -1
+        resendFrom = -1
+        val begin = ByteArray(1 + 4 + 32)
+        begin[0] = Protocol.CMD_OTA_BEGIN.toByte()
+        put32(begin, 1, bin.size.toLong())
+        System.arraycopy(sha, 0, begin, 5, 32)
+        val wait = CompletableDeferred<Pair<Long, Int>>()
+        ack = wait
+        if (!ble.write(begin)) return "Couldn't start the update."
+        val first = withTimeoutOrNull(5000) { wait.await() } ?: return "The clip didn't answer."
+        if (first.second == Protocol.OTA_TOO_BIG) return "The clip says the firmware is too big or it's out of memory."
+
+        val size = ble.chunkSize
+        var off = 0L
+        val t0 = System.currentTimeMillis()
+        var lastShown = 0L
+        while (off < bin.size) {
+            if (!ble.ready) return "Bluetooth disconnected during the update. Nothing was changed; try again."
+            if (resendFrom >= 0) { off = resendFrom; resendFrom = -1; delay(50) }
+            val n = minOf(size.toLong(), bin.size - off).toInt()
+            val m = ByteArray(5 + n)
+            m[0] = Protocol.CMD_OTA_CHUNK.toByte()
+            put32(m, 1, off)
+            System.arraycopy(bin, off.toInt(), m, 5, n)
+            if (!ble.write(m, fast = true)) { delay(100); continue }
+            off += n
+            if (off - lastShown > 8192 || off == bin.size.toLong()) {
+                lastShown = off
+                val pct = off * 100 / bin.size
+                val secs = (System.currentTimeMillis() - t0) / 1000
+                progress("Sending to clip: $pct% (${secs}s)")
+            }
+        }
+        // Let the clip catch up, then finish
+        delay(300)
+        if (resendFrom >= 0) return updateClipResume(ble, bin, progress)
+        progress("Clip is checking the file…")
+        ble.write(byteArrayOf(Protocol.CMD_OTA_END.toByte()))
+        var waited = 0
+        while (finalState < 0 && waited < 30000) {
+            if (resendFrom >= 0) return updateClipResume(ble, bin, progress)
+            delay(100); waited += 100
+        }
+        return when (finalState) {
+            Protocol.OTA_VERIFIED -> "Checked and installed. The clip is restarting into firmware ${r.version}. " +
+                "It confirms itself once it reconnects."
+            Protocol.OTA_BAD_CHECKSUM -> "The clip rejected the file (fingerprint didn't match). Nothing was changed."
+            Protocol.OTA_FLASH_ERROR -> "The clip couldn't write the new firmware. Nothing was changed."
+            else -> "No answer from the clip. If it restarted, check the firmware version after it reconnects."
+        }
+    }
+
+    /** Sends the rest after the clip asked for a missing piece. */
+    private suspend fun updateClipResume(ble: BleClient, bin: ByteArray, progress: (String) -> Unit): String {
+        var tries = 0
+        while (resendFrom >= 0 && tries < 20) {
+            tries++
+            var off = resendFrom
+            resendFrom = -1
+            AppState.log("Clip asked to resend from $off")
+            while (off < bin.size) {
+                val n = minOf(ble.chunkSize.toLong(), bin.size - off).toInt()
+                val m = ByteArray(5 + n)
+                m[0] = Protocol.CMD_OTA_CHUNK.toByte(); put32(m, 1, off)
+                System.arraycopy(bin, off.toInt(), m, 5, n)
+                if (!ble.write(m, fast = true)) return "Bluetooth problem during the update. Try again."
+                off += n
+                if (resendFrom >= 0) break
+            }
+            delay(300)
+            if (resendFrom < 0) {
+                progress("Clip is checking the file…")
+                ble.write(byteArrayOf(Protocol.CMD_OTA_END.toByte()))
+                var waited = 0
+                while (finalState < 0 && resendFrom < 0 && waited < 30000) { delay(100); waited += 100 }
+            }
+        }
+        return if (finalState == Protocol.OTA_VERIFIED) "Checked and installed. The clip is restarting."
+        else "The update didn't finish. Nothing was changed; try again."
+    }
+}

@@ -1,0 +1,291 @@
+package com.kotobalens.ai
+
+import android.content.Context
+import android.util.Base64
+import com.kotobalens.AppState
+import com.kotobalens.Settings
+import com.kotobalens.audio.Codec
+import com.kotobalens.audio.Pcm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+import java.time.ZoneId
+
+sealed class Part {
+    class Text(val text: String) : Part()
+    class Image(val jpeg: ByteArray) : Part()
+    class Audio(val data: ByteArray, val mime: String = "audio/wav") : Part()
+}
+
+class AiResult(val ok: Boolean, val text: String, val model: String, val error: String = "", val noConnection: Boolean = false)
+
+/**
+ * Talks to Google's Gemini API on the free tier.
+ * Tries the models in order; when one's free allowance is used up it moves to the next,
+ * and goes back to the first after midnight Pacific time (when Google resets them).
+ */
+class Gemini(ctx: Context) {
+    private val settings = Settings.get(ctx)
+    private val quota = ctx.getSharedPreferences("quota", Context.MODE_PRIVATE)
+
+    // Settings a model may reject (Gemma accepts fewer than Gemini). Remembered per model.
+    private val dropped = HashMap<String, Int>()
+    private val missing = HashSet<String>()
+    private val minuteBlock = HashMap<String, Long>()
+
+    companion object {
+        const val OPT_RES = 1
+        const val OPT_THINK = 2
+        const val OPT_JSON = 4
+        const val OPT_SYSTEM = 8
+        const val OPT_SEARCH = 16
+        const val STYLE_NORMAL = "calm, clear and natural, slightly slow"
+        const val STYLE_SLOW = "very slowly and clearly, like a teacher, with small pauses between words"
+        private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+        fun pacificDay(): String = LocalDate.now(ZoneId.of("America/Los_Angeles")).toString()
+
+        /** Finds the first {...} in the text and reads it, or returns null. */
+        fun parseJson(text: String): JSONObject? {
+            val a = text.indexOf('{')
+            val b = text.lastIndexOf('}')
+            if (a < 0 || b <= a) return null
+            return runCatching { JSONObject(text.substring(a, b + 1)) }.getOrNull()
+        }
+    }
+
+    // ---------------------------------------------------------------- allowance tracking
+    private fun usedUpToday(model: String) = quota.getString("out_$model", "") == pacificDay()
+    private fun markUsedUp(model: String) {
+        quota.edit().putString("out_$model", pacificDay()).apply()
+        AppState.log("$model: free allowance used up for today, moving to the next model")
+    }
+    private fun available(model: String): Boolean =
+        model !in missing && !usedUpToday(model) && System.currentTimeMillis() > (minuteBlock[model] ?: 0L)
+
+    fun callsToday(): Int = if (quota.getString("day", "") == pacificDay()) quota.getInt("calls", 0) else 0
+    private fun countCall() {
+        val day = pacificDay()
+        val n = if (quota.getString("day", "") == day) quota.getInt("calls", 0) else 0
+        quota.edit().putString("day", day).putInt("calls", n + 1).apply()
+    }
+
+    /** Text for the Settings screen: which models are used up today. */
+    fun quotaSummary(): String {
+        val all = settings.visionModelList() + settings.ttsModelList()
+        val out = all.filter { usedUpToday(it) }
+        return "${callsToday()} AI calls today. " +
+            (if (out.isEmpty()) "No models used up." else "Used up until midnight Pacific: " + out.joinToString(", "))
+    }
+
+    // ---------------------------------------------------------------- HTTP
+    private class Http(val code: Int, val body: String)
+
+    private suspend fun post(model: String, body: String): Http = withContext(Dispatchers.IO) {
+        val c = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 15000
+            c.readTimeout = 60000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setRequestProperty("x-goog-api-key", settings.apiKey)
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            Http(code, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "")
+        } catch (e: IOException) {
+            Http(-1, e.message ?: "no connection")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun errorMessage(h: Http): String =
+        runCatching { JSONObject(h.body).getJSONObject("error").optString("message") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: h.body.take(200)
+
+    private fun partJson(p: Part): JSONObject = when (p) {
+        is Part.Text -> JSONObject().put("text", p.text)
+        is Part.Image -> JSONObject().put("inline_data", JSONObject()
+            .put("mime_type", "image/jpeg").put("data", Base64.encodeToString(p.jpeg, Base64.NO_WRAP)))
+        is Part.Audio -> JSONObject().put("inline_data", JSONObject()
+            .put("mime_type", p.mime).put("data", Base64.encodeToString(p.data, Base64.NO_WRAP)))
+    }
+
+    private fun buildRequest(system: String, parts: List<Part>, json: Boolean, search: Boolean,
+                             temperature: Double, drop: Int): String {
+        val req = JSONObject()
+        val userParts = JSONArray()
+        parts.forEach { userParts.put(partJson(it)) }
+        if (system.isNotBlank()) {
+            if (drop and OPT_SYSTEM == 0) {
+                req.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            } else {
+                userParts.put(JSONObject().put("text", system))
+            }
+        }
+        req.put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", userParts)))
+        val gen = JSONObject().put("temperature", temperature).put("maxOutputTokens", 1500)
+        // JSON mode can't be combined with the search tool, so with search the prompt asks for JSON instead.
+        if (json && !search && drop and OPT_JSON == 0) gen.put("responseMimeType", "application/json")
+        if (drop and OPT_RES == 0 && parts.any { it is Part.Image }) gen.put("mediaResolution", "MEDIA_RESOLUTION_LOW")
+        if (drop and OPT_THINK == 0) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+        req.put("generationConfig", gen)
+        if (search && drop and OPT_SEARCH == 0) req.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        return req.toString()
+    }
+
+    /** After a "400 bad request", picks which setting to leave out next. Returns false if none are left. */
+    private fun dropNext(model: String, msg: String, search: Boolean): Boolean {
+        val d = dropped[model] ?: 0
+        val m = msg.lowercase()
+        val next = when {
+            d and OPT_THINK == 0 && "thinking" in m -> OPT_THINK
+            d and OPT_RES == 0 && "resolution" in m -> OPT_RES
+            d and OPT_JSON == 0 && ("json" in m || "mime" in m) -> OPT_JSON
+            d and OPT_SYSTEM == 0 && ("system" in m || "developer instruction" in m) -> OPT_SYSTEM
+            search && d and OPT_SEARCH == 0 && ("search" in m || "tool" in m) -> OPT_SEARCH
+            d and OPT_THINK == 0 -> OPT_THINK
+            d and OPT_RES == 0 -> OPT_RES
+            d and OPT_JSON == 0 -> OPT_JSON
+            d and OPT_SYSTEM == 0 -> OPT_SYSTEM
+            search && d and OPT_SEARCH == 0 -> OPT_SEARCH
+            else -> 0
+        }
+        if (next == 0) return false
+        dropped[model] = d or next
+        return true
+    }
+
+    private fun handleLimit(model: String, msg: String) {
+        val m = msg.lowercase()
+        if ("per day" in m || "perday" in m || "daily" in m || "requests_per_day" in m || "per_day" in m) markUsedUp(model)
+        else {
+            minuteBlock[model] = System.currentTimeMillis() + 60_000
+            AppState.log("$model: too many requests this minute, trying the next model")
+        }
+    }
+
+    /**
+     * Sends a request, trying each model in turn.
+     * json = ask for a JSON answer. search = let the model look things up on Google Search.
+     */
+    suspend fun generate(
+        system: String,
+        parts: List<Part>,
+        json: Boolean = true,
+        search: Boolean = false,
+        temperature: Double = 0.8,
+        models: List<String> = settings.visionModelList(),
+    ): AiResult {
+        if (settings.apiKey.isBlank()) return AiResult(false, "", "", "No Gemini API key yet: add it in Settings")
+        if (callsToday() >= settings.dailyLimit) return AiResult(false, "", "", "Daily safety limit reached (Settings)")
+        // Search works best on Gemini models, so try those first when searching.
+        val order = if (search) models.sortedBy { if (it.startsWith("gemma")) 1 else 0 } else models
+        var lastError = "all free models are used up for today"
+        var triedAny = false
+        for (model in order) {
+            if (!available(model)) continue
+            triedAny = true
+            for (attempt in 0 until 6) {
+                val body = buildRequest(system, parts, json, search, temperature, dropped[model] ?: 0)
+                val t0 = System.currentTimeMillis()
+                val h = post(model, body)
+                countCall()
+                AppState.log("$model: HTTP ${h.code} in ${System.currentTimeMillis() - t0} ms")
+                if (h.code == 200) {
+                    val text = runCatching {
+                        val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)
+                            .getJSONObject("content").getJSONArray("parts")
+                        buildString {
+                            for (i in 0 until ps.length()) {
+                                val p = ps.getJSONObject(i)
+                                if (!p.optBoolean("thought")) append(p.optString("text"))
+                            }
+                        }
+                    }.getOrDefault("")
+                    if (text.isNotBlank()) {
+                        AppState.modelUsed.value = model
+                        return AiResult(true, text, model)
+                    }
+                    lastError = "$model gave an empty answer"
+                    break
+                }
+                val msg = errorMessage(h)
+                lastError = "$model: $msg"
+                when {
+                    h.code < 0 -> return AiResult(false, "", model, "No internet connection", noConnection = true)
+                    (h.code == 400 && "api key" in msg.lowercase()) || h.code == 401 || h.code == 403 ->
+                        return AiResult(false, "", model, "The API key was refused: check it in Settings")
+                    h.code == 429 -> { handleLimit(model, msg); break }
+                    h.code == 404 -> { missing.add(model); AppState.log("$model not found, skipping it"); break }
+                    h.code == 400 && dropNext(model, msg, search) ->
+                        AppState.log("$model rejected a setting, retrying without it")
+                    else -> break
+                }
+            }
+        }
+        if (!triedAny) lastError = "all free models are used up for today (they reset at midnight Pacific)"
+        return AiResult(false, "", "", lastError)
+    }
+
+    // ---------------------------------------------------------------- voice
+    /** Gemini's voices, best first. Returns null if none worked (the app then uses the phone's own voice). */
+    suspend fun tts(text: String, style: String = STYLE_NORMAL): Pcm? {
+        if (settings.apiKey.isBlank() || !settings.useGeminiVoice || text.isBlank()) return null
+        for (model in settings.ttsModelList()) {
+            if (!available(model)) continue
+            var d = dropped[model] ?: 0
+            for (attempt in 0 until 3) {
+                val part = JSONObject().put("text", text)
+                if (d and 1 == 0) part.put("speech_metadata", JSONObject().put("style", style))
+                val voice = JSONObject()
+                if (d and 2 == 0) voice.put("voice", settings.voiceName)
+                else voice.put("prebuiltVoiceConfig", JSONObject().put("voiceName", settings.voiceName))
+                val req = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(part))))
+                    .put("generationConfig", JSONObject()
+                        .put("responseModalities", JSONArray().put("AUDIO"))
+                        .put("speechConfig", JSONObject().put("voiceConfig", voice)))
+                val h = post(model, req.toString())
+                countCall()
+                if (h.code == 200) {
+                    val pcm = runCatching {
+                        val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)
+                            .getJSONObject("content").getJSONArray("parts")
+                        var found: Pcm? = null
+                        for (i in 0 until ps.length()) {
+                            val inline = ps.getJSONObject(i).optJSONObject("inlineData")
+                                ?: ps.getJSONObject(i).optJSONObject("inline_data") ?: continue
+                            val bytes = Base64.decode(inline.optString("data"), Base64.DEFAULT)
+                            val mime = inline.optString("mimeType", inline.optString("mime_type"))
+                            val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                            found = Codec.fromWav(bytes) ?: Codec.fromRaw(bytes, rate)
+                            break
+                        }
+                        found
+                    }.getOrNull()
+                    if (pcm != null && pcm.samples.isNotEmpty()) return pcm
+                    break
+                }
+                val msg = errorMessage(h)
+                when {
+                    h.code < 0 -> return null
+                    h.code == 401 || h.code == 403 -> return null
+                    h.code == 429 -> { handleLimit(model, msg); break }
+                    h.code == 404 -> { missing.add(model); break }
+                    h.code == 400 && d and 1 == 0 -> { d = d or 1; dropped[model] = d }
+                    h.code == 400 && d and 2 == 0 -> { d = d or 2; dropped[model] = d }
+                    else -> break
+                }
+            }
+        }
+        return null
+    }
+}
