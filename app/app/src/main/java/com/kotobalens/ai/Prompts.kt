@@ -49,12 +49,35 @@ object Prompts {
             "\nIf the scene is the same, still write a fresh sentence about a different detail, and set changed to false."
     }
 
+    /**
+     * When there's no clear action (walking down a street, looking out of a window), say something specific and
+     * natural about the scene instead of a vague label like "this is a street".
+     */
+    private const val SCENE =
+        "If no specific action is clear (for example the learner is walking, waiting or just looking around), " +
+            "describe the scene instead with the single most noticeable, concrete thing, the way a friend walking " +
+            "beside them might comment on it. Good subjects: one object and a quality of it (its size, colour, " +
+            "shape or how many there are), the weather, the sky or the light, the season, how busy or quiet the " +
+            "place is, or what people around are generally doing (never who they are). Only say what the photo " +
+            "really shows: judge the weather from the sky, shadows, umbrellas or wet ground, and if you can't " +
+            "tell, talk about something else. Never give a vague label such as 道です。, 外にいます。, これは通りです。 " +
+            "or 部屋です。, and don't repeat the topic of the previous sentences: pick a different detail each time.\n"
+
+    /** Example scene sentences, so the model sees the right length and grammar for the chosen level. */
+    private fun sceneExamples(level: Int): String = "Examples of good scene sentences at this level: " + when (level) {
+        1 -> "あの木は大きくて緑です。 / 今日は人が多いですね。 / 空が青くて、いい天気です。 / 赤い車が止まっています。"
+        2 -> "道の両側に背の高い木が並んでいます。 / 今日は曇っていて、少し寒そうです。 / " +
+            "駅の前にたくさんの人が集まっています。 / 雨が降ったので、道がぬれています。"
+        else -> "木の葉が黄色くなってきて、すっかり秋らしい景色ですね。 / 夕方なのに、まだ空がずいぶん明るいです。 / " +
+            "平日の昼なのに、この通りは思ったより人が少ないですね。"
+    } + " (Match the politeness rule below.)"
+
     /** Basic mode: one natural Japanese sentence about what the learner is doing. */
     fun narrate(s: Settings, recent: List<Entry>, button: Boolean): Pair<String, String> {
         var sys = "You narrate a Japanese learner's day in Japanese. " + POV + "\n" +
-            "Write ONE sentence about what the learner is doing right now (or, if no action is clear, the most " +
-            "interesting thing in front of them), exactly as a native speaker would naturally say it out loud. " +
-            "Never translate word for word from English.\n\nLevel: " + levelText(s.level) + "\n\nRules:\n" + SAFE +
+            "Write ONE sentence about what the learner is doing right now, exactly as a native speaker would " +
+            "naturally say it out loud. Never translate word for word from English.\n\n" +
+            SCENE + sceneExamples(s.level) + "\n\nLevel: " + levelText(s.level) + "\n\nRules:\n" + SAFE +
             "- Drop the subject 私は, as Japanese speakers naturally do.\n" + politeText(s)
         if (s.extras && s.readSigns && button)
             sys += "- If the photo is mainly Japanese text (a sign, menu, label or screen), read the most important " +
@@ -87,6 +110,7 @@ object Prompts {
             "\nAnswer with:\n" +
             "- \"note\": the useful information in plain English, one or two short sentences.\n" +
             "- \"sentence\": one natural Japanese sentence about the same thing, level " + levelText(s.level) + "\n" +
+            "  " + SCENE +
             politeText(s) +
             "- \"reading\": that sentence in hiragana.\n" +
             "- \"english\": its English translation.\n" +
