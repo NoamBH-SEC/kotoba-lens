@@ -42,6 +42,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    lint {
+        // The AnkiDroid library adds lint rules meant for AnkiDroid's own code; they don't apply here.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 }
 
 kotlin {
