@@ -2,7 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## Next release
+## 2.0.6
+
+- Changes to the README or this changelog alone no longer start a new build.
+
+## 2.0.5
 
 - **Narration describes the scene when you're not doing anything in particular.** While walking, waiting or looking around, the sentence is now about one concrete, noticeable thing: a big green tree, how busy the street is, the weather, the light or the season. It's no longer a vague label like 「道です。」. Each level has its own example sentences, so the length and grammar match the level chosen in the app. Full assistant mode follows the same rule for its Japanese sentence.
 - **Each release now lists what changed** since the one before, taken from these change descriptions.

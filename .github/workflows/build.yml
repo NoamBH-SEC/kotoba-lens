@@ -6,6 +6,8 @@ name: Build
 on:
   push:
     branches: [main]
+    paths-ignore:        # changes to the README or changelog alone don't need a new build
+      - '**.md'
   workflow_dispatch:
 
 permissions:
