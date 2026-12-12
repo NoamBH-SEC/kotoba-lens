@@ -2,6 +2,15 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.10
+
+- **Wi-Fi photos at home** (optional): on your home Wi-Fi the clip sends full-size photos (up to 2048×1536) over Wi-Fi; Bluetooth everywhere else.
+- **Photos, time-lapses and storage** (History tab): pick photos, an hour, a day, a week or everything, then save them to the Gallery, save a ZIP backup, make a time-lapse video, or delete photos, talk history and sentences separately.
+- **Compress old photos:** photos older than 7 days made smaller, each only once, by button or daily.
+- **Keep every photo** setting, for smoother time-lapses.
+- **microSD card:** the clip looks for a card when the phone connects and every 3 hours; new "Check microSD card now" button on the Clip tab.
+- **Free allowance:** 10% kept spare instead of 20%, so more automatic sentences.
+
 ## 2.0.9
 
 - **Home screen widget** (optional): the last sentence with Look, Repeat and Pause buttons.
