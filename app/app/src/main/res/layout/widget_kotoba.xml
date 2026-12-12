@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home screen widget: the last sentence and three buttons -->
+<!-- Home screen widget: the last sentence, its reading and meaning, and three buttons (Look is the main one) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="12dp"
     android:background="@drawable/widget_bg">
 
     <TextView
@@ -12,7 +16,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Kotoba Lens"
-        android:textColor="#FFFFFFFF"
+        android:textColor="@color/text"
         android:textSize="20sp"
         android:maxLines="2"
         android:ellipsize="end" />
@@ -21,7 +25,7 @@
         android:id="@+id/w_reading"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="#CCFFFFFF"
+        android:textColor="@color/text_muted"
         android:textSize="13sp"
         android:maxLines="1"
         android:ellipsize="end" />
@@ -30,36 +34,60 @@
         android:id="@+id/w_en"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="#CCFFFFFF"
+        android:layout_marginTop="2dp"
+        android:textColor="@color/text"
         android:textSize="13sp"
         android:maxLines="2"
         android:ellipsize="end" />
 
+    <!-- Pushes the buttons to the bottom (a widget can't use Space) -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal">
 
-        <Button
+        <TextView
             android:id="@+id/w_look"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
+            android:gravity="center"
+            android:background="@drawable/widget_btn_primary"
+            android:textColor="@color/panel"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
             android:text="Look" />
 
-        <Button
+        <TextView
             android:id="@+id/w_repeat"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:gravity="center"
+            android:background="@drawable/widget_btn"
+            android:textColor="@color/text"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
             android:text="Repeat" />
 
-        <Button
+        <TextView
             android:id="@+id/w_pause"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:gravity="center"
+            android:background="@drawable/widget_btn"
+            android:textColor="@color/text"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
             android:text="Pause" />
     </LinearLayout>
 </LinearLayout>

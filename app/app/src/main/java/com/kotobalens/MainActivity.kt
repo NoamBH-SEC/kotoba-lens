@@ -11,6 +11,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,33 +21,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,12 +50,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.kotobalens.AppState.Conn
+import com.kotobalens.ui.*
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import com.kotobalens.anki.AnkiExport
 import com.kotobalens.audio.Say
 import com.kotobalens.data.Card as FlashCard
@@ -85,7 +87,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings.get(this)
-        setContent { AppTheme { App() } }
+        // Light theme only: dark status and navigation bar icons on the light background
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(0xFFF7F9FC.toInt(), 0xFFF7F9FC.toInt()),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(0xFFF7F9FC.toInt(), 0xFFF7F9FC.toInt()),
+        )
+        setContent { KotobaTheme { App() } }
     }
 
     override fun onResume() {
@@ -99,81 +106,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// ====================================================================== theme and small parts
-@Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val ctx = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val scheme = if (Build.VERSION.SDK_INT >= 31) {
-        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-    } else if (dark) darkColorScheme() else lightColorScheme()
-    MaterialTheme(colorScheme = scheme) { Surface(Modifier.fillMaxSize()) { content() } }
-}
-
-@Composable
-fun Title(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
-}
-
-@Composable
-fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-fun SwitchRow(label: String, hint: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label)
-            if (hint.isNotEmpty()) Hint(hint)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
-
-/** A row of buttons where one is chosen. */
-@Composable
-fun Choice(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Column(Modifier.padding(vertical = 4.dp)) {
-        if (label.isNotEmpty()) Text(label)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((value, text) in options) {
-                if (value == selected) Button(onClick = { onSelect(value) }) { Text(text) }
-                else OutlinedButton(onClick = { onSelect(value) }) { Text(text) }
-            }
-        }
-    }
-}
-
-@Composable
-fun TextSetting(label: String, value: String, hint: String = "", secret: Boolean = false, onChange: (String) -> Unit) {
-    var text by remember { mutableStateOf(value) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it; onChange(it) },
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    )
-    if (hint.isNotEmpty()) Hint(hint)
-}
-
-@Composable
-fun NumberSetting(label: String, value: Int, hint: String = "", onChange: (Int) -> Unit) {
-    var text by remember { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { t -> text = t.filter { it.isDigit() }; text.toIntOrNull()?.let(onChange) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    )
-    if (hint.isNotEmpty()) Hint(hint)
-}
-
 private fun service(): NarratorService? = NarratorService.instance
 
 private val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
@@ -182,7 +114,7 @@ private val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
 @Composable
 fun App() {
     val ctx = LocalContext.current
-    var tab by remember { mutableStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(0) }   // kept when the phone rotates
     val needed = remember {
         buildList {
             if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT) }
@@ -201,22 +133,13 @@ fun App() {
         else askPerms.launch(needed.toTypedArray())
     }
 
-    val tabs = listOf("🏠" to "Home", "📜" to "History", "🎌" to "Learn", "📎" to "Clip", "⚙️" to "Settings")
-    Scaffold(bottomBar = {
-        NavigationBar {
-            tabs.forEachIndexed { i, (icon, name) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                    icon = { Text(icon, fontSize = 20.sp) }, label = { Text(name) })
-            }
-        }
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+    Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(tab) { tab = it } }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = K.s16)) {
             if (!hasPerms) {
-                Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("The app needs Bluetooth (to talk to the clip) and notifications (to keep running in your pocket).")
-                        Button(onClick = { askPerms.launch(needed.toTypedArray()) }) { Text("Allow") }
-                    }
+                Panel(Modifier.padding(top = K.s12)) {
+                    Text("Kotoba Lens needs Bluetooth to talk to the clip, and notifications to keep running in your pocket.")
+                    Spacer(Modifier.height(K.s12))
+                    Button(onClick = { askPerms.launch(needed.toTypedArray()) }) { Text("Allow Bluetooth and notifications") }
                 }
             }
             when (tab) {
@@ -225,6 +148,28 @@ fun App() {
                 2 -> LearnScreen()
                 3 -> ClipScreen()
                 else -> SettingsScreen()
+            }
+        }
+    }
+}
+
+/** The tab bar: quieter than the content. Switching is instant. */
+@Composable
+fun TabBar(tab: Int, onTab: (Int) -> Unit) {
+    val tabs = listOf(KIcons.Home to "Home", KIcons.History to "History", KIcons.Learn to "Learn",
+        KIcons.Clip to "Clip", KIcons.Settings to "Settings")
+    Column(Modifier.fillMaxWidth().background(K.AppBg).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(K.BorderSubtle))
+        Row(Modifier.fillMaxWidth().height(58.dp)) {
+            tabs.forEachIndexed { i, (icon, name) ->
+                val on = tab == i
+                Column(Modifier.weight(1f).fillMaxHeight()
+                    .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = name) { onTab(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = if (on) K.Accent else K.Solid)
+                    Spacer(Modifier.height(2.dp))
+                    Text(name, style = MaterialTheme.typography.labelSmall, color = if (on) K.AccentText else K.TextMuted)
+                }
             }
         }
     }
@@ -251,92 +196,127 @@ fun HomeScreen() {
     val scope = rememberCoroutineScope()
     ver.hashCode()
 
+    val reduced = reducedMotion()
+
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        Spacer(Modifier.height(12.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                val dot = when (conn) { Conn.READY -> "🟢"; Conn.OFF -> "⚫"; else -> "🟡" }
-                Text("$dot  " + when (conn) {
-                    Conn.READY -> "Clip connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
-                    Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> if (running) "Bluetooth off" else "Stopped"
-                }, fontWeight = FontWeight.Bold)
-                if (detail.isNotEmpty() && conn != Conn.READY) Hint(detail)
-                Row {
-                    Text(if (battery >= 0) "🔋 Clip battery $battery%" else "🔋 Clip battery: not wired (see guide)",
-                        style = MaterialTheme.typography.bodySmall)
+        ScreenHeader("Kotoba Lens")
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                StatusDot(when (conn) { Conn.READY -> if (paused) K.Amber else K.Green; Conn.OFF -> K.Solid; else -> K.Amber })
+                Text(when (conn) {
+                    Conn.READY -> if (paused) "Clip connected, paused" else "Clip connected"
+                    Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
+                    Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> if (running) "Bluetooth is off" else "Stopped"
+                }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (battery >= 0) {
+                    Icon(KIcons.Battery, "Clip battery", Modifier.size(16.dp), tint = K.Solid)
+                    Text("$battery%", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
                 }
-                Text(if (s.mode == "assistant") "Mode: full assistant" else "Mode: Japanese sentences",
-                    style = MaterialTheme.typography.bodySmall)
-                if (busy.isNotEmpty()) Text("⏳ $busy", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    if (running) {
-                        Button(onClick = { service()?.setPaused(!paused) }) { Text(if (paused) "Resume" else "Pause") }
-                        OutlinedButton(onClick = { NarratorService.stop(ctx) }) { Text("Stop") }
-                    } else Button(onClick = { NarratorService.start(ctx) }) { Text("Start") }
-                }
+            }
+            if (detail.isNotEmpty() && conn != Conn.READY) Hint(detail, Modifier.padding(top = K.s4))
+            Hint(if (s.mode == "assistant") "Full assistant mode" else "Japanese sentences mode", Modifier.padding(top = K.s4))
+            BusyLine(busy)
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
+                if (running) {
+                    OutlinedButton(onClick = { service()?.setPaused(!paused) }, icon = if (paused) KIcons.Play else KIcons.Pause) {
+                        Text(if (paused) "Resume" else "Pause")
+                    }
+                    TextButton(onClick = { NarratorService.stop(ctx) }) { Text("Stop") }
+                } else Button(onClick = { NarratorService.start(ctx) }, icon = KIcons.Play) { Text("Start") }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                val e = last
-                if (e == null) Hint("The last thing it said appears here.")
-                else {
-                    if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}")
-                    if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 26.sp)
-                    if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, fontSize = 16.sp)
-                    if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodyMedium)
-                    if (e.note.isNotEmpty()) Text("💡 " + e.note, style = MaterialTheme.typography.bodyMedium)
-                    Hint(timeFmt.format(Date(e.time)) + "  ·  " + e.model)
-                }
-                if (quiz.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text("❓ $quiz")
-                    Hint("Press the clip 3 times and answer, or press twice to hear the answer.")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Button(onClick = { service()?.captureNow() }, enabled = conn == Conn.READY) { Text("Look now") }
-                    OutlinedButton(onClick = { service()?.repeatLast() }) { Text("Repeat") }
-                    OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY) { Text("Talk") }
+        Spacer(Modifier.height(K.s12))
+        Panel {
+            // Signature moment 1: a new sentence fades and rises in, 200 ms (fade only with reduced motion)
+            AnimatedContent(
+                targetState = last,
+                contentKey = { it?.time },
+                transitionSpec = {
+                    (fadeIn(tween(200, easing = K.EaseOut)) +
+                        slideInVertically(tween(200, easing = K.EaseOut)) { if (reduced) 0 else it / 10 }) togetherWith
+                        fadeOut(tween(120))
+                },
+                label = "sentence",
+            ) { e ->
+                Column(Modifier.fillMaxWidth()) {
+                    if (e == null) EmptyState("No sentences yet",
+                        "Press the clip's button once, or tap Look now. What it says appears here.")
+                    else {
+                        if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}", Modifier.padding(bottom = K.s4))
+                        if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 26.sp, lineHeight = 36.sp)
+                        if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, fontSize = 16.sp, color = K.TextMuted)
+                        if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8))
+                        if (e.note.isNotEmpty()) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(KIcons.Info, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.Accent)
+                            Text(e.note, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Text(timeFmt.format(Date(e.time)) + "  ·  " + e.model, style = MaterialTheme.typography.labelSmall,
+                            color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
+                    }
                 }
             }
+            if (quiz.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = K.s12), color = K.BorderSubtle)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(KIcons.Question, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.Accent)
+                    Text(quiz, style = MaterialTheme.typography.bodyMedium)
+                }
+                Hint("Press the clip 3 times and answer, or twice to hear the answer.", Modifier.padding(top = K.s4))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
+                Button(onClick = { service()?.captureNow() }, enabled = conn == Conn.READY, icon = KIcons.Look) { Text("Look now") }
+                OutlinedButton(onClick = { service()?.repeatLast() }, enabled = last != null, icon = KIcons.Repeat) { Text("Repeat") }
+                OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
+            }
+            if (conn != Conn.READY && running) Hint("Look now and Talk work once the clip is connected.", Modifier.padding(top = K.s8))
         }
 
         Title("Mode")
         Choice("", listOf("narrate" to "Japanese sentences", "assistant" to "Full assistant"), s.mode) { s.mode = it }
-        Hint(if (s.mode == "assistant") "Identifies things, translates text, remembers what you tell it, answers questions."
-        else "Says one natural Japanese sentence about what you're doing, like the original plan.")
+        Hint(if (s.mode == "assistant") "Identifies things, translates text, remembers what you tell it and answers questions."
+        else "Says one natural Japanese sentence about what you're doing.")
 
         SwitchRow("Keep screen on", "Needed for offline AI: Android only lets it run while the app is on screen.",
             s.keepScreenOn) { s.keepScreenOn = it; (ctx as? MainActivity)?.applyScreenOn() }
 
-        Hint("Optional: a home screen widget shows the last sentence with Look, Repeat and Pause buttons. " +
-            "Long-press your home screen, tap Widgets, then Kotoba Lens.")
-
         Title("Ask")
-        OutlinedTextField(value = question, onValueChange = { question = it },
-            label = { Text("Type a question (e.g. How do I say \"I'm tired\"?)") }, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val svc = service() ?: return@Button
+        OutlinedTextField(value = question, onValueChange = { question = it }, colors = fieldColors(),
+            label = { Text("Type a question, e.g. How do I say \"I'm tired\"?") }, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            OutlinedButton(onClick = {
+                val svc = service() ?: return@OutlinedButton
                 answer = "…"
                 scope.launch { answer = svc.pipeline.askTyped(question) }
-            }, enabled = question.isNotBlank() && running) { Text("Ask") }
-            if (answer.isNotEmpty() && answer != "…") OutlinedButton(onClick = {
-                val svc = service() ?: return@OutlinedButton
+            }, enabled = question.isNotBlank() && running, loading = answer == "…") { Text("Ask") }
+            if (answer.isNotEmpty() && answer != "…") TextButton(onClick = {
+                val svc = service() ?: return@TextButton
                 svc.scope.launch { svc.speech.speak(listOf(Say(answer, true))) }
-            }) { Text("Read it out") }
+            }, icon = KIcons.Play) { Text("Read it out") }
         }
-        if (answer.isNotEmpty()) Text(answer, modifier = Modifier.padding(vertical = 6.dp))
+        if (answer.isNotEmpty() && answer != "…") Text(answer, modifier = Modifier.padding(vertical = K.s8))
+        if (!running) Hint("Start the app above to ask questions.")
 
-        Title("Clip buttons")
-        Hint("1 press: describe now · 2 presses: repeat (or quiz answer) · 3 presses: talk to it · " +
-            "hold 2 s: pause/resume · hold 6 s: let a new phone pair")
+        Title("Clip button")
+        for ((press, what) in listOf("1 press" to "Describe now", "2 presses" to "Repeat, or hear the quiz answer",
+            "3 presses" to "Talk to it", "Hold 2 s" to "Pause or resume", "Hold 6 s" to "Let a new phone pair")) {
+            Row(Modifier.padding(vertical = 3.dp)) {
+                Text(press, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.width(88.dp))
+                Text(what, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Hint("A home screen widget with Look, Repeat and Pause is also available: long-press your home screen, " +
+            "tap Widgets, then Kotoba Lens.", Modifier.padding(top = K.s12))
 
-        TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide activity log" else "Show activity log") }
-        if (showLog) for (line in log.takeLast(40).reversed()) Text(line, fontSize = 11.sp)
-        Spacer(Modifier.height(24.dp))
+        TextButton(onClick = { showLog = !showLog }, modifier = Modifier.padding(top = K.s16)) {
+            Text(if (showLog) "Hide activity log" else "Show activity log")
+        }
+        if (showLog) {
+            if (log.isEmpty()) Hint("Nothing logged yet.")
+            for (line in log.takeLast(40).reversed()) Text(line, fontSize = 12.sp, lineHeight = 16.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = K.TextMuted)
+        }
+        Spacer(Modifier.height(K.s24))
     }
 }
 
@@ -359,24 +339,26 @@ fun HistoryScreen() {
     LaunchedEffect(day, last) { entries = store.entries(day); summary = store.summary(day) }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        OutlinedButton(onClick = { view = "photos" }, modifier = Modifier.padding(top = 8.dp)) {
-            Text("Photos, time-lapses and storage →")
-        }
-        Title("Day")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (d in days.take(30)) {
-                if (d == day) Button(onClick = {}) { Text(d.substring(5)) }
-                else OutlinedButton(onClick = { day = d }) { Text(d.substring(5)) }
+        ScreenHeader("History") {
+            TextButton(onClick = { view = "photos" }) {
+                Text("Photos and storage")
+                Icon(KIcons.ChevronRight, null, Modifier.size(16.dp))
             }
         }
+        if (days.isEmpty()) {
+            EmptyState("Nothing saved yet", "Every sentence the clip says is kept here by day, with its photo and " +
+                "word breakdown. Start the app on the Home tab and press the clip's button.")
+            return@Column
+        }
+        Choice("", days.take(30).map { it to it.substring(5) }, day) { day = it }
         if (s.summaries) {
             Title("Summary")
             if (summary.isNotEmpty()) Text(summary) else Hint("No summary yet for this day.")
-            Button(onClick = {
-                val svc = service() ?: return@Button
+            OutlinedButton(onClick = {
+                val svc = service() ?: return@OutlinedButton
                 summary = "Working…"
                 scope.launch { summary = svc.pipeline.summarise(day) }
-            }) { Text("Summarise this day") }
+            }, loading = summary == "Working…") { Text("Summarise this day") }
 
             Title("Memories")
             Hint("Things you asked it to remember (press the clip 3 times and say \"remember that…\"). " +
@@ -388,7 +370,8 @@ fun HistoryScreen() {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(newMemory, { newMemory = it }, label = { Text("Add a memory") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(newMemory, { newMemory = it }, label = { Text("Add a memory") }, colors = fieldColors(),
+                    modifier = Modifier.weight(1f))
                 TextButton(onClick = {
                     if (newMemory.isNotBlank()) { store.addMemory(newMemory.trim()); newMemory = ""; memories = store.memories() }
                 }) { Text("Add") }
@@ -397,7 +380,7 @@ fun HistoryScreen() {
         JournalSection(day, store)
 
         Title("What it said (${entries.size})")
-        if (entries.isEmpty()) Hint("Nothing yet.")
+        if (entries.isEmpty()) Hint("Nothing said on this day.")
         for (e in entries.reversed()) HistoryRow(e)
         Spacer(Modifier.height(24.dp))
     }
@@ -427,23 +410,32 @@ fun HistoryRow(e: Entry) {
                 BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
         }.getOrNull()
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(top = K.s8)) {
+        Row(verticalAlignment = Alignment.Top) {
             if (thumb != null) {
-                Image(bitmap = thumb, contentDescription = "Photo", modifier = Modifier.width(96.dp).height(72.dp))
-                Spacer(Modifier.width(8.dp))
+                Image(bitmap = thumb, contentDescription = "Photo", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.width(88.dp).height(66.dp).clip(K.control).border(1.dp, K.BorderSubtle, K.control))
+                Spacer(Modifier.width(K.s12))
             }
             Column(Modifier.weight(1f)) {
                 if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 18.sp,
                     modifier = androidx.compose.ui.Modifier.clickable { open = !open })
                 if (e.reading.isNotEmpty() && e.reading != e.ja) Hint(e.reading)
                 if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodySmall)
-                if (e.note.isNotEmpty()) Text("💡 " + e.note, style = MaterialTheme.typography.bodySmall)
+                if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodySmall, color = K.AccentText)
                 if (e.heard.isNotEmpty()) Hint("You said: " + e.heard)
-                Hint(timeFmt.format(Date(e.time)) + " · " + e.kind + if (words.isNotEmpty() && !open) " · tap the sentence for its words" else "")
+                Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind + if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
+                    style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
                 if (open && words.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (w in words) OutlinedButton(onClick = { picked = if (picked == w) null else w }) { Text(w.w) }
+                        for (w in words) {
+                            val on = picked == w
+                            Box(Modifier.clip(K.control).background(if (on) K.AccentSubtle else K.Panel)
+                                .border(1.dp, if (on) K.AccentBorder else K.BorderSubtle, K.control)
+                                .clickable { picked = if (on) null else w }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(w.w, fontSize = 16.sp, color = if (on) K.AccentText else K.Text)
+                            }
+                        }
                     }
                     picked?.let { w ->
                         Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
@@ -460,12 +452,12 @@ fun HistoryRow(e: Entry) {
                     }
                 }
             }
-            TextButton(onClick = {
-                val svc = service() ?: return@TextButton
+            if (e.ja.isNotEmpty()) IconAction(KIcons.Play, "Say it again", {
+                val svc = service() ?: return@IconAction
                 svc.scope.launch { svc.speech.speak(listOf(Say(e.ja, false))) }
-            }) { Text("▶") }
+            })
         }
-        HorizontalDivider()
+        HorizontalDivider(Modifier.padding(top = K.s8), color = K.BorderSubtle)
     }
 }
 
@@ -489,6 +481,7 @@ fun LearnScreen() {
     ver.hashCode()
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        ScreenHeader("Learn")
         ProgressSection(store, s)
         SwitchRow("Japanese learning extras", "Pronunciation practice, \"How do I say…?\", reading signs and menus, " +
             "flashcards and quiz.", s.extras) { s.extras = it }
@@ -513,8 +506,8 @@ fun LearnScreen() {
 
         Title("Daily recap")
         Hint("A short story of your day in easy Japanese, and the most useful words from it added as flashcards.")
-        Button(onClick = {
-            val svc = service() ?: run { message = "Start the app on the Home tab first."; return@Button }
+        OutlinedButton(onClick = {
+            val svc = service() ?: run { message = "Start the app on the Home tab first."; return@OutlinedButton }
             message = "Making the recap…"
             scope.launch {
                 val r = svc.pipeline.dailyRecap(store.today())
@@ -522,7 +515,7 @@ fun LearnScreen() {
                 message = if (r.error.isNotEmpty()) r.error else "Added ${r.cards} new flashcard(s)."
                 cards = store.cards()
             }
-        }) { Text("Make today's recap") }
+        }, loading = message == "Making the recap…") { Text("Make today's recap") }
         recap?.let { r ->
             if (r.ja.isNotEmpty()) {
                 Text(r.ja, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp))
@@ -563,16 +556,19 @@ fun LearnScreen() {
         if (s.conversation) {
             val conv by AppState.conversation.collectAsState()
             var reply by remember { mutableStateOf("") }
-            for ((who, text) in conv) Text("$who: $text", style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (who == "Partner") FontWeight.Normal else FontWeight.Bold)
+            for ((who, text) in conv) Column(Modifier.padding(vertical = K.s4)) {
+                Text(if (who == "Partner") "Partner" else "You", style = MaterialTheme.typography.labelSmall,
+                    color = if (who == "Partner") K.AccentText else K.TextMuted)
+                Text(text, style = MaterialTheme.typography.bodyMedium)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { service()?.let { svc -> svc.scope.launch { svc.pipeline.startConversation() } } }) {
+                OutlinedButton(onClick = { service()?.let { svc -> svc.scope.launch { svc.pipeline.startConversation() } } }) {
                     Text(if (conv.isEmpty()) "Start a conversation" else "Start again")
                 }
                 if (conv.isNotEmpty()) OutlinedButton(onClick = { service()?.pipeline?.endConversation() }) { Text("End") }
             }
             if (conv.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(reply, { reply = it }, label = { Text("Type your reply (Japanese or English)") },
+                OutlinedTextField(reply, { reply = it }, label = { Text("Type your reply (Japanese or English)") }, colors = fieldColors(),
                     modifier = Modifier.weight(1f))
                 TextButton(onClick = {
                     val t = reply.trim(); reply = ""
@@ -605,12 +601,15 @@ fun JournalSection(day: String, store: Store) {
     if (e == null) Hint("A short diary entry about this day, in Japanese at your level, written from what the " +
         "clip saw. You can rewrite it in your own words and have it checked.")
     else {
-        OutlinedTextField(text, { text = it }, label = { Text("Your diary (edit it in your own words)") },
+        OutlinedTextField(text, { text = it }, label = { Text("Your diary (edit it in your own words)") }, colors = fieldColors(),
             modifier = Modifier.fillMaxWidth())
         if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
         if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
         e.optJSONArray("notes")?.let { notes ->
-            for (i in 0 until notes.length()) Text("✏️ " + notes.optString(i), style = MaterialTheme.typography.bodySmall)
+            for (i in 0 until notes.length()) Row(Modifier.padding(top = K.s4), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(KIcons.Edit, null, Modifier.size(14.dp).padding(top = 2.dp), tint = K.Accent)
+                Text(notes.optString(i), style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -621,7 +620,7 @@ fun JournalSection(day: String, store: Store) {
                 val (o, err) = svc.pipeline.writeJournal(day)
                 if (o != null) { entry = o; text = o.optString("ja"); msg = "" } else msg = err
             }
-        }) { Text(if (e == null) "Write this day's journal" else "Write again") }
+        }, loading = msg == "Writing…") { Text(if (e == null) "Write this day's journal" else "Write again") }
         if (e != null) OutlinedButton(onClick = {
             val svc = service() ?: return@OutlinedButton
             msg = "Checking…"
@@ -630,9 +629,9 @@ fun JournalSection(day: String, store: Store) {
                 if (o != null) { entry = o; text = o.optString("ja"); msg = "Checked: corrections are listed above." } else msg = err
             }
         }) { Text("Check my changes") }
-        if (e != null) TextButton(onClick = {
+        if (e != null) IconAction(KIcons.Play, "Read the diary aloud", {
             service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
-        }) { Text("▶") }
+        })
     }
     if (msg.isNotEmpty()) Hint(msg)
 }
@@ -651,21 +650,21 @@ fun PrivacySettings(s: Settings) {
     Title("Privacy")
     SwitchRow("Blur faces", "Faces are pixelated on the phone before a photo is sent to Google or saved. " +
         "Adds a fraction of a second.", s.blurFaces) { s.blurFaces = it }
-    Text("Private places")
+    Text("Private places", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s12))
     Hint("The clip pauses by itself in these places and resumes when you leave (checked every 2 minutes). " +
         "Locations stay on your phone. It never resumes a pause you started yourself.")
     for (p in places) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("• ${p.name} (${p.radius} m)", modifier = Modifier.weight(1f))
+        OneLine("${p.name}  ·  ${p.radius} m", Modifier.weight(1f))
         TextButton(onClick = {
             places = places - p; com.kotobalens.privacy.PrivacyGuard.savePlaces(s, places)
         }) { Text("Remove") }
     }
-    OutlinedTextField(name, { name = it }, label = { Text("Name for where you are now (e.g. Home bathroom)") },
-        modifier = Modifier.fillMaxWidth())
-    Button(onClick = {
+    OutlinedTextField(name, { name = it }, label = { Text("Name for where you are now, e.g. Home bathroom") },
+        colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = {
         if (!com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) {
             askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            return@Button
+            return@OutlinedButton
         }
         msg = "Finding where you are…"
         scope.launch {
@@ -692,26 +691,34 @@ fun ProgressSection(store: Store, s: Settings) {
         }
     }
     Title("Your progress")
-    val st = stats ?: run { Hint("Working it out…"); return }
+    val st = stats ?: run { BusyLine("Counting…"); return }
     val t = st.today
-    Text("Today: ${t.sentences} of ${s.dailyGoal} sentences · ${t.newWords} new words · ${t.cards} cards" +
-        (if (t.spoken > 0) " · spoke ${t.spoken} times" else "") + (if (t.avgScore >= 0) " · pronunciation ${t.avgScore}/100" else ""))
-    Text("Different words met (last 90 days): ${st.wordsAllTime}", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(K.s24)) {
+        for ((n, what) in listOfNotNull("${t.sentences}/${s.dailyGoal}" to "sentences", "${t.newWords}" to "new words",
+            "${t.cards}" to "cards", if (t.avgScore >= 0) "${t.avgScore}" to "pronunciation" else null)) {
+            Column {
+                Text(n, style = MaterialTheme.typography.titleLarge)
+                Text(what, style = MaterialTheme.typography.labelSmall, color = K.TextMuted)
+            }
+        }
+    }
+    Hint("Different words met in the last 90 days: ${st.wordsAllTime}" +
+        (if (t.spoken > 0) ". Spoke ${t.spoken} times today." else ""), Modifier.padding(top = K.s8))
     val max = (st.week.maxOfOrNull { it.sentences } ?: 1).coerceAtLeast(s.dailyGoal).coerceAtLeast(1)
     Row(Modifier.fillMaxWidth().height(70.dp).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.Bottom) {
         for (d in st.week) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()
+                Box(Modifier.fillMaxWidth()
                     .height((50f * d.sentences / max).dp.coerceAtLeast(2.dp))
-                    .background(if (d.sentences >= s.dailyGoal) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant))
-                Text(d.date.substring(8), fontSize = 10.sp)
+                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                    .background(if (d.sentences >= s.dailyGoal) K.Accent else K.BorderSubtle))
+                Text(d.date.substring(8), style = MaterialTheme.typography.labelSmall, color = K.TextMuted)
             }
         }
     }
-    if (s.showStreaks) Text("Streak: ${st.streak} day(s) in a row reaching your goal · best ${st.bestStreak}",
-        fontWeight = FontWeight.Bold)
+    if (s.showStreaks) Text("Streak: ${st.streak} days in a row reaching your goal, best ${st.bestStreak}",
+        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8))
     NumberSetting("Daily goal (sentences)", s.dailyGoal) { s.dailyGoal = it }
     SwitchRow("Show streaks", "Days in a row you reach your goal. Off if you'd rather not keep count.", s.showStreaks) {
         s.showStreaks = it
@@ -720,10 +727,15 @@ fun ProgressSection(store: Store, s: Settings) {
 
 @Composable
 fun CardRow(c: FlashCard, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = K.s4), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text((if (c.exported) "✅ " else "") + c.word + "  " + c.wordReading + " — " + c.wordMeaning)
-            if (c.sentence.isNotEmpty()) Hint(c.sentence + "  " + c.sentenceMeaning)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (c.exported) Icon(KIcons.Check, "Sent to Anki", Modifier.size(16.dp), tint = K.Green)
+                Text(c.word, fontSize = 16.sp)
+                Text(c.wordReading, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            }
+            OneLine(c.wordMeaning)
+            if (c.sentence.isNotEmpty()) OneLine(c.sentence + "  " + c.sentenceMeaning, muted = true)
         }
         TextButton(onClick = onDelete) { Text("Delete") }
     }
@@ -750,25 +762,40 @@ fun ClipScreen() {
     }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        Title("The clip")
-        Text("Status: " + conn.name.lowercase())
-        Text("Firmware: " + fw.ifEmpty { "unknown" })
-        Text("Battery: " + if (battery >= 0) "$battery% (${mv} mV)" else "not wired (two resistors, see guide)")
-        Text("Speaker: " + if (speaker) "fitted" else "not fitted")
-        Text("Microphone: " + if (mic) "working" else "off")
+        ScreenHeader("Clip")
         val sd by AppState.clipSdCard.collectAsState()
         val queued by AppState.clipQueued.collectAsState()
-        Text("microSD card: " + if (sd) "in use" + (if (queued > 0) ", $queued photos waiting" else "") else "none (optional)")
         val wifiState by AppState.clipWifi.collectAsState()
         val ip by AppState.clipIp.collectAsState()
-        if (s.wifiPhotos) Text("Wi-Fi photos: " + when (wifiState) {
+        @Composable fun Fact(label: String, value: String, mono: Boolean = false) {
+            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.width(112.dp))
+                Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    fontFamily = if (mono) androidx.compose.ui.text.font.FontFamily.Monospace else null)
+            }
+        }
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
+                modifier = Modifier.padding(bottom = K.s8)) {
+                StatusDot(if (conn == Conn.READY) K.Green else if (conn == Conn.OFF) K.Solid else K.Amber)
+                Text(when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting";
+                    Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Off" }, style = MaterialTheme.typography.titleSmall)
+            }
+            Fact("Firmware", fw.ifEmpty { "Unknown until connected" }, mono = fw.isNotEmpty())
+            Fact("Battery", if (battery >= 0) "$battery%  ($mv mV)" else "Not wired (two resistors, see the guide)")
+            Fact("Speaker", if (speaker) "Fitted" else "Not fitted")
+            Fact("Microphone", if (mic) "Working" else "Off")
+            Fact("microSD card", if (sd) "In use" + (if (queued > 0) ", $queued photos waiting" else "") else "None (optional)")
+            if (s.wifiPhotos) Fact("Wi-Fi photos", when (wifiState) {
             "ready" -> "on ($ip)"
             "connecting" -> "joining your Wi-Fi…"
             "failed" -> "couldn't join (check the name and password); trying again in 30 minutes"
             "unreachable" -> "the phone can't reach the clip (see the guide); trying again in 30 minutes"
             "no network saved" -> "no network saved yet"
-            else -> "off (only on your home Wi-Fi)"
-        })
+            else -> "Off (only on your home Wi-Fi)"
+        }.replaceFirstChar { it.uppercase() })
+        }
         var sdMsg by remember { mutableStateOf("") }
         OutlinedButton(onClick = {
             val svc = service() ?: return@OutlinedButton
@@ -782,17 +809,17 @@ fun ClipScreen() {
             }
         }, enabled = conn == Conn.READY) { Text("Check microSD card now") }
         if (sdMsg.isNotEmpty()) Hint(sdMsg)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
             OutlinedButton(onClick = { service()?.reconnect() }) { Text("Reconnect") }
-            OutlinedButton(onClick = { service()?.forgetClip() }) { Text("Forget clip") }
+            TextButton(onClick = { service()?.forgetClip() }) { Text("Forget clip") }
         }
         Hint("To pair: switch the clip on and keep this app open. The first time, the clip pairs by itself. To pair " +
             "again later (new phone, or after Forget), hold the clip's button for 6 seconds until the light blinks.")
 
         Title("Updates")
         Hint("App: $appVersion. Updates come from your GitHub repository (Settings → Updates).")
-        Button(onClick = {
-            val svc = service() ?: return@Button
+        OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
             AppState.update.value = "Checking…"
             scope.launch {
                 svc.updater.latest().onSuccess {
@@ -800,7 +827,7 @@ fun ClipScreen() {
                     AppState.update.value = "Newest build: ${it.version}"
                 }.onFailure { AppState.update.value = it.message ?: "Couldn't check" }
             }
-        }) { Text("Check for updates") }
+        }, loading = progress == "Checking…") { Text("Check for updates") }
         release?.let { r ->
             val clipOld = fw.isEmpty() || Updater.newer(r.version, fw)
             val appOld = Updater.newer(r.version, appVersion)
@@ -821,7 +848,8 @@ fun ClipScreen() {
             Hint("Keep the clip charged and near the phone while it updates (about a minute).")
         }
         release?.let { r -> if (r.notes.isNotBlank()) Text("What's new in ${r.version}:\n" + r.notes.take(600), style = MaterialTheme.typography.bodySmall) }
-        if (progress.isNotEmpty()) Text(progress, modifier = Modifier.padding(vertical = 6.dp))
+        if (progress.isNotEmpty() && progress != "Checking…") Text(progress, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(vertical = K.s8))
 
         Title("Older versions")
         Hint("Every build is kept on GitHub. If a new version of the clip's firmware doesn't work as expected, " +
@@ -835,10 +863,15 @@ fun ClipScreen() {
             }
         }) { Text("Show older versions") }
         for (r in older) {
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(r.version + (if (r.version == fw) "  (on the clip now)" else "") + "  ·  " + r.date, fontWeight = FontWeight.Bold)
-                    if (r.notes.isNotBlank()) Hint(r.notes.take(400))
+            Panel(Modifier.padding(vertical = K.s4)) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.version, style = MaterialTheme.typography.titleSmall,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        Text("  ·  " + r.date + (if (r.version == fw) "  ·  on the clip now" else ""),
+                            style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    }
+                    if (r.notes.isNotBlank()) Hint(r.notes.take(400), Modifier.padding(vertical = K.s4))
                     OutlinedButton(onClick = {
                         val svc = service() ?: return@OutlinedButton
                         val b = svc.ble ?: return@OutlinedButton
@@ -884,8 +917,36 @@ fun SettingsScreen() {
     val ver by s.changes.collectAsState()
     var quota by remember { mutableStateOf("") }
     LaunchedEffect(ver) { quota = service()?.gemini?.quotaSummary() ?: "" }
+    val scroll = rememberScrollState()
+    val anchors = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+    var find by remember { mutableStateOf("") }
+    val jump = rememberCoroutineScope()
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAnchors provides anchors) {
+    Column(Modifier.verticalScroll(scroll)) {
+        ScreenHeader("Settings")
+        // Find a setting: type, tap a section, and the screen jumps there (instantly, no animation)
+        OutlinedTextField(find, { find = it }, singleLine = true, colors = fieldColors(),
+            placeholder = { Text("Find a setting") },
+            leadingIcon = { Icon(KIcons.Search, null, Modifier.size(18.dp), tint = K.Solid) },
+            trailingIcon = { if (find.isNotEmpty()) IconAction(KIcons.Close, "Clear", { find = "" }) },
+            modifier = Modifier.fillMaxWidth())
+        if (find.isNotBlank()) {
+            val q = find.trim()
+            val hits = anchors.keys.filter { t -> t.contains(q, true) || (SETTING_WORDS[t] ?: "").contains(q, true) }
+                .sortedBy { anchors[it] ?: 0 }
+            Panel(Modifier.padding(top = K.s8)) {
+                if (hits.isEmpty()) Hint("No setting matches \"$q\". Try voice, Wi-Fi, photos or Anki.")
+                for (h in hits) Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
+                    val y = anchors[h] ?: 0
+                    find = ""
+                    jump.launch { scroll.scrollTo(y) }
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(h, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Icon(KIcons.ChevronRight, null, Modifier.size(16.dp), tint = K.Solid)
+                }
+            }
+        }
         Title("Gemini")
         TextSetting("API key", s.apiKey, "Free key from aistudio.google.com/apikey. Keep that project without " +
             "billing to stay free. Stored only on this phone.", secret = true) { s.apiKey = it }
@@ -1001,5 +1062,27 @@ fun SettingsScreen() {
         }) { Text("Reset model lists") }
         Spacer(Modifier.height(24.dp))
     }
+    }
 }
+
+/** Extra words that find each Settings section. */
+private val SETTING_WORDS = mapOf(
+    "Gemini" to "api key google ai studio",
+    "Free allowance" to "calls quota limit pace models switch",
+    "Features" to "mode assistant summaries memories search",
+    "Japanese" to "level jlpt polite english",
+    "Voice and sound" to "voice speed speaker volume tts gemini voices",
+    "Earbud controls" to "buds galaxy pinch gestures headphones",
+    "Clip hardware" to "speaker battery resistors",
+    "When the clip looks" to "camera automatic sensitivity seconds sharper burst",
+    "microSD card in the clip (optional)" to "sd card away queue",
+    "Wi-Fi photos at home" to "wifi network password full size",
+    "Offline" to "gemini nano offline ai",
+    "Watch" to "galaxy watch vibrate",
+    "Privacy" to "faces blur places location pause",
+    "History" to "photos keep days time-lapse timelapse",
+    "Anki" to "deck note type flashcards kaishi",
+    "Updates" to "github repository token",
+    "Advanced" to "models safety limit",
+)
 

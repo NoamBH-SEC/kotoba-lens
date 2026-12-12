@@ -21,13 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,6 +44,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kotobalens.data.Entry
+import com.kotobalens.ui.*
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.tween
 import com.kotobalens.data.Exporter
 import com.kotobalens.data.Store
 import com.kotobalens.media.TimeLapse
@@ -148,33 +154,25 @@ fun StorageScreen(onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            TextButton(onClick = onBack) { Text("← Back to days") }
-            Title("Photos and storage")
+            TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("History") }
+            Text("Photos and storage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
             Hint(usage)
             Hint("Photos, talk history and sentences are kept and deleted separately, so you can clear out " +
                 "photos and keep your words. Flashcards, Anki and your journal are never deleted here.")
             Choice("Choose", listOf("pick" to "Photos I pick", "hour" to "An hour", "day" to "A day",
                 "week" to "A week", "all" to "Everything"), mode) { mode = it; picked = emptySet() }
             if (mode != "all") {
-                Text(if (mode == "week") "The 7 days ending on" else "Day", modifier = Modifier.padding(top = 4.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (d in days.take(60)) {
-                        if (d == day) Button(onClick = {}) { Text(d.substring(5)) }
-                        else OutlinedButton(onClick = { day = d; picked = emptySet() }) { Text(d.substring(5)) }
-                    }
-                }
+                Text(if (mode == "week") "The 7 days ending on" else "Day", style = MaterialTheme.typography.labelMedium,
+                    color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
+                if (days.isEmpty()) Hint("No saved photos or history yet.")
+                else Choice("", days.take(60).map { it to it.substring(5) }, day) { day = it; picked = emptySet() }
             }
             if (mode == "hour") {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (h in 0..23) {
-                        val t = "%02d:00".format(h)
-                        if (h == hour) Button(onClick = {}) { Text(t) } else OutlinedButton(onClick = { hour = h }) { Text(t) }
-                    }
-                }
+                Choice("Hour", (0..23).map { it.toString() to "%02d:00".format(it) }, hour.toString()) { hour = it.toInt() }
             }
             Spacer(Modifier.height(8.dp))
             val sel = inRange
-            if (sel == null) Hint("Loading…")
+            if (sel == null) BusyLine("Counting…")
             else {
                 Text("In $label:", fontWeight = FontWeight.Bold)
                 Text(if (mode == "pick") "${chosenPhotos.size} of ${sel.photos.size} photos chosen (${mb(chosenBytes)})"
@@ -265,7 +263,9 @@ fun StorageScreen(onBack: () -> Unit) {
                     }) { Text("Share") }
                 }
             }
-            if (progress.isNotEmpty()) Text(progress, modifier = Modifier.padding(vertical = 6.dp))
+            if (progress.isNotEmpty()) {
+                if (busy) BusyLine(progress) else Text(progress, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = K.s8))
+            }
 
             Title("Compress old photos")
             Hint("Makes photos older than ${s.compressAfterDays} days smaller (usually a third to half the space). " +
@@ -280,23 +280,22 @@ fun StorageScreen(onBack: () -> Unit) {
                     com.kotobalens.data.PhotoCompressor.countWaiting(store.photos.listFiles()?.toList() ?: emptyList(), s.compressAfterDays)
                 }
             }
-            Button(enabled = waiting > 0 && !busy, onClick = {
+            OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
                 scope.launch(Dispatchers.IO) { compressNow(store, s) }
-            }) { Text(if (waiting < 0) "Counting…" else "Compress $waiting photos") }
+            }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress $waiting photos" }) }
             SwitchRow("Do this by itself once a day", "", s.compressAuto) { s.compressAuto = it }
 
             Title("Delete")
             Hint("Each one asks first. Deleted items can't be brought back, so save a ZIP first if unsure.")
-            val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-            OutlinedButton(colors = danger, enabled = chosenPhotos.isNotEmpty() && !busy, onClick = { confirm = "photos" }) {
+            OutlinedButton(danger = true, enabled = chosenPhotos.isNotEmpty() && !busy, onClick = { confirm = "photos" }) {
                 Text(if (mode == "all") "Delete all photos" else "Delete these ${chosenPhotos.size} photos")
             }
             if (mode != "pick") {
-                OutlinedButton(colors = danger, enabled = (inRange?.talk?.isNotEmpty() == true) && !busy,
+                OutlinedButton(danger = true, enabled = (inRange?.talk?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "talk" }) {
                     Text(if (mode == "all") "Delete all talk history" else "Delete talk history (${inRange?.talk?.size ?: 0})")
                 }
-                OutlinedButton(colors = danger, enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy,
+                OutlinedButton(danger = true, enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "sentences" }) {
                     Text(if (mode == "all") "Delete all sentences and words" else "Delete sentences and words (${inRange?.sentences?.size ?: 0})")
                 }
@@ -327,7 +326,7 @@ fun StorageScreen(onBack: () -> Unit) {
             title = { Text(title) },
             text = { Text(body) },
             confirmButton = {
-                TextButton(onClick = {
+                OutlinedButton(danger = true, onClick = {
                     val what = confirm
                     val files = chosenPhotos
                     confirm = ""
@@ -345,7 +344,7 @@ fun StorageScreen(onBack: () -> Unit) {
                         picked = emptySet()
                         StorageJobs.changed.value++
                     }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Cancel") } },
         )
@@ -381,13 +380,18 @@ private fun Thumb(f: File, selected: Boolean, modifier: Modifier, onClick: () ->
             }.getOrNull()
         }
     }
-    Box(modifier.aspectRatio(4f / 3f).background(Color.DarkGray).clickable { onClick() }) {
+    Box(modifier.aspectRatio(4f / 3f).clip(K.control).background(K.ElementBg)
+        .border(if (selected) 2.dp else 1.dp, if (selected) K.Accent else K.BorderSubtle, K.control).clickable { onClick() }) {
         bmp?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         val t = f.name.removeSuffix(".jpg").toLongOrNull()
-        if (t != null) Text(thumbTime.format(Date(t)), color = Color.White, fontSize = 10.sp,
-            modifier = Modifier.align(Alignment.BottomStart).background(Color(0x88000000)).padding(horizontal = 3.dp))
-        if (selected) Box(Modifier.fillMaxSize().background(Color(0x663D7BFF))) {
-            Text("✓", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+        if (t != null) Text(thumbTime.format(Date(t)), color = K.Panel, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).clip(K.control)
+                .background(Color(0x99151A21)).padding(horizontal = 4.dp))
+        // Signature moment 2: the tick appears with a short fade and settle (120 ms), no bounce
+        AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd).padding(4.dp),
+            enter = fadeIn(tween(120)) + scaleIn(tween(120, easing = K.EaseOut), initialScale = 0.85f), exit = fadeOut(tween(80))) {
+            Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(K.Accent),
+                contentAlignment = Alignment.Center) { Icon(KIcons.Check, "Chosen", Modifier.size(14.dp), tint = K.Panel) }
         }
     }
 }

@@ -27,6 +27,16 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.Colors
+import androidx.wear.compose.material.Icon
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -57,7 +67,7 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContent { MaterialTheme { Screen(state.value) { send(it) } } }
+        setContent { WatchTheme { Screen(state.value) { send(it) } } }
     }
 
     override fun onResume() {
@@ -109,45 +119,77 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     }
 }
 
+// Same design tokens as the phone app (OKLCH hue 255), in their dark form: an OLED watch face
+// stays near-black to save battery and to look calm on the wrist.
+private object W {
+    val Bg = Color(0xFF0C1015)          // oklch(0.17 0.012 255)
+    val Surface = Color(0xFF1B2026)     // oklch(0.24 0.014 255)
+    val Text = Color(0xFFEFF2F5)        // oklch(0.96 0.005 255)
+    val Muted = Color(0xFF9EA5AE)       // oklch(0.72 0.015 255)
+    val Accent = Color(0xFF6AA7F4)      // oklch(0.72 0.13 255): the phone's blue, lifted for a dark screen
+    val OnAccent = Color(0xFF0C1723)
+    val Green = Color(0xFF5BBE78)
+    val Amber = Color(0xFFE6A94A)
+}
+
+private val watchColors = Colors(
+    primary = W.Accent, primaryVariant = W.Accent, secondary = W.Accent, secondaryVariant = W.Accent,
+    background = W.Bg, surface = W.Surface, onPrimary = W.OnAccent, onSecondary = W.OnAccent,
+    onBackground = W.Text, onSurface = W.Text, onSurfaceVariant = W.Muted,
+)
+
+@Composable
+fun WatchTheme(content: @Composable () -> Unit) =
+    MaterialTheme(colors = watchColors) { Box(Modifier.fillMaxSize().background(W.Bg)) { content() } }
+
 @Composable
 fun Screen(s: WatchState, send: (String) -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 26.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (s.time == 0L) {
-            Text("Open Kotoba Lens on your phone", textAlign = TextAlign.Center)
+            Text("Open Kotoba Lens on your phone", textAlign = TextAlign.Center, fontSize = 15.sp, color = W.Text)
+            Text("Sentences appear here when the clip speaks.", textAlign = TextAlign.Center, fontSize = 12.sp,
+                color = W.Muted, modifier = Modifier.padding(top = 4.dp))
         } else {
-            if (s.quiz.isNotBlank()) Text("❓ " + s.quiz, textAlign = TextAlign.Center, fontSize = 14.sp)
-            Text(s.ja.ifBlank { s.note }, textAlign = TextAlign.Center, fontSize = 22.sp)
+            if (s.quiz.isNotBlank()) {
+                Text("Quiz", fontSize = 11.sp, color = W.Accent, fontWeight = FontWeight.Medium)
+                Text(s.quiz, textAlign = TextAlign.Center, fontSize = 13.sp, color = W.Text,
+                    modifier = Modifier.padding(bottom = 6.dp))
+            }
+            Text(s.ja.ifBlank { s.note }, textAlign = TextAlign.Center, fontSize = 22.sp, lineHeight = 28.sp, color = W.Text)
             if (s.reading.isNotBlank() && s.reading != s.ja)
-                Text(s.reading, textAlign = TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colors.secondary)
-            if (s.en.isNotBlank()) Text(s.en, textAlign = TextAlign.Center, fontSize = 13.sp)
-            Text((if (s.connected) "Clip connected" else "Clip not connected") +
-                (if (s.battery >= 0) " · ${s.battery}%" else "") + (if (s.paused) " · paused" else ""),
-                fontSize = 11.sp, color = MaterialTheme.colors.secondary, textAlign = TextAlign.Center)
+                Text(s.reading, textAlign = TextAlign.Center, fontSize = 13.sp, color = W.Muted)
+            if (s.en.isNotBlank()) Text(s.en, textAlign = TextAlign.Center, fontSize = 13.sp, color = W.Text,
+                modifier = Modifier.padding(top = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(
+                    if (!s.connected) W.Muted else if (s.paused) W.Amber else W.Green))
+                Text((if (s.connected) (if (s.paused) "  Paused" else "  Connected") else "  Clip not connected") +
+                    (if (s.battery >= 0) "  ·  ${s.battery}%" else ""), fontSize = 11.sp, color = W.Muted)
+            }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Small("👀") { send("describe") }
-            Small("🔁") { send("repeat") }
-            Small("🎤") { send("talk") }
+            Small(WIcons.Look, "Look now", primary = true) { send("describe") }
+            Small(WIcons.Repeat, "Repeat") { send("repeat") }
+            Small(WIcons.Mic, "Talk") { send("talk") }
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Small("🐢") { send("repeat_slow") }
-            Small(if (s.paused) "▶" else "⏸") { send("pause") }
-            Small("💬") { send("conversation") }
+            Small(WIcons.Slow, "Repeat slowly") { send("repeat_slow") }
+            Small(if (s.paused) WIcons.Play else WIcons.Pause, if (s.paused) "Resume" else "Pause") { send("pause") }
+            Small(WIcons.Chat, "Conversation") { send("conversation") }
         }
-        Spacer(Modifier.height(6.dp))
-        Text("👀 look · 🔁 repeat · 🎤 talk · 🐢 slowly · 💬 chat", fontSize = 10.sp,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
 }
 
 @Composable
-fun Small(label: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.padding(0.dp), colors = ButtonDefaults.secondaryButtonColors()) {
-        Text(label, fontSize = 16.sp)
+fun Small(icon: ImageVector, label: String, primary: Boolean = false, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = Modifier.size(ButtonDefaults.SmallButtonSize),
+        colors = if (primary) ButtonDefaults.primaryButtonColors() else ButtonDefaults.secondaryButtonColors(
+            backgroundColor = W.Surface, contentColor = W.Text)) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
     }
 }

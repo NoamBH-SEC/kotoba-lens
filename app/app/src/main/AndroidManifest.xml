@@ -43,7 +43,7 @@
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:label="Kotoba Lens"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/KotobaLens">
 
         <activity
             android:name=".MainActivity"

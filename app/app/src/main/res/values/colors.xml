@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same tokens as ui/Theme.kt, for the widget and the start-up window -->
+<resources>
+    <color name="app_bg">#F7F9FC</color>
+    <color name="panel">#FCFDFF</color>
+    <color name="element_bg">#E9EDF2</color>
+    <color name="border_subtle">#D5DAE0</color>
+    <color name="border">#BDC3CA</color>
+    <color name="text">#151A21</color>
+    <color name="text_muted">#5F656E</color>
+    <color name="accent">#2B73C8</color>
+    <color name="accent_pressed">#1E64B5</color>
+    <color name="accent_subtle">#E5F1FF</color>
+    <color name="accent_border">#ACCDF8</color>
+    <color name="accent_text">#1762B6</color>
+</resources>
