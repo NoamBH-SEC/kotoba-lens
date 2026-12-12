@@ -2,6 +2,27 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.9
+
+- **Home screen widget** (optional): the last sentence with Look, Repeat and Pause buttons.
+- **Privacy:** the clip pauses by itself in places you mark, and resumes when you leave. Faces can be blurred on the phone before photos are sent or saved.
+- **Journal:** a daily diary in Japanese at your level, which you can rewrite and have checked.
+- **Watch app** for Galaxy Watch: the current sentence, its reading and meaning, and buttons like the clip's. Installed separately (KotobaLens-watch.apk).
+
+## 2.0.8
+
+- **Free allowance:** see what's left per model, pace automatic sentences so they last the day, and choose between switching models (most calls) or one model only (same style, slower).
+- **Use my Anki progress:** sentences are built from the words you've studied in your Kaishi deck, plus at most one new word.
+- **Conversation practice** (with an on/off switch): talking to the clip becomes a chat in Japanese with gentle corrections; replies can also be typed.
+- **Word breakdown:** tap a sentence in History to see its words, and add any of them as a flashcard.
+- **Progress:** today's numbers, a 7-day chart and a daily goal. Streaks are optional.
+- **Earbud controls:** choose what each Galaxy Buds pinch gesture does.
+
+## 2.0.7
+
+- **Sharper photos** (optional): the clip takes 3 photos and sends the sharpest.
+- **microSD card** (optional): the clip keeps taking photos while the phone is away and sends them when it's back. It works the same as before without a card, and a card can be added or removed at any time.
+
 ## 2.0.6
 
 - Changes to the README or this changelog alone no longer start a new build.
