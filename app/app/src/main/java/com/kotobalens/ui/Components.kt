@@ -86,7 +86,7 @@ fun KButton(
     val rest = when (kind) { Kind.Primary -> K.Accent; Kind.Secondary, Kind.Danger -> K.Panel; Kind.Ghost -> Color.Transparent }
     val down = when (kind) { Kind.Primary -> K.AccentPressed; Kind.Danger -> K.RedSubtle; else -> K.Active }
     val bg by animateColorAsState(if (pressed && enabled) down else rest, tween(150), label = "bg")
-    val fg = when (kind) { Kind.Primary -> K.Panel; Kind.Danger -> K.Red; Kind.Ghost -> K.AccentText; Kind.Secondary -> K.Text }
+    val fg = when (kind) { Kind.Primary -> K.OnAccent; Kind.Danger -> K.Red; Kind.Ghost -> K.AccentText; Kind.Secondary -> K.Text }
     val edge = when {
         focused -> K.Accent
         kind == Kind.Secondary -> K.Border
@@ -225,7 +225,7 @@ fun SwitchRow(label: String, hint: String, checked: Boolean, enabled: Boolean = 
             if (hint.isNotEmpty()) Hint(hint)
         }
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, colors = SwitchDefaults.colors(
-            checkedTrackColor = K.Accent, checkedThumbColor = K.Panel, checkedBorderColor = K.Accent,
+            checkedTrackColor = K.Accent, checkedThumbColor = K.OnAccent, checkedBorderColor = K.Accent,
             uncheckedTrackColor = K.ElementBg, uncheckedThumbColor = K.Solid, uncheckedBorderColor = K.Border,
         ))
     }

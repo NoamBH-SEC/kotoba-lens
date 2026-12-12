@@ -384,14 +384,14 @@ private fun Thumb(f: File, selected: Boolean, modifier: Modifier, onClick: () ->
         .border(if (selected) 2.dp else 1.dp, if (selected) K.Accent else K.BorderSubtle, K.control).clickable { onClick() }) {
         bmp?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         val t = f.name.removeSuffix(".jpg").toLongOrNull()
-        if (t != null) Text(thumbTime.format(Date(t)), color = K.Panel, style = MaterialTheme.typography.labelSmall,
+        if (t != null) Text(thumbTime.format(Date(t)), color = Color(0xFFF8FAFD), style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).clip(K.control)
                 .background(Color(0x99151A21)).padding(horizontal = 4.dp))
         // Signature moment 2: the tick appears with a short fade and settle (120 ms), no bounce
         AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd).padding(4.dp),
             enter = fadeIn(tween(120)) + scaleIn(tween(120, easing = K.EaseOut), initialScale = 0.85f), exit = fadeOut(tween(80))) {
             Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(K.Accent),
-                contentAlignment = Alignment.Center) { Icon(KIcons.Check, "Chosen", Modifier.size(14.dp), tint = K.Panel) }
+                contentAlignment = Alignment.Center) { Icon(KIcons.Check, "Chosen", Modifier.size(14.dp), tint = K.OnAccent) }
         }
     }
 }

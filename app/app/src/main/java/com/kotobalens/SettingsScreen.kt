@@ -1,0 +1,406 @@
+package com.kotobalens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kotobalens.ota.Updater
+import com.kotobalens.ui.*
+import kotlinx.coroutines.launch
+
+/**
+ * Settings, organised the way Android's own settings are:
+ * - an overview of groups, most-used first, each row showing its current value;
+ * - each group on its own screen with at most about a dozen settings;
+ * - a feature's main switch at the top of its screen, its options under it only while it's on;
+ * - rarely used and risky things (About, Advanced) last.
+ */
+private class Page(val id: String, val title: String, val words: String, val summary: (Settings) -> String)
+
+private class Group(val title: String, val pages: List<Page>)
+
+private val GROUPS = listOf(
+    Group("Learning", listOf(
+        Page("language", "Japanese level and English", "level jlpt n5 n4 n3 polite casual english meaning pause") { s ->
+            listOf("N5", "N4", "N3")[s.level - 1] + " · " + (if (s.polite) "polite" else "casual") + " · " +
+                when (s.englishMode) { 1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }
+        },
+        Page("voice", "Voice and sound", "voice speed speaker volume tts gemini voices play output") { s ->
+            (if (s.useGeminiVoice) "Gemini voice ${s.voiceName}" else "Phone voice") + " · " +
+                when (s.output) { "phone" -> "phone or earbuds"; "clip" -> "clip speaker"; else -> "automatic output" }
+        },
+    )),
+    Group("The clip", listOf(
+        Page("camera", "Camera", "automatic photos sensitivity seconds sharper burst look change") { s ->
+            if (s.autoMode) "Automatic · checks every ${s.checkSec} s" + (if (s.burstPhotos) " · sharper photos" else "")
+            else "Only when you press the button"
+        },
+        Page("away", "Away from the phone", "microsd sd card away queue offline photos") { s ->
+            if (s.sdQueue) "Keeps photos on a microSD card for ${s.awayMin} min" else "Off"
+        },
+        Page("wifi", "Wi-Fi photos at home", "wifi wi-fi network password full size") { s ->
+            if (s.wifiPhotos) (s.homeSsid.ifBlank { "No network set" }) else "Off"
+        },
+        Page("hardware", "Clip hardware", "speaker battery resistors amplifier soldered") { s ->
+            listOfNotNull(if (s.speakerFitted) "Speaker" else null, if (s.batteryFitted) "battery wires" else null)
+                .joinToString(" and ").ifEmpty { "No optional parts" }.replaceFirstChar { it.uppercase() }
+        },
+    )),
+    Group("AI", listOf(
+        Page("ai", "AI and free allowance", "gemini api key google ai studio quota calls limit pace models summaries memories search") { s ->
+            if (s.apiKey.isBlank()) "No API key yet" else
+                (if (s.modelSwitching) "Switches models" else "One model") + (if (s.paceCalls) " · paced until ${s.dayEndHour}:00" else "")
+        },
+        Page("offline", "Offline AI", "gemini nano offline no internet download model") { s ->
+            when (s.offline) { "off" -> "Never"; "always" -> "Always"; else -> "When online fails" }
+        },
+    )),
+    Group("Phone, earbuds and watch", listOf(
+        Page("appearance", "Appearance", "theme dark light mode night colours") { s ->
+            when (s.theme) { "light" -> "Light"; "system" -> "Same as the phone"; else -> "Dark" }
+        },
+        Page("controls", "Earbuds, watch and widget", "buds galaxy pinch gestures headphones watch vibrate widget home screen") { s ->
+            listOfNotNull(if (s.budsControl) "Earbud gestures" else null, if (s.watchSync) "watch" else null)
+                .joinToString(" and ").ifEmpty { "Off" }.replaceFirstChar { it.uppercase() }
+        },
+        Page("system", "Battery and screen", "background battery samsung keep screen on unrestricted") { s ->
+            if (s.keepScreenOn) "Screen stays on" else "Runs in the background"
+        },
+    )),
+    Group("Privacy and data", listOf(
+        Page("privacy", "Privacy", "faces blur places location pause private") { s ->
+            val n = com.kotobalens.privacy.PrivacyGuard.places(s).size
+            (if (s.blurFaces) "Faces blurred" else "Faces not blurred") + " · " + (if (n == 1) "1 private place" else "$n private places")
+        },
+        Page("history", "History and photos", "photos keep days time-lapse timelapse storage delete compress") { s ->
+            (if (s.historyDays == 0) "Kept forever" else "Kept ${s.historyDays} days") +
+                (if (s.keepAllPhotos) " · every photo" else if (s.savePhotos) " · photos saved" else " · no photos")
+        },
+        Page("anki", "Anki", "deck note type flashcards kaishi ankidroid") { s -> s.ankiDeck },
+    )),
+    Group("", listOf(
+        Page("about", "About and updates", "version github repository token update app") { _ -> "App updates and where they come from" },
+        Page("advanced", "Advanced", "models safety limit reset activity log debug") { _ -> "Model lists, safety limit, activity log" },
+    )),
+)
+
+private val ALL_PAGES = GROUPS.flatMap { it.pages }
+
+@Composable
+fun SettingsScreen() {
+    val ctx = LocalContext.current
+    val s = Settings.get(ctx)
+    val ver by s.changes.collectAsState()
+    var page by Nav.settingsPage
+    ver.hashCode()
+
+    val current = ALL_PAGES.firstOrNull { it.id == page }
+    if (current != null) {
+        BackHandler { page = "" }
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            TextButton(onClick = { page = "" }, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Settings") }
+            Text(current.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
+            SettingsPage(current.id, s)
+            Spacer(Modifier.height(K.s32))
+        }
+        return
+    }
+
+    var find by remember { mutableStateOf("") }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        ScreenHeader("Settings")
+        OutlinedTextField(find, { find = it }, singleLine = true, colors = fieldColors(),
+            placeholder = { Text("Find a setting") },
+            leadingIcon = { Icon(KIcons.Search, null, Modifier.size(18.dp), tint = K.Solid) },
+            trailingIcon = { if (find.isNotEmpty()) IconAction(KIcons.Close, "Clear", { find = "" }) },
+            modifier = Modifier.fillMaxWidth())
+        if (find.isNotBlank()) {
+            val q = find.trim()
+            val hits = ALL_PAGES.filter { it.title.contains(q, true) || it.words.contains(q, true) }
+            Spacer(Modifier.height(K.s12))
+            if (hits.isEmpty()) Hint("Nothing matches \"$q\". Try voice, Wi-Fi, photos or Anki.")
+            else RowGroup { hits.forEach { p -> PageRow(p, s) { find = ""; page = p.id } } }
+        } else for (g in GROUPS) {
+            if (g.title.isNotEmpty()) Text(g.title, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+                modifier = Modifier.padding(top = K.s24, bottom = K.s8))
+            else Spacer(Modifier.height(K.s24))
+            RowGroup { g.pages.forEach { p -> PageRow(p, s) { page = p.id } } }
+        }
+        Spacer(Modifier.height(K.s32))
+    }
+}
+
+/** Rows of one group, in one bordered container; dividers only between rows of the same group. */
+@Composable
+private fun RowGroup(content: @Composable () -> Unit) {
+    Panel(Modifier.padding(0.dp)) { content() }
+}
+
+@Composable
+private fun PageRow(p: Page, s: Settings, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = p.title) { onClick() }
+        .padding(vertical = K.s8), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(p.title, style = MaterialTheme.typography.bodyMedium)
+            Text(p.summary(s), style = MaterialTheme.typography.bodySmall, color = K.TextMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(KIcons.ChevronRight, null, Modifier.size(16.dp), tint = K.Solid)
+    }
+}
+
+/** A small heading inside a settings screen, for a group of related settings. */
+@Composable
+private fun Sub(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+    modifier = Modifier.padding(top = K.s24, bottom = K.s4))
+
+@Composable
+private fun SettingsPage(id: String, s: Settings) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    when (id) {
+        "language" -> {
+            Choice("Level", listOf("1" to "N5 beginner", "2" to "N4", "3" to "N3"), s.level.toString()) { s.level = it.toInt() }
+            SwitchRow("Polite form (です/ます)", "Off: casual speech, like with a friend.", s.polite) { s.polite = it }
+            Choice("English meaning", listOf("1" to "English first", "2" to "Japanese first", "0" to "Japanese only"),
+                s.englishMode.toString()) { s.englishMode = it.toInt() }
+            if (s.englishMode != 0) NumberSetting("Pause between the two languages (ms)", s.englishPauseMs) { s.englishPauseMs = it }
+            Hint("The mode (Japanese sentences or full assistant) is on the Home tab, since it's changed often.",
+                Modifier.padding(top = K.s16))
+        }
+        "voice" -> {
+            SwitchRow("Gemini voices", "Natural voices with a free daily allowance. When it runs out, or offline, " +
+                "the phone's own voice takes over.", s.useGeminiVoice) { s.useGeminiVoice = it }
+            if (s.useGeminiVoice) TextSetting("Gemini voice", s.voiceName, "Try Kore, Aoede, Leda, Puck or Charon.") { s.voiceName = it }
+            Sub("Phone voice")
+            Text("Speed: ${"%.2f".format(s.androidRate)}×", style = MaterialTheme.typography.bodyMedium)
+            Slider(value = s.androidRate, onValueChange = { s.androidRate = it }, valueRange = 0.5f..1.3f, colors = sliderColors())
+            Sub("Where it plays")
+            Choice("", listOf("auto" to "Automatic", "phone" to "Phone or earbuds", "clip" to "Clip speaker"), s.output) { s.output = it }
+            Hint("Automatic: your earbuds when connected, otherwise the clip's speaker if fitted, otherwise the phone.")
+            if (s.speakerFitted) {
+                Text("Clip speaker volume: ${(s.clipVolume * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = K.s16))
+                Slider(value = s.clipVolume, onValueChange = { s.clipVolume = it }, valueRange = 0.05f..1f, colors = sliderColors())
+            }
+        }
+        "camera" -> {
+            SwitchRow("Automatic", "The clip looks for changes by itself. Off: only when you press its button.", s.autoMode) { s.autoMode = it }
+            if (s.autoMode) {
+                NumberSetting("Check for changes every (seconds)", s.checkSec, "Done on the clip; uses no free calls.") { s.checkSec = it }
+                NumberSetting("Never speak more often than every (seconds)", s.minGapSec) { s.minGapSec = it }
+                NumberSetting("Speak at least every (seconds)", s.maxQuietSec, "Even if nothing changed. 0: never.") { s.maxQuietSec = it }
+                NumberSetting("Change sensitivity (0 to 255)", s.threshold, "Lower reacts to smaller changes.") { s.threshold = it }
+            }
+            Sub("Photo quality and battery")
+            SwitchRow("Sharper photos", "Takes 3 photos and sends the sharpest. Helps while walking; a little more battery.",
+                s.burstPhotos) { s.burstPhotos = it }
+            SwitchRow("Camera sleeps between checks", "Saves battery; adds about half a second to each look.", s.camSleep) { s.camSleep = it }
+        }
+        "away" -> {
+            SwitchRow("Keep photos while the phone is away", "Needs a microSD card in the clip. Photos are sent when the " +
+                "phone is back. Without a card the clip simply waits, as before.", s.sdQueue) { s.sdQueue = it }
+            if (s.sdQueue) {
+                NumberSetting("Keep going without the phone for (minutes)", s.awayMin, "Then the clip sleeps. 10 to 240.") { s.awayMin = it }
+                SwitchRow("Write sentences for those photos", "Silently, into History and the daily recap. At most one " +
+                    "per 3 minutes of away time, to save the free allowance.", s.describeAway) { s.describeAway = it }
+                Hint("The clip looks for a card when the phone connects and every 3 hours. After putting one in, use " +
+                    "Check microSD card now on the Clip tab.", Modifier.padding(top = K.s8))
+            }
+        }
+        "wifi" -> WifiSettings(s)
+        "appearance" -> {
+            Choice("Theme", listOf("dark" to "Dark", "light" to "Light", "system" to "Same as the phone"), s.theme) { s.theme = it }
+            Hint("Dark is easiest on the eyes and the battery outdoors and at night. The home screen widget follows " +
+                "the phone's own dark mode setting.")
+        }
+        "hardware" -> {
+            Hint("Turn these on only after soldering the part. The clip restarts to use it.")
+            SwitchRow("Speaker", "Amplifier and speaker (guide Step 8).", s.speakerFitted) { s.speakerFitted = it }
+            SwitchRow("Battery wires", "The two resistors (guide Step 10). Shows the clip's battery level.", s.batteryFitted) { s.batteryFitted = it }
+        }
+        "ai" -> {
+            var quota by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) { quota = service()?.gemini?.quotaSummary() ?: "" }
+            TextSetting("Gemini API key", s.apiKey, "Free key from aistudio.google.com/apikey. Keep that project " +
+                "without billing to stay free. Stored only on this phone.", secret = true) { s.apiKey = it }
+            Sub("Free allowance")
+            if (quota.isNotEmpty()) Panel(Modifier.padding(bottom = K.s8)) { Text(quota, style = MaterialTheme.typography.bodySmall) }
+            SwitchRow("Switch models when one runs out", "On: the most free calls a day. Off: only the first model, " +
+                "so the style stays the same, with fewer calls.", s.modelSwitching) { s.modelSwitching = it }
+            SwitchRow("Make the free calls last all day", "Spaces out automatic sentences, keeping 10% spare for " +
+                "button presses and questions, which are never held back.", s.paceCalls) { s.paceCalls = it }
+            if (s.paceCalls) NumberSetting("Until (hour, 0 to 23)", s.dayEndHour) { s.dayEndHour = it }
+            Sub("What the AI does")
+            SwitchRow("Summaries and memories", "Remembers what you tell it; daily summaries in History.", s.summaries) { s.summaries = it }
+            SwitchRow("Search and ask", "Answers questions using Google Search (press the clip 3 times and ask).", s.search) { s.search = it }
+            Hint("Learning features have their own switch at the top of the Learn tab.", Modifier.padding(top = K.s8))
+        }
+        "offline" -> {
+            Hint("Gemini Nano, built into your Galaxy S25+. No internet needed, but Android only allows it while this " +
+                "app is open on screen, the sentences are simpler, and the phone's own voice is used.")
+            Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }
+            if (s.offline != "off") SwitchRow("Keep screen on", "Needed for offline AI to run.", s.keepScreenOn) { s.keepScreenOn = it }
+            var status by remember { mutableStateOf("") }
+            Sub("The offline model")
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                OutlinedButton(onClick = {
+                    val svc = service() ?: return@OutlinedButton
+                    status = "Checking…"
+                    scope.launch { status = "Status: " + svc.offline.status() }
+                }, loading = status == "Checking…") { Text("Check") }
+                OutlinedButton(onClick = {
+                    val svc = service() ?: return@OutlinedButton
+                    scope.launch { svc.offline.download { status = it } }
+                }) { Text("Download model") }
+            }
+            if (status.isNotEmpty() && status != "Checking…") Hint(status, Modifier.padding(top = K.s8))
+        }
+        "controls" -> {
+            SwitchRow("Earbud gestures", "Galaxy Buds 3 Pro: pinch once, twice or three times. Works when no music is " +
+                "playing; while music plays, the gestures control your music as usual.", s.budsControl) { s.budsControl = it }
+            if (s.budsControl) {
+                val opts = com.kotobalens.media.BudsControl.ACTIONS
+                Choice("Pinch once", opts, s.budsPlayPause) { s.budsPlayPause = it }
+                Choice("Pinch twice", opts, s.budsNext) { s.budsNext = it }
+                Choice("Pinch three times", opts, s.budsPrevious) { s.budsPrevious = it }
+                Hint("Pinch and hold is set in the Galaxy Wearable app, and Samsung doesn't let other apps use it.")
+            }
+            Sub("Galaxy Watch")
+            SwitchRow("Show sentences on the watch", "Needs the Kotoba Lens watch app (see the guide). Its buttons work " +
+                "like the clip's.", s.watchSync) { s.watchSync = it }
+            if (s.watchSync) SwitchRow("Buzz for each new sentence", "", s.watchVibrate) { s.watchVibrate = it }
+            Sub("Home screen widget")
+            Hint("Shows the last sentence with Look, Repeat and Pause. To add it, long-press your home screen, tap " +
+                "Widgets, then Kotoba Lens.")
+        }
+        "system" -> {
+            SwitchRow("Keep screen on", "Keeps the screen on while the app is open. Needed for offline AI.", s.keepScreenOn) {
+                s.keepScreenOn = it; (ctx as? MainActivity)?.applyScreenOn()
+            }
+            Sub("Running in the background")
+            Hint("Samsung phones close background apps to save battery. Allow this app to run unrestricted so the clip " +
+                "keeps working with the screen off.")
+            OutlinedButton(onClick = {
+                runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + ctx.packageName))) }
+            }, modifier = Modifier.padding(top = K.s8)) { Text("Allow background use") }
+        }
+        "privacy" -> PrivacySettings(s)
+        "history" -> {
+            NumberSetting("Keep history for (days)", s.historyDays, "0: forever. Flashcards and the journal are kept either way.") { s.historyDays = it }
+            SwitchRow("Save photos", "The photo each sentence was about, for History, flashcards and summaries. " +
+                "Stored only on this phone.", s.savePhotos) { s.savePhotos = it }
+            SwitchRow("Keep every photo", "Every photo the clip sends, not only those it spoke about. For smooth " +
+                "time-lapses; uses much more space.", s.keepAllPhotos) { s.keepAllPhotos = it }
+            OutlinedButton(onClick = { Nav.historyView.value = "photos"; Nav.tab.value = 1 },
+                modifier = Modifier.padding(top = K.s12)) {
+                Text("Open Photos and storage")
+                Icon(KIcons.ChevronRight, null, Modifier.size(16.dp))
+            }
+            Hint("Save, delete, compress and make time-lapses.", Modifier.padding(top = K.s4))
+        }
+        "anki" -> {
+            TextSetting("Deck", s.ankiDeck, "New cards go here. \"::\" makes a sub-deck.") { s.ankiDeck = it }
+            TextSetting("Note type", s.ankiNoteType, "The note type from your Kaishi 1.5k deck.") { s.ankiNoteType = it }
+        }
+        "about" -> AboutPage(s)
+        "advanced" -> {
+            Hint("Only change these if Google renames its models or you're troubleshooting.")
+            TextSetting("Models, best first", s.visionModels) { s.visionModels = it }
+            TextSetting("Voice models, best first", s.ttsModels) { s.ttsModels = it }
+            TextSetting("Free requests a day per model", s.modelLimits, "As shown for your key in AI Studio, Usage.") { s.modelLimits = it }
+            NumberSetting("Safety limit: AI calls a day", s.dailyLimit) { s.dailyLimit = it }
+            OutlinedButton(onClick = {
+                s.visionModels = Settings.DEFAULT_VISION_MODELS; s.ttsModels = Settings.DEFAULT_TTS_MODELS
+                s.modelLimits = Settings.DEFAULT_LIMITS
+            }, danger = true, modifier = Modifier.padding(top = K.s8)) { Text("Reset model lists") }
+            Sub("Activity log")
+            val log by AppState.log.collectAsState()
+            if (log.isEmpty()) Hint("Nothing logged yet.")
+            for (line in log.takeLast(60).reversed()) Text(line, fontSize = 12.sp, lineHeight = 16.sp,
+                fontFamily = FontFamily.Monospace, color = K.TextMuted)
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(s: Settings) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val progress by AppState.update.collectAsState()
+    var release by remember { mutableStateOf<Updater.Release?>(null) }
+    val appVersion = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    Row(Modifier.padding(vertical = K.s8)) {
+        Text("App version", style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.weight(1f))
+        Text(appVersion, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+        OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
+            AppState.update.value = "Checking…"
+            scope.launch {
+                svc.updater.latest().onSuccess { release = it; AppState.update.value = "" }
+                    .onFailure { AppState.update.value = it.message ?: "Couldn't check" }
+            }
+        }, loading = progress == "Checking…") { Text("Check for app updates") }
+        release?.let { r ->
+            val newer = Updater.newer(r.version, appVersion)
+            if (newer) Button(onClick = {
+                val svc = service() ?: return@Button
+                svc.scope.launch { AppState.update.value = svc.updater.updateApp(r) { AppState.update.value = it } }
+            }) { Text("Install ${r.version}") }
+        }
+    }
+    release?.let { r ->
+        if (!Updater.newer(r.version, appVersion)) Hint("You have the newest app (${r.version}).", Modifier.padding(top = K.s8))
+        else if (r.notes.isNotBlank()) Hint("What's new:\n" + r.notes.take(600), Modifier.padding(top = K.s8))
+    }
+    if (progress.isNotEmpty() && progress != "Checking…") Hint(progress, Modifier.padding(top = K.s8))
+    Hint("The clip's firmware is updated from the Clip tab.", Modifier.padding(top = K.s12))
+    Sub("Where updates come from")
+    TextSetting("GitHub repository", s.githubRepo, "Like yourname/kotoba-lens") { s.githubRepo = it }
+    TextSetting("GitHub token (only for a private repository)", s.githubToken, secret = true) { s.githubToken = it }
+}
+
+@Composable
+private fun sliderColors() = SliderDefaults.colors(thumbColor = K.Accent, activeTrackColor = K.Accent,
+    inactiveTrackColor = K.ElementBg)

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The same tokens as ui/Theme.kt, for the widget and the start-up window -->
+<!-- The same tokens as ui/Theme.kt. The widget follows the phone's dark mode (values-night has the dark set). -->
 <resources>
+    <!-- The window behind the app while it starts: the default (dark) theme's background -->
+    <color name="window_bg">#0D1014</color>
     <color name="app_bg">#F7F9FC</color>
     <color name="panel">#FCFDFF</color>
     <color name="element_bg">#E9EDF2</color>
@@ -10,7 +12,5 @@
     <color name="text_muted">#5F656E</color>
     <color name="accent">#2B73C8</color>
     <color name="accent_pressed">#1E64B5</color>
-    <color name="accent_subtle">#E5F1FF</color>
-    <color name="accent_border">#ACCDF8</color>
-    <color name="accent_text">#1762B6</color>
+    <color name="on_accent">#FCFDFF</color>
 </resources>

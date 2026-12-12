@@ -59,7 +59,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:background="@drawable/widget_btn_primary"
-            android:textColor="@color/panel"
+            android:textColor="@color/on_accent"
             android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
             android:text="Look" />

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark set (see DarkPalette in ui/Theme.kt): lighter surfaces in front, off-white text, quiet borders -->
+<resources>
+    <color name="app_bg">#0D1014</color>
+    <color name="panel">#14171C</color>
+    <color name="element_bg">#1D2126</color>
+    <color name="border_subtle">#25292F</color>
+    <color name="border">#383E45</color>
+    <color name="text">#E7EAED</color>
+    <color name="text_muted">#9FA5AD</color>
+    <color name="accent">#3072C1</color>
+    <color name="accent_pressed">#2766B1</color>
+    <color name="on_accent">#F8FAFD</color>
+</resources>

@@ -109,6 +109,10 @@ class Settings private constructor(ctx: Context) {
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
     var batteryFitted: Boolean get() = b("batteryFitted", false); set(v) = edit { putBoolean("batteryFitted", v) }
 
+    // ---- Appearance ----
+    /** "dark" (default), "light" or "system" (follow the phone's setting). */
+    var theme: String get() = s("theme", "dark"); set(v) = edit { putString("theme", v) }
+
     // ---- Offline ----
     /** "off", "fallback" (only when online fails) or "always". Works only with the app open on screen. */
     var offline: String get() = s("offline", "fallback"); set(v) = edit { putString("offline", v) }

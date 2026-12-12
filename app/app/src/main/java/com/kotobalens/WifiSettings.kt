@@ -31,7 +31,6 @@ fun WifiSettings(s: Settings) {
             PackageManager.PERMISSION_GRANTED) "Allowed. Tap \"Use the Wi-Fi I'm on now\"." else "Not allowed."
     }
 
-    Title("Wi-Fi photos at home")
     Hint("When your phone is on your home Wi-Fi, the clip joins it too and sends photos in full size " +
         "(up to 2048×1536, depending on the camera) over Wi-Fi, much faster than Bluetooth. Bluetooth still " +
         "carries everything else. Away from home nothing changes. Uses more of the clip's battery while on.")
