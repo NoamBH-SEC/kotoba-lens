@@ -940,6 +940,11 @@ fun SettingsScreen() {
         Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }
         Hint("Only works while the app is open on screen (Android's rule). Voice questions always need internet.")
 
+        Title("Watch")
+        SwitchRow("Show on my watch", "Sends each sentence to the Kotoba Lens watch app on your Galaxy Watch " +
+            "(install it once: see the guide). Its buttons work like the clip's.", s.watchSync) { s.watchSync = it }
+        SwitchRow("Buzz the watch for each new sentence", "", s.watchVibrate) { s.watchVibrate = it }
+
         PrivacySettings(s)
 
         Title("History")

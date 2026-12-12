@@ -107,6 +107,11 @@ class Settings private constructor(ctx: Context) {
     /** "off", "fallback" (only when online fails) or "always". Works only with the app open on screen. */
     var offline: String get() = s("offline", "fallback"); set(v) = edit { putString("offline", v) }
 
+    // ---- Watch ----
+    /** Show sentences on the Kotoba Lens watch app (if it's installed on your Galaxy Watch). */
+    var watchSync: Boolean get() = b("watchSync", true); set(v) = edit { putBoolean("watchSync", v) }
+    var watchVibrate: Boolean get() = b("watchVibrate", false); set(v) = edit { putBoolean("watchVibrate", v) }
+
     // ---- Privacy ----
     /** Places where the clip pauses by itself, as JSON (see privacy/PrivacyGuard.kt). */
     var privacyPlaces: String get() = s("privacyPlaces", "[]"); set(v) = edit { putString("privacyPlaces", v) }

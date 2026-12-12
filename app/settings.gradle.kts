@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "KotobaLens"
 include(":app")
+include(":wear")

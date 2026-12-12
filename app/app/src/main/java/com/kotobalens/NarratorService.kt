@@ -70,6 +70,7 @@ class NarratorService : Service(), BleClient.Listener {
     lateinit var ankiProgress: com.kotobalens.anki.AnkiProgress
     lateinit var buds: com.kotobalens.media.BudsControl
     lateinit var privacy: com.kotobalens.privacy.PrivacyGuard
+    lateinit var watch: WatchLink
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
@@ -107,9 +108,13 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch {
             settings.changes.collectLatest { if (settings.budsControl) buds.start() else buds.stop() }
         }
-        // Keep the home screen widget up to date
-        scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService) } }
-        scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService) } }
+        // Keep the home screen widget and the watch up to date
+        watch = WatchLink(this) { action(it) }
+        watch.start()
+        scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService); watch.push(vibrate = true) } }
+        scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService); watch.push() } }
+        scope.launch { AppState.conn.collectLatest { watch.push() } }
+        scope.launch { AppState.quizQuestion.collectLatest { watch.push(vibrate = it.isNotEmpty()) } }
         scope.launch { store.cleanUp(settings.historyDays) }
         scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
@@ -149,6 +154,7 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.running.value = false
         ble?.stop()
         buds.stop()
+        watch.stop()
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
