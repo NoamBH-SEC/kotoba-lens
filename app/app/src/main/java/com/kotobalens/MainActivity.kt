@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -478,6 +479,7 @@ fun LearnScreen() {
     ver.hashCode()
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        ProgressSection(store, s)
         SwitchRow("Japanese learning extras", "Pronunciation practice, \"How do I say…?\", reading signs and menus, " +
             "flashcards and quiz.", s.extras) { s.extras = it }
         if (!s.extras) { Hint("Turn this on to use the features below."); return@Column }
@@ -578,6 +580,43 @@ fun LearnScreen() {
         SwitchRow("Read signs and menus", "", s.readSigns) { s.readSigns = it }
         SwitchRow("Make flashcards", "", s.flashcards) { s.flashcards = it }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Today's numbers, the last 7 days as bars, and (if switched on) streaks. */
+@Composable
+fun ProgressSection(store: Store, s: Settings) {
+    val last by AppState.last.collectAsState()
+    var stats by remember { mutableStateOf<com.kotobalens.data.Stats?>(null) }
+    LaunchedEffect(last, s.dailyGoal) {
+        stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.kotobalens.data.Stats.compute(store, s.dailyGoal)
+        }
+    }
+    Title("Your progress")
+    val st = stats ?: run { Hint("Working it out…"); return }
+    val t = st.today
+    Text("Today: ${t.sentences} of ${s.dailyGoal} sentences · ${t.newWords} new words · ${t.cards} cards" +
+        (if (t.spoken > 0) " · spoke ${t.spoken} times" else "") + (if (t.avgScore >= 0) " · pronunciation ${t.avgScore}/100" else ""))
+    Text("Different words met (last 90 days): ${st.wordsAllTime}", style = MaterialTheme.typography.bodySmall)
+    val max = (st.week.maxOfOrNull { it.sentences } ?: 1).coerceAtLeast(s.dailyGoal).coerceAtLeast(1)
+    Row(Modifier.fillMaxWidth().height(70.dp).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Bottom) {
+        for (d in st.week) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()
+                    .height((50f * d.sentences / max).dp.coerceAtLeast(2.dp))
+                    .background(if (d.sentences >= s.dailyGoal) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant))
+                Text(d.date.substring(8), fontSize = 10.sp)
+            }
+        }
+    }
+    if (s.showStreaks) Text("Streak: ${st.streak} day(s) in a row reaching your goal · best ${st.bestStreak}",
+        fontWeight = FontWeight.Bold)
+    NumberSetting("Daily goal (sentences)", s.dailyGoal) { s.dailyGoal = it }
+    SwitchRow("Show streaks", "Days in a row you reach your goal. Off if you'd rather not keep count.", s.showStreaks) {
+        s.showStreaks = it
     }
 }
 

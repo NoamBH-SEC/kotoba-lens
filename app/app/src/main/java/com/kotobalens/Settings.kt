@@ -62,6 +62,9 @@ class Settings private constructor(ctx: Context) {
     var flashcards: Boolean get() = b("flashcards", true); set(v) = edit { putBoolean("flashcards", v) }
     /** Conversation practice: talking to the clip (3 presses) becomes a chat in Japanese instead of commands. */
     var conversation: Boolean get() = b("conversation", false); set(v) = edit { putBoolean("conversation", v) }
+    /** Progress on the Learn tab. */
+    var dailyGoal: Int get() = i("dailyGoal", 50); set(v) = edit { putInt("dailyGoal", v.coerceAtLeast(1)) }
+    var showStreaks: Boolean get() = b("showStreaks", false); set(v) = edit { putBoolean("showStreaks", v) }
     var quiz: Boolean get() = b("quiz", false); set(v) = edit { putBoolean("quiz", v) }
 
     // ---- Voice and sound ----
