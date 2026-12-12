@@ -11,4 +11,5 @@ object Nav {
     val tab = mutableStateOf(0)                 // 0 Home, 1 History, 2 Learn, 3 Clip, 4 Settings
     val historyView = mutableStateOf("days")    // "days" or "photos"
     val settingsPage = mutableStateOf("")       // "" = the overview
+    val learnView = mutableStateOf("main")      // "main" or "cards" (the flashcard manager)
 }

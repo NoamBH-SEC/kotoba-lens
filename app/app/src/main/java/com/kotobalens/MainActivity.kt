@@ -472,6 +472,7 @@ fun HistoryRow(e: Entry) {
 // ====================================================================== Learn: recap, flashcards, Anki, quiz
 @Composable
 fun LearnScreen() {
+    if (Nav.learnView.value == "cards") { CardsScreen(onBack = { Nav.learnView.value = "main" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
     val ver by s.changes.collectAsState()
@@ -506,26 +507,23 @@ fun LearnScreen() {
 
         Title("Flashcards")
         val waiting = cards.filter { !it.exported }
-        Hint("${waiting.size} waiting, ${cards.size - waiting.size} sent to Anki. They go into AnkiDroid with your " +
-            "Kaishi 1.5k note type, with word and sentence audio and the photo.")
-        if (!hasAnkiPerm) OutlinedButton(onClick = { askAnki.launch(AnkiExport.PERMISSION) }) { Text("Allow access to AnkiDroid") }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val svc = service() ?: run { message = "Start the app on the Home tab first."; return@Button }
-                message = "Sending to AnkiDroid…"
-                scope.launch { message = svc.anki.export(waiting); cards = store.cards() }
-            }, enabled = waiting.isNotEmpty() && busy.isEmpty()) { Text("Send to AnkiDroid") }
-            OutlinedButton(onClick = {
-                val svc = service() ?: return@OutlinedButton
-                val f = svc.anki.exportTsv(waiting.ifEmpty { cards })
-                ctx.startActivity(Intent.createChooser(svc.anki.shareIntent(f), "Save cards"))
-            }, enabled = cards.isNotEmpty()) { Text("Save as file") }
+        Panel(Modifier.clickable { Nav.learnView.value = "cards" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${waiting.size} to send · ${cards.size - waiting.size} sent to Anki",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Hint(waiting.takeLast(4).reversed().joinToString("、") { it.word }.ifEmpty {
+                        "Cards are added as you go, and by the daily recap." })
+                }
+                Icon(KIcons.ChevronRight, null, Modifier.size(16.dp), tint = K.Solid)
+            }
+        }
+        if (!hasAnkiPerm) OutlinedButton(onClick = { askAnki.launch(AnkiExport.PERMISSION) },
+            modifier = Modifier.padding(top = K.s8)) { Text("Allow access to AnkiDroid") }
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            Button(onClick = { Nav.learnView.value = "cards" }) { Text("Review and send cards") }
         }
         if (message.isNotEmpty()) Text(message, modifier = Modifier.padding(vertical = 6.dp))
-        if (busy.isNotEmpty()) Hint(busy)
-        if (cards.isEmpty()) Hint("No flashcards yet. They're added as you go, and by the daily recap.", Modifier.padding(top = K.s8))
-        for (c in cards.reversed()) CardRow(c) { store.deleteCard(c.id); cards = store.cards() }
-
 
         Title("Daily recap")
         Hint("A short story of your day in easy Japanese, and the most useful words from it added as flashcards.")

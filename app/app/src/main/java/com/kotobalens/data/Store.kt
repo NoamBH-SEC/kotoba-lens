@@ -158,6 +158,13 @@ class Store(ctx: Context) {
         cardsFile.writeText(all.joinToString("") { it.toJson().toString() + "\n" })
     }
     fun deleteCard(id: Long) = saveCards(cards().filter { it.id != id })
+    fun deleteCards(ids: Set<Long>) = saveCards(cards().filter { it.id !in ids })
+    /** Saves an edited card in place. */
+    fun updateCard(c: Card) = saveCards(cards().map { if (it.id == c.id) c else it })
+    /** Puts deleted cards back (Undo). */
+    fun restoreCards(back: List<Card>) = saveCards((cards() + back).distinctBy { it.id }.sortedBy { it.id })
+    fun setExported(ids: Set<Long>, exported: Boolean) =
+        saveCards(cards().map { if (it.id in ids) it.copy(exported = exported) else it })
 
     // ---- Photos and history manager (History → Photos and storage) ----
     fun photoTime(f: File): Long? = f.name.removeSuffix(".jpg").toLongOrNull()

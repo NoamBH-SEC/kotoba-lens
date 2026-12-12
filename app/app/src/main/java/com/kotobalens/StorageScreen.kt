@@ -100,38 +100,19 @@ fun StorageScreen(onBack: () -> Unit) {
     val ver by s.changes.collectAsState()
     val progress by StorageJobs.progress.collectAsState()
     val lastVideo by StorageJobs.lastVideo.collectAsState()
-    val days = remember(changed) { store.allDays() }
-    var mode by remember { mutableStateOf("day") }        // pick, hour, day, week, all
-    var day by remember { mutableStateOf(days.firstOrNull() ?: store.today()) }
-    var hour by remember { mutableStateOf(java.time.LocalTime.now().hour) }
+    val range = rememberRangeState("1d")
+    var pickOne by remember { mutableStateOf(false) }      // choose photos one by one inside the range
     var picked by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf("") }        // "photos", "talk", "sentences" or ""
     var fps by remember { mutableStateOf(s.timelapseFps) }
     var clock by remember { mutableStateOf(s.timelapseClock) }
     val localScope = rememberCoroutineScope()
     val scope = NarratorService.instance?.scope ?: localScope
-    val zone = ZoneId.systemDefault()
-
-    fun start(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
-    val date = runCatching { LocalDate.parse(day) }.getOrDefault(LocalDate.now())
-    val (from, to) = when (mode) {
-        "hour" -> date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli() to
-            date.atTime(hour, 0).plusHours(1).atZone(zone).toInstant().toEpochMilli()
-        "week" -> start(date.minusDays(6)) to start(date.plusDays(1))
-        "all" -> 0L to Long.MAX_VALUE
-        else -> start(date) to start(date.plusDays(1))
-    }
-    val label = when (mode) {
-        "pick" -> "chosen photos from $day"
-        "hour" -> "$day, %02d:00 to %02d:00".format(hour, (hour + 1) % 24)
-        "week" -> "the week ${date.minusDays(6)} to $day"
-        "all" -> "everything"
-        else -> day
-    }
-    val fileLabel = when (mode) {
-        "pick" -> "${day}_chosen"; "hour" -> "${day}_%02dh".format(hour)
-        "week" -> "week_to_$day"; "all" -> "everything"; else -> day
-    }
+    val from = range.from
+    val to = range.to
+    val label = if (pickOne) "chosen photos from ${range.label}" else range.label
+    val fileLabel = range.fileLabel + if (pickOne) "_chosen" else ""
+    val all = range.isAll && !pickOne
 
     // What's in the chosen time (loaded off the main thread)
     val inRange by produceState<Selection?>(null, from, to, changed) {
@@ -148,7 +129,7 @@ fun StorageScreen(onBack: () -> Unit) {
                 "History: ${store.days().size} days."
         }
     }
-    val chosenPhotos: List<File> = inRange?.photos?.let { p -> if (mode == "pick") p.filter { it.name in picked } else p } ?: emptyList()
+    val chosenPhotos: List<File> = inRange?.photos?.let { p -> if (pickOne) p.filter { it.name in picked } else p } ?: emptyList()
     val chosenBytes = chosenPhotos.sumOf { it.length() }
     fun withTimes(files: List<File>) = files.map { it to (store.photoTime(it) ?: it.lastModified()) }
 
@@ -159,38 +140,31 @@ fun StorageScreen(onBack: () -> Unit) {
             Hint(usage)
             Hint("Photos, talk history and sentences are kept and deleted separately, so you can clear out " +
                 "photos and keep your words. Flashcards, Anki and your journal are never deleted here.")
-            Choice("Choose", listOf("pick" to "Photos I pick", "hour" to "An hour", "day" to "A day",
-                "week" to "A week", "all" to "Everything"), mode) { mode = it; picked = emptySet() }
-            if (mode != "all") {
-                Text(if (mode == "week") "The 7 days ending on" else "Day", style = MaterialTheme.typography.labelMedium,
-                    color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
-                if (days.isEmpty()) Hint("No saved photos or history yet.")
-                else Choice("", days.take(60).map { it to it.substring(5) }, day) { day = it; picked = emptySet() }
-            }
-            if (mode == "hour") {
-                Choice("Hour", (0..23).map { it.toString() to "%02d:00".format(it) }, hour.toString()) { hour = it.toInt() }
+            TimeRangePicker(range, "Which time")
+            SwitchRow("Pick photos one by one", "Tick the photos you want from this time.", pickOne) {
+                pickOne = it; picked = emptySet()
             }
             Spacer(Modifier.height(8.dp))
             val sel = inRange
             if (sel == null) BusyLine("Counting…")
             else {
                 Text("In $label:", fontWeight = FontWeight.Bold)
-                Text(if (mode == "pick") "${chosenPhotos.size} of ${sel.photos.size} photos chosen (${mb(chosenBytes)})"
+                Text(if (pickOne) "${chosenPhotos.size} of ${sel.photos.size} photos chosen (${mb(chosenBytes)})"
                     else "${sel.photos.size} photos (${mb(sel.bytes)})")
-                if (mode != "pick") {
+                if (!pickOne) {
                     Text("${sel.talk.size} talk history items")
                     Text("${sel.sentences.size} sentences with word breakdowns")
                 }
             }
         }
 
-        if (mode == "pick") {
+        if (pickOne) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { picked = inRange?.photos?.map { it.name }?.toSet() ?: emptySet() }) { Text("Choose all") }
                     TextButton(onClick = { picked = emptySet() }) { Text("Clear") }
                 }
-                if (inRange?.photos?.isEmpty() == true) Hint("No photos saved on this day.")
+                if (inRange?.photos?.isEmpty() == true) Hint("No photos saved in this time.")
             }
             items(inRange?.photos?.chunked(4) ?: emptyList()) { row ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -214,9 +188,9 @@ fun StorageScreen(onBack: () -> Unit) {
                         StorageJobs.progress.value = "Saved $n photos to the Gallery (Pictures/Kotoba Lens)."
                     }
                 }) { Text("Photos to Gallery") }
-                OutlinedButton(enabled = (chosenPhotos.isNotEmpty() || mode != "pick") && !busy, onClick = {
+                OutlinedButton(enabled = (chosenPhotos.isNotEmpty() || !pickOne) && !busy, onClick = {
                     val list = withTimes(chosenPhotos)
-                    val hist = if (mode == "pick") emptyList() else
+                    val hist = if (pickOne) emptyList() else
                         ((inRange?.talk ?: emptyList()) + (inRange?.sentences ?: emptyList())).sortedBy { it.time }
                     scope.launch(Dispatchers.IO) {
                         StorageJobs.progress.value = "Making a ZIP…"
@@ -288,18 +262,18 @@ fun StorageScreen(onBack: () -> Unit) {
             Title("Delete")
             Hint("Each one asks first. Deleted items can't be brought back, so save a ZIP first if unsure.")
             OutlinedButton(danger = true, enabled = chosenPhotos.isNotEmpty() && !busy, onClick = { confirm = "photos" }) {
-                Text(if (mode == "all") "Delete all photos" else "Delete these ${chosenPhotos.size} photos")
+                Text(if (all) "Delete all photos" else "Delete these ${chosenPhotos.size} photos")
             }
-            if (mode != "pick") {
+            if (!pickOne) {
                 OutlinedButton(danger = true, enabled = (inRange?.talk?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "talk" }) {
-                    Text(if (mode == "all") "Delete all talk history" else "Delete talk history (${inRange?.talk?.size ?: 0})")
+                    Text(if (all) "Delete all talk history" else "Delete talk history (${inRange?.talk?.size ?: 0})")
                 }
                 OutlinedButton(danger = true, enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "sentences" }) {
-                    Text(if (mode == "all") "Delete all sentences and words" else "Delete sentences and words (${inRange?.sentences?.size ?: 0})")
+                    Text(if (all) "Delete all sentences and words" else "Delete sentences and words (${inRange?.sentences?.size ?: 0})")
                 }
-            } else Hint("To delete talk history or sentences, choose an hour, a day, a week or everything.")
+            } else Hint("To delete talk history or sentences, switch off Pick photos one by one.")
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -336,7 +310,7 @@ fun StorageScreen(onBack: () -> Unit) {
                                 "Deleted $d photos" + (if (k > 0) " (kept $k on flashcards)." else ".")
                             }
                             "talk" -> {
-                                if (mode == "all") AppState.conversation.value = emptyList()
+                                if (all) AppState.conversation.value = emptyList()
                                 "Deleted ${store.deleteEntries(from, to, HistoryKinds.TALK)} talk history items."
                             }
                             else -> "Deleted ${store.deleteEntries(from, to, HistoryKinds.SENTENCES)} sentences."
