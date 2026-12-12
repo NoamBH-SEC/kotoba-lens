@@ -56,6 +56,12 @@ private class Page(val id: String, val title: String, val words: String, val sum
 private class Group(val title: String, val pages: List<Page>)
 
 private val GROUPS = listOf(
+    Group("Start here", listOf(
+        Page("tips", "Tips: a tour of the app", "help tour guide tutorial how explain features new") { _ ->
+            val st = Nav.tipsStep.intValue
+            if (st == 0) "Every feature explained, step by step" else "Carry on from step ${st + 1}"
+        },
+    )),
     Group("Learning", listOf(
         Page("language", "Japanese level and English", "level jlpt n5 n4 n3 polite casual english meaning pause") { s ->
             listOf("N5", "N4", "N3")[s.level - 1] + " · " + (if (s.polite) "polite" else "casual") + " · " +
@@ -143,7 +149,7 @@ fun SettingsScreen() {
     }
 
     var find by remember { mutableStateOf("") }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(Nav.settingsScroll)) {
         ScreenHeader("Settings")
         OutlinedTextField(find, { find = it }, singleLine = true, colors = fieldColors(),
             placeholder = { Text("Find a setting") },
@@ -245,6 +251,7 @@ private fun SettingsPage(id: String, s: Settings) {
             }
         }
         "wifi" -> WifiSettings(s)
+        "tips" -> TipsTour()
         "appearance" -> {
             Choice("Theme", listOf("dark" to "Dark", "light" to "Light", "system" to "Same as the phone"), s.theme) { s.theme = it }
             Hint("Dark is easiest on the eyes and the battery outdoors and at night. The home screen widget follows " +

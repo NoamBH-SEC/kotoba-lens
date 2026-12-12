@@ -100,7 +100,7 @@ fun CardsScreen(onBack: () -> Unit) {
     // With nothing ticked, the buttons act on every card in view
     val target = picked.ifEmpty { shown }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = Nav.cardsList) {
         item {
             TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Learn") }
             Text("Flashcards", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))

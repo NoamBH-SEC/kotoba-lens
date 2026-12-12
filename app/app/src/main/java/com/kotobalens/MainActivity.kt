@@ -337,7 +337,7 @@ fun HistoryScreen() {
         entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(range.from, range.to, allKinds) }
     }
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(Nav.historyScroll)) {
         ScreenHeader("History") {
             TextButton(onClick = { view = "photos" }) {
                 Text("Photos and storage")
@@ -511,7 +511,7 @@ fun LearnScreen() {
     val scope = rememberCoroutineScope()
     ver.hashCode()
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(Nav.learnScroll)) {
         ScreenHeader("Learn")
         // The feature's main switch first; its modes and options appear only while it's on
         Panel {

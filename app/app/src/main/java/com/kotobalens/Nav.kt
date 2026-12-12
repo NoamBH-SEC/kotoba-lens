@@ -1,5 +1,8 @@
 package com.kotobalens
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 
 /**
@@ -12,4 +15,19 @@ object Nav {
     val historyView = mutableStateOf("days")    // "days" or "photos"
     val settingsPage = mutableStateOf("")       // "" = the overview
     val learnView = mutableStateOf("main")      // "main" or "cards" (the flashcard manager)
+    val tipsStep = mutableIntStateOf(0)         // where you are in Settings > Tips
+
+    // Scroll positions, kept here so opening a screen and coming Back lands where you were
+    val settingsScroll = ScrollState(0)
+    val historyScroll = ScrollState(0)
+    val learnScroll = ScrollState(0)
+    val cardsList = LazyListState()
+
+    /** Opens a place in the app (used by Tips → Show me). */
+    fun go(tabIndex: Int, settings: String = "", learn: String = "main", history: String = "days") {
+        settingsPage.value = settings
+        learnView.value = learn
+        historyView.value = history
+        tab.value = tabIndex
+    }
 }
