@@ -66,6 +66,7 @@ class NarratorService : Service(), BleClient.Listener {
     lateinit var anki: AnkiExport
     lateinit var updater: Updater
     lateinit var ankiProgress: com.kotobalens.anki.AnkiProgress
+    lateinit var buds: com.kotobalens.media.BudsControl
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
@@ -93,6 +94,12 @@ class NarratorService : Service(), BleClient.Listener {
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
+        buds = com.kotobalens.media.BudsControl(this) { action(it) }
+        if (settings.budsControl) buds.start()
+        speech.afterSpeaking = { if (settings.budsControl) buds.claim() }
+        scope.launch {
+            settings.changes.collectLatest { if (settings.budsControl) buds.start() else buds.stop() }
+        }
         scope.launch { store.cleanUp(settings.historyDays) }
         scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
@@ -130,6 +137,7 @@ class NarratorService : Service(), BleClient.Listener {
         instance = null
         AppState.running.value = false
         ble?.stop()
+        buds.stop()
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
@@ -186,6 +194,29 @@ class NarratorService : Service(), BleClient.Listener {
     fun repeatLast() = work { pipeline.onDoublePress() }
     fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
     fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
+    /** One named action, from the earbuds, the widget or the watch. */
+    fun action(id: String) {
+        when (id) {
+            "describe" -> captureNow()
+            "repeat" -> repeatLast()
+            "repeat_slow" -> work { speech.repeatSlowly() }
+            "talk" -> startTalking()
+            "pause" -> setPaused(!AppState.paused.value)
+            "mode" -> {
+                settings.mode = if (settings.mode == "assistant") "narrate" else "assistant"
+                work { speech.speak(listOf(com.kotobalens.audio.Say(
+                    if (settings.mode == "assistant") "Assistant mode" else "Japanese sentence mode", true))) }
+            }
+            "english" -> {
+                settings.englishMode = (settings.englishMode + 1) % 3
+                work { speech.speak(listOf(com.kotobalens.audio.Say(when (settings.englishMode) {
+                    1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }, true))) }
+            }
+            "conversation" -> work { pipeline.startConversation() }
+            "quiz" -> if (AppState.quizQuestion.value.isNotEmpty()) repeatLast() else captureNow()
+        }
+    }
+
     fun forgetClip() { ble?.forget(); ble?.start() }
     fun reconnect() { ble?.stop(); ble?.start() }
 

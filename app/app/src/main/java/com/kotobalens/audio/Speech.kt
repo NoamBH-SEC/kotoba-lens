@@ -43,6 +43,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     @Volatile private var track: AudioTrack? = null
     @Volatile private var stopRequested = false
 
+    /** Runs after each piece of speech (used to keep the earbud buttons pointed at this app). */
+    var afterSpeaking: () -> Unit = {}
+
     /** The last thing said, kept so "repeat" is instant and free. */
     var lastAudio: Pcm? = null
         private set
@@ -185,6 +188,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             t.release()
             track = null
             am.abandonAudioFocusRequest(focus)
+            afterSpeaking()
         }
     }
 

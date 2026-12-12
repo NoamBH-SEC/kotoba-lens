@@ -72,6 +72,12 @@ class Settings private constructor(ctx: Context) {
     var voiceName: String get() = s("voiceName", "Kore"); set(v) = edit { putString("voiceName", v.trim()) }
     var androidRate: Float get() = f("androidRate", 0.9f); set(v) = edit { putFloat("androidRate", v) }
     /** "auto", "phone" (phone speaker or earbuds) or "clip" (the clip's own speaker). */
+    // ---- Earbud controls ----
+    /** Let earbud gestures control Kotoba Lens when no music is playing. */
+    var budsControl: Boolean get() = b("budsControl", false); set(v) = edit { putBoolean("budsControl", v) }
+    var budsPlayPause: String get() = s("budsPlayPause", "describe"); set(v) = edit { putString("budsPlayPause", v) }
+    var budsNext: String get() = s("budsNext", "repeat"); set(v) = edit { putString("budsNext", v) }
+    var budsPrevious: String get() = s("budsPrevious", "talk"); set(v) = edit { putString("budsPrevious", v) }
     var output: String get() = s("output", "auto"); set(v) = edit { putString("output", v) }
     var clipVolume: Float get() = f("clipVolume", 0.3f); set(v) = edit { putFloat("clipVolume", v) }
 

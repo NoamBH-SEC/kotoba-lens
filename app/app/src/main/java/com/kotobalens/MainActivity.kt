@@ -802,6 +802,18 @@ fun SettingsScreen() {
         Choice("Play on", listOf("auto" to "Automatic", "phone" to "Phone / earbuds", "clip" to "Clip speaker"), s.output) { s.output = it }
         Hint("Automatic: your earbuds when they're connected, otherwise the clip's speaker if you fitted one, " +
             "otherwise the phone.")
+        Title("Earbud controls")
+        SwitchRow("Control Kotoba Lens from my earbuds", "Galaxy Buds 3 Pro: pinch once, twice or three times " +
+            "(other earbuds: their play/pause, next and previous). Works when no music is playing; while music " +
+            "plays, the gestures control your music as usual.", s.budsControl) { s.budsControl = it }
+        if (s.budsControl) {
+            val opts = com.kotobalens.media.BudsControl.ACTIONS
+            Choice("Pinch once (play/pause)", opts, s.budsPlayPause) { s.budsPlayPause = it }
+            Choice("Pinch twice (next)", opts, s.budsNext) { s.budsNext = it }
+            Choice("Pinch three times (previous)", opts, s.budsPrevious) { s.budsPrevious = it }
+            Hint("Pinch and hold is set in the Galaxy Wearable app (Earbuds settings > Earbud controls), and " +
+                "Samsung doesn't let other apps use it. Swipe up or down stays volume.")
+        }
         Text("Clip speaker volume: ${(s.clipVolume * 100).toInt()}%")
         Slider(value = s.clipVolume, onValueChange = { s.clipVolume = it }, valueRange = 0.05f..1f)
 
