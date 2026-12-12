@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.12
+
+- **Dark theme, now the default** (Settings > Appearance: Dark, Light, or the phone's setting). Designed for dark, not inverted.
+- **Settings reorganised:** a short overview of groups, most-used first, each showing its current value; every group on its own screen; Find a setting opens the right one.
+- **Things moved to where they belong:** Home shows only status, the last sentence, the mode and Ask. The Clip tab is a device page (status, microSD check, button guide, firmware, pairing, Forget last with a confirmation). App updates, offline AI and background use moved into Settings. History has Sentences, Journal, Summary and Memories tabs. Learn has its main switch on top and options at the bottom.
+- Back steps out one level, then to Home.
+
+## 2.0.11
+
+- **Redesign:** calm theme with a blue accent, Inter type, line icons instead of emoji, one main button per screen, clear empty and loading states; restyled widget and watch app.
+
 ## 2.0.10
 
 - **Wi-Fi photos at home** (optional): on your home Wi-Fi the clip sends full-size photos (up to 2048×1536) over Wi-Fi; Bluetooth everywhere else.
