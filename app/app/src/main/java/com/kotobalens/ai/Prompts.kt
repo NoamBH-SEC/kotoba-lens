@@ -37,6 +37,18 @@ object Prompts {
             "(a space before each kanji group, like 朝[あさ]ご 飯[はん]を 食[た]べています。), " +
             "\"sentence_meaning\": English}"
 
+    /**
+     * The learner's own vocabulary from their Anki deck (Learn > Use my Anki progress): build sentences from
+     * words they know, with at most one new word, preferably the next one in their deck.
+     */
+    fun vocabText(v: com.kotobalens.anki.AnkiProgress.Snapshot?): String {
+        if (v == null || v.isEmpty) return ""
+        return "\nThe learner's vocabulary (words they have studied in Anki): " + v.known.joinToString("、") +
+            "\nBuild the sentence mostly from these words and simple grammar for the level. Use at most ONE word " +
+            "they haven't studied; prefer one of their next words: " + v.next.joinToString("、") +
+            ". If you use a word they haven't studied, make it the flashcard word.\n"
+    }
+
     private fun cardRule(s: Settings) =
         if (s.extras && s.flashcards)
             "- \"card\": the single most useful word in your sentence for this learner, as $CARD_FIELDS. " +
@@ -73,11 +85,12 @@ object Prompts {
     } + " (Match the politeness rule below.)"
 
     /** Basic mode: one natural Japanese sentence about what the learner is doing. */
-    fun narrate(s: Settings, recent: List<Entry>, button: Boolean): Pair<String, String> {
+    fun narrate(s: Settings, recent: List<Entry>, button: Boolean,
+                vocab: com.kotobalens.anki.AnkiProgress.Snapshot? = null): Pair<String, String> {
         var sys = "You narrate a Japanese learner's day in Japanese. " + POV + "\n" +
             "Write ONE sentence about what the learner is doing right now, exactly as a native speaker would " +
             "naturally say it out loud. Never translate word for word from English.\n\n" +
-            SCENE + sceneExamples(s.level) + "\n\nLevel: " + levelText(s.level) + "\n\nRules:\n" + SAFE +
+            SCENE + sceneExamples(s.level) + "\n\nLevel: " + levelText(s.level) + vocabText(vocab) + "\n\nRules:\n" + SAFE +
             "- Drop the subject 私は, as Japanese speakers naturally do.\n" + politeText(s)
         if (s.extras && s.readSigns && button)
             sys += "- If the photo is mainly Japanese text (a sign, menu, label or screen), read the most important " +
@@ -94,7 +107,8 @@ object Prompts {
     }
 
     /** Full assistant mode: identify, remember and translate, like OmiGlass, with Japanese built in. */
-    fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean): Pair<String, String> {
+    fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean,
+                  vocab: com.kotobalens.anki.AnkiProgress.Snapshot? = null): Pair<String, String> {
         val mem = if (s.summaries && memories.isNotEmpty())
             "Things the learner asked you to remember (use them when relevant, e.g. who a dish is for or where " +
                 "they left something):\n" + memories.takeLast(30).joinToString("\n") { "- " + it.text } + "\n\n"
@@ -109,7 +123,7 @@ object Prompts {
             SAFE +
             "\nAnswer with:\n" +
             "- \"note\": the useful information in plain English, one or two short sentences.\n" +
-            "- \"sentence\": one natural Japanese sentence about the same thing, level " + levelText(s.level) + "\n" +
+            "- \"sentence\": one natural Japanese sentence about the same thing, level " + levelText(s.level) + "\n" + vocabText(vocab) +
             "  " + SCENE +
             politeText(s) +
             "- \"reading\": that sentence in hiragana.\n" +

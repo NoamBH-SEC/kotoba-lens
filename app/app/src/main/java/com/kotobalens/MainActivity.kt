@@ -433,6 +433,7 @@ fun LearnScreen() {
     val store = remember { Store(ctx) }
     var cards by remember { mutableStateOf(store.cards()) }
     var recap by remember { mutableStateOf<Pipeline.Recap?>(null) }
+    var ankiMsg by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var hasAnkiPerm by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, AnkiExport.PERMISSION) == PackageManager.PERMISSION_GRANTED)
@@ -448,6 +449,21 @@ fun LearnScreen() {
         if (!s.extras) { Hint("Turn this on to use the features below."); return@Column }
         SwitchRow("Quiz mode", "The clip asks you what things are called instead of narrating. " +
             "Answer by pressing 3 times; press twice to hear the answer.", s.quiz) { s.quiz = it }
+
+        Title("Use what you've studied")
+        SwitchRow("Use my Anki progress", "Builds sentences mostly from the words you've studied in your " +
+            "\"${s.ankiNoteType}\" deck, plus at most one new word, usually the next one in your deck. Reads " +
+            "AnkiDroid every 6 hours; nothing in Anki is changed.", s.useAnkiProgress) {
+            s.useAnkiProgress = it
+            if (it) service()?.let { svc -> scope.launch { ankiMsg = svc.ankiProgress.refresh() } }
+        }
+        if (s.useAnkiProgress) {
+            if (!hasAnkiPerm) OutlinedButton(onClick = { askAnki.launch(AnkiExport.PERMISSION) }) { Text("Allow access to AnkiDroid") }
+            OutlinedButton(onClick = {
+                service()?.let { svc -> ankiMsg = "Reading AnkiDroid…"; scope.launch { ankiMsg = svc.ankiProgress.refresh() } }
+            }) { Text("Read my deck now") }
+            if (ankiMsg.isNotEmpty()) Hint(ankiMsg)
+        }
 
         Title("Daily recap")
         Hint("A short story of your day in easy Japanese, and the most useful words from it added as flashcards.")

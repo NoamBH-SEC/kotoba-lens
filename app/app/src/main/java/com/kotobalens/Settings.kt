@@ -102,6 +102,8 @@ class Settings private constructor(ctx: Context) {
 
     // ---- Anki ----
     var ankiDeck: String get() = s("ankiDeck", "Kaishi 1.5k::Kotoba Lens"); set(v) = edit { putString("ankiDeck", v.trim()) }
+    /** Build sentences from the words you've studied in your Anki deck (read from AnkiDroid). */
+    var useAnkiProgress: Boolean get() = b("useAnkiProgress", false); set(v) = edit { putBoolean("useAnkiProgress", v) }
     var ankiNoteType: String get() = s("ankiNoteType", "Kaishi 1.5k"); set(v) = edit { putString("ankiNoteType", v.trim()) }
 
     // ---- Updates ----

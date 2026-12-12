@@ -30,6 +30,7 @@ class Pipeline(
     private val offline: OfflineAi,
     private val speech: Speech,
     private val ble: () -> BleClient?,
+    private val ankiProgress: com.kotobalens.anki.AnkiProgress,
 ) {
     private val s = Settings.get(ctx)
     private val busy = Mutex()
@@ -125,8 +126,9 @@ class Pipeline(
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
         val recent = store.recent(5)
         val assistant = s.mode == "assistant"
-        val (sys, user) = if (assistant) Prompts.assistant(s, recent, store.memories(), pressed)
-        else Prompts.narrate(s, recent, pressed)
+        val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
+        val (sys, user) = if (assistant) Prompts.assistant(s, recent, store.memories(), pressed, vocab)
+        else Prompts.narrate(s, recent, pressed, vocab)
         val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
         if (o == null) {
             if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }

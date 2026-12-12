@@ -65,6 +65,7 @@ class NarratorService : Service(), BleClient.Listener {
     lateinit var pipeline: Pipeline
     lateinit var anki: AnkiExport
     lateinit var updater: Updater
+    lateinit var ankiProgress: com.kotobalens.anki.AnkiProgress
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
@@ -79,7 +80,8 @@ class NarratorService : Service(), BleClient.Listener {
         gemini = Gemini(this)
         offline = OfflineAi()
         speech = Speech(this, gemini) { ble }
-        pipeline = Pipeline(this, store, gemini, offline, speech) { ble }
+        ankiProgress = com.kotobalens.anki.AnkiProgress(this)
+        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress)
         anki = AnkiExport(this, store, speech)
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -92,6 +94,7 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
         scope.launch { store.cleanUp(settings.historyDays) }
+        scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
         scope.launch {
             AppState.conn.collectLatest { c ->
