@@ -34,6 +34,12 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 FONTS = os.path.join(HERE, "fonts")
 N = 1010                      # the mock-up's grid
 TILE_R = 265
+# Matte finish: how much of the fitted backdrop light is kept (1.0 = the glowing mock-up look).
+MATTE_LIGHT = {"line": 0.0, "near": 0.3, "far": 0.45, "bowl": 0.3, "ring": 0.3}
+
+def _scale(c, k):
+    return "#%02x%02x%02x" % tuple(min(255, round(int(c[i:i + 2], 16) * k)) for i in (1, 3, 5))
+
 KOTOBA_GROW = 8.5            # extra weight for Michroma, to reach the mock-up's 16 px stems
 MID = 512                     # the glasses' axis of symmetry (measured from the two lens rims)
 
@@ -302,6 +308,7 @@ def seg_d(seg):
 def backdrop_svg():
     import json
     fit = json.load(open(os.path.join(HERE, "backdrop_fit.json")))
+    fit = {k: (v if k == "base" else [_scale(c, MATTE_LIGHT[k]) for c in v]) for k, v in fit.items()}
     stops = "".join(f'<stop offset="{r / BASE_STOPS[-1]:.4f}" stop-color="{c}"/>' for r, c in zip(BASE_STOPS, fit["base"]))
     out = [f'<radialGradient id="base" gradientUnits="userSpaceOnUse" cx="{BASE_C[0]}" cy="{BASE_C[1]}" r="{BASE_STOPS[-1]}">'
            f'{stops}</radialGradient>',
@@ -513,16 +520,16 @@ def build():
   {back}
   <!-- the two lit arcs under the glasses -->
   <g fill="none" stroke-linecap="round">
-    <path d="{arcL}" stroke="url(#arcFadeL)" stroke-width="34" opacity="0.35" filter="url(#b16)" transform="translate(0,-12)"/>
-    <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="34" opacity="0.35" filter="url(#b16)" transform="translate(0,-12)"/>
-    <path d="{arcL}" stroke="url(#arcFadeL)" stroke-width="9" opacity="0.6" filter="url(#b5)"/>
-    <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="9" opacity="0.6" filter="url(#b5)"/>
-    <path d="{arcL}" stroke="url(#arcFadeL)" stroke-width="2.6"/>
-    <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="2.6"/>
+    <path d="{arcL}" stroke="url(#arcFadeL)" stroke-width="34" opacity="0" filter="url(#b16)" transform="translate(0,-12)"/>
+    <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="34" opacity="0" filter="url(#b16)" transform="translate(0,-12)"/>
+    <path d="{arcL}" stroke="url(#arcFadeL)" stroke-width="9" opacity="0" filter="url(#b5)"/>
+    <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="9" opacity="0" filter="url(#b5)"/>
+    
+    
   </g>
   <!-- the ring's thin lit line -->
-  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="12" opacity="0.45" filter="url(#b5)"/>
-  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="4"/>
+  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="12" opacity="0" filter="url(#b5)"/>
+  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="3.5" opacity="0.45"/>
 
   <!-- 2. glasses -->
   <g>
@@ -532,11 +539,11 @@ def build():
     <path d="{lensL_d}" fill="url(#lensDark)"/>
     <g clip-path="url(#lensL)">
       <rect x="140" y="250" width="330" height="250" fill="url(#lensGlare)"/>
-      <path d="{lensL_d}" fill="none" stroke="url(#lensFloor)" stroke-width="40" filter="url(#b9)"/>
+      <path d="{lensL_d}" fill="none" stroke="url(#lensFloor)" stroke-width="40" opacity="0.4" filter="url(#b9)"/>
       <g fill="#0c2c58" opacity="0.5" filter="url(#b5)">{trees_left}</g>
       <rect x="140" y="250" width="330" height="250" fill="url(#lensReflect)"/>
       <path d="M452,262 Q330,360 300,500" stroke="#9cc4f4" stroke-opacity="0.08" stroke-width="60" fill="none" filter="url(#b16)"/>
-      <path d="{lensL_d}" fill="none" stroke="#2f82ea" stroke-width="22" opacity="0.35" filter="url(#b9)"/>
+      <path d="{lensL_d}" fill="none" stroke="#2f82ea" stroke-width="22" opacity="0.12" filter="url(#b9)"/>
       <path d="{lensL_d}" fill="none" stroke="#000814" stroke-width="24" opacity="0.55" filter="url(#b9)"/>
     </g>
     <!-- right lens: the scene -->
@@ -550,14 +557,14 @@ def build():
       <rect x="440" y="262" width="144" height="70" fill="url(#bridgeLit)" mask="url(#bridgeM)"/>
       <!-- top face of the brow, then the specular edge -->
       <path d="{brow_d}" fill="none" stroke="#2a4466" stroke-width="7" opacity="0.75" transform="translate(0,4)" filter="url(#b1)"/>
-      <path d="{brow_d}" fill="none" stroke="#7f9cc0" stroke-width="6" opacity="0.4" filter="url(#b2)"/>
-      <path d="{brow_d}" fill="none" stroke="#dce9f8" stroke-width="2.6"/>
+      <path d="{brow_d}" fill="none" stroke="#7f9cc0" stroke-width="6" opacity="0.15" filter="url(#b2)"/>
+      <path d="{brow_d}" fill="none" stroke="#dce9f8" stroke-width="2.4" opacity="0.5"/>
       <!-- right hinge face: lighter toward the end -->
       <rect x="880" y="250" width="80" height="90" fill="url(#hingeLit)"/>
       <!-- left temple: lit top, falling into shadow underneath -->
       <path d="M40,250 L150,250 L150,345 L40,345 Z" fill="url(#templeLit)" opacity="0.5"/>
       <path d="{rimMid}" fill="none" stroke="#132c4e" stroke-width="5" opacity="0.6" filter="url(#b2)"/>
-      <path d="{rimMid}" fill="none" stroke="url(#rimLow)" stroke-width="8" filter="url(#b2)"/>
+      <path d="{rimMid}" fill="none" stroke="url(#rimLow)" stroke-width="8" opacity="0.45" filter="url(#b2)"/>
       <!-- inner bevel: a dark ring just outside each lens -->
       <path d="{lensL_d} {lensR_d}" fill="none" stroke="#000309" stroke-width="12" opacity="0.85" filter="url(#b2)"/>
     </g>
@@ -571,10 +578,10 @@ def build():
       <path d="{curl_r}" stroke="#5aa0f0" stroke-width="2.6" opacity="0.9"/>
       <path d="{arch_d}" stroke="url(#archLit)" stroke-width="2.2"/>
       <path d="{outer_low}" stroke="url(#outerLit)" stroke-width="3"/>
-      <path d="{outer_low}" stroke="url(#outerLit)" stroke-width="10" opacity="0.45" filter="url(#b5)"/>
+      <path d="{outer_low}" stroke="url(#outerLit)" stroke-width="10" opacity="0" filter="url(#b5)"/>
     </g>
-    <path d="{lensL_d} {lensR_d}" fill="none" stroke="#3a9bff" stroke-width="7" opacity="0.45" filter="url(#b2)"/>
-    <path d="{lensL_d} {lensR_d}" fill="none" stroke="url(#rimInner)" stroke-width="2.6"/>
+    <path d="{lensL_d} {lensR_d}" fill="none" stroke="#3a9bff" stroke-width="7" opacity="0.1" filter="url(#b2)"/>
+    <path d="{lensL_d} {lensR_d}" fill="none" stroke="url(#rimInner)" stroke-width="2.4" opacity="0.6"/>
 
     <!-- camera clip on the left hinge -->
     <rect x="125" y="232" width="158" height="103" rx="18" fill="#000308" opacity="0.6" filter="url(#b5)" transform="translate(2,5)"/>
@@ -593,16 +600,16 @@ def build():
     <circle cx="222" cy="278" r="2.3" fill="#eef7ff"/>
     <ellipse cx="211" cy="268" rx="6" ry="3" fill="#bcd6ff" opacity="0.28" transform="rotate(-35 211 268)"/>
     <!-- status light -->
-    <rect x="140" y="256" width="25" height="54" rx="12" fill="#1d8cff" opacity="0.7" filter="url(#b9)"/>
-    <rect x="146" y="262" width="13" height="42" rx="6.5" fill="#1d8cff" filter="url(#b5)"/>
+    
+    <rect x="146" y="262" width="13" height="42" rx="6.5" fill="#1d8cff" opacity="0.35" filter="url(#b2)"/>
     <rect x="148" y="265" width="9" height="34" rx="4.5" fill="#3aa2ff"/>
     <rect x="150" y="268" width="5" height="28" rx="2.5" fill="#bff4ff"/>
   </g>
 
   <!-- 3. wordmark -->
-  <path d="{kotoba}" fill="#9cc8ff" opacity="0.25" filter="url(#b5)"/>
+  
   <path d="{kotoba}" fill="url(#word)" stroke="url(#word)" stroke-width="{KOTOBA_GROW}" stroke-linejoin="round"/>
-  <path d="{lens_word}" fill="#2a9cff" opacity="0.6" filter="url(#b5)"/>
+  
   <path d="{lens_word}" fill="url(#lensWord)"/>
 </g>
 </svg>

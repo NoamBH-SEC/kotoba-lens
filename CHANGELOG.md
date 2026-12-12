@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.19
+
+- Matte app icon and logo: the glows are gone and the corner light is much softer.
+
 ## 2.0.18
 
 - Simpler app icon and logo: no corner brackets around the glasses, no speech bubble, no lines beside LENS.
