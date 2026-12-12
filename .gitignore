@@ -6,3 +6,4 @@ local.properties
 .DS_Store
 firmware/KotobaLens/build/
 app/app/kotobalens.keystore
+__pycache__/

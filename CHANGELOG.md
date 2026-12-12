@@ -2,6 +2,28 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.17
+
+- **New app icon and logo**, rebuilt from the approved design as vector geometry: the glasses with the camera clip, the pagoda in the right lens, the speech bubble, and KOTOBA LENS in Michroma and Lexend Exa. The blue corner lighting is fitted to the design by least squares (`design/logo/fit_backdrop.py`). The themed (one-colour) icon and the notification icon stay flat.
+
+## 2.0.16
+
+- First geometric logo and app icon.
+
+## 2.0.15
+
+- **Settings > Tips:** a guided tour of every feature, with Show me buttons.
+- Settings keeps your place when you come back from a page.
+
+## 2.0.14
+
+- History: time ranges for sentences; a day picker for the journal and summary.
+
+## 2.0.13
+
+- **Flashcards:** To send and Sent to Anki kept apart; choose which to send, edit before sending, check words on Jisho, delete with Undo.
+- **Time ranges everywhere:** last 10 minutes to last month, or any date and time range.
+
 ## 2.0.12
 
 - **Dark theme, now the default** (Settings > Appearance: Dark, Light, or the phone's setting). Designed for dark, not inverted.
