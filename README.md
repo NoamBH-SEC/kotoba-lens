@@ -1,3 +1,5 @@
+<p align="center"><img src="design/logo/kotoba-logo-1024.png" width="200" alt="Kotoba Lens"></p>
+
 # Kotoba Lens
 
 A tiny camera that clips onto my glasses and quietly talks about my day in Japanese.
