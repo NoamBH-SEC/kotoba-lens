@@ -354,6 +354,34 @@ class Pipeline(
         speech.speak(listOf(Say(rec.ja, false), Say(rec.en, true)))
     }
 
+    /** Writes the diary entry for a day and saves it. Returns the JSON {ja, reading, en} or an error. */
+    suspend fun writeJournal(day: String): Pair<JSONObject?, String> {
+        val entries = store.entries(day).filter { it.ja.isNotBlank() || it.en.isNotBlank() }
+        if (entries.isEmpty()) return null to "Nothing was recorded on $day."
+        val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
+        val (sys, user) = Prompts.journal(s, entries.takeLast(150), vocab)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.6)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) return null to r.error.ifBlank { "The answer couldn't be read" }
+        o.put("edited", false)
+        store.saveJournal(day, o)
+        return o to ""
+    }
+
+    /** Checks your edited diary. Returns notes and the corrected version, and saves both. */
+    suspend fun checkJournal(day: String, text: String): Pair<JSONObject?, String> {
+        val (sys, user) = Prompts.journalCheck(s, text)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.3)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) return null to r.error.ifBlank { "The answer couldn't be read" }
+        val saved = JSONObject().put("ja", o.optString("corrected", text)).put("reading", o.optString("reading"))
+            .put("en", o.optString("en")).put("mine", text).put("notes", o.optJSONArray("notes")).put("edited", true)
+        store.saveJournal(day, saved)
+        return saved to ""
+    }
+
+    suspend fun speakJapanese(text: String) = speech.speak(listOf(Say(text, false)))
+
     /** Summary of a day for the Memories screen. */
     suspend fun summarise(day: String): String {
         val entries = store.entries(day)

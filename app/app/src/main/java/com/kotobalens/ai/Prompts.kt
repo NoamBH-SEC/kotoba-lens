@@ -244,6 +244,31 @@ object Prompts {
         return sys to text
     }
 
+    /** Journal: a short first-person diary entry about the day, in Japanese at the learner's level. */
+    fun journal(s: Settings, entries: List<Entry>, vocab: com.kotobalens.anki.AnkiProgress.Snapshot? = null): Pair<String, String> {
+        val sys = "Write today's diary entry for a Japanese learner, in Japanese, in the first person, as if they " +
+            "wrote it themselves, from what their wearable saw and said today (below). 4 to 7 sentences in time " +
+            "order, describing what they did and one feeling or thought, without inventing anything that isn't " +
+            "suggested by the notes. Level: " + levelText(s.level) + vocabText(vocab) + "\n" +
+            "Use plain diary style (だ/である or casual past tense), as Japanese people do in a diary.\n" +
+            "Reply only with JSON: {\"ja\": the diary, \"reading\": the diary in hiragana, \"en\": English translation}"
+        val text = entries.joinToString("\n") {
+            java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(it.time)) +
+                "  " + it.en + (if (it.note.isNotBlank()) " / " + it.note else "") + "  [" + it.ja + "]"
+        }
+        return sys to text
+    }
+
+    /** Checks a diary the learner edited or wrote: kind corrections in English, and a corrected version. */
+    fun journalCheck(s: Settings, text: String): Pair<String, String> {
+        val sys = "A Japanese learner (level " + levelText(s.level) + ") wrote or edited this diary entry. Check it " +
+            "like a kind teacher. List up to 5 corrections, most important first, each as a short English " +
+            "explanation with the corrected phrase. Keep their words where they are correct and natural.\n" +
+            "Reply only with JSON: {\"ok\": true if it has no real mistakes, \"notes\": [string], " +
+            "\"corrected\": the full corrected diary, \"reading\": it in hiragana, \"en\": English translation}"
+        return sys to text
+    }
+
     /** Summary of the day in English, for the Memories screen. */
     fun summary(entries: List<Entry>, memories: List<Memory>): Pair<String, String> {
         val sys = "Summarise this person's day from what their wearable camera assistant saw and said. Write in " +

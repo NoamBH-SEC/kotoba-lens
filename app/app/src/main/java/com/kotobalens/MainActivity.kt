@@ -389,6 +389,8 @@ fun HistoryScreen() {
                 }) { Text("Add") }
             }
         }
+        JournalSection(day, store)
+
         Title("What it said (${entries.size})")
         if (entries.isEmpty()) Hint("Nothing yet.")
         for (e in entries.reversed()) HistoryRow(e)
@@ -584,6 +586,50 @@ fun LearnScreen() {
         SwitchRow("Make flashcards", "", s.flashcards) { s.flashcards = it }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. */
+@Composable
+fun JournalSection(day: String, store: Store) {
+    val scope = rememberCoroutineScope()
+    var entry by remember(day) { mutableStateOf(store.journal(day)) }
+    var text by remember(day) { mutableStateOf(entry?.optString("ja") ?: "") }
+    var msg by remember(day) { mutableStateOf("") }
+    Title("Journal")
+    val e = entry
+    if (e == null) Hint("A short diary entry about this day, in Japanese at your level, written from what the " +
+        "clip saw. You can rewrite it in your own words and have it checked.")
+    else {
+        OutlinedTextField(text, { text = it }, label = { Text("Your diary (edit it in your own words)") },
+            modifier = Modifier.fillMaxWidth())
+        if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
+        if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
+        e.optJSONArray("notes")?.let { notes ->
+            for (i in 0 until notes.length()) Text("✏️ " + notes.optString(i), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@Button }
+            msg = "Writing…"
+            scope.launch {
+                val (o, err) = svc.pipeline.writeJournal(day)
+                if (o != null) { entry = o; text = o.optString("ja"); msg = "" } else msg = err
+            }
+        }) { Text(if (e == null) "Write this day's journal" else "Write again") }
+        if (e != null) OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
+            msg = "Checking…"
+            scope.launch {
+                val (o, err) = svc.pipeline.checkJournal(day, text)
+                if (o != null) { entry = o; text = o.optString("ja"); msg = "Checked: corrections are listed above." } else msg = err
+            }
+        }) { Text("Check my changes") }
+        if (e != null) TextButton(onClick = {
+            service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
+        }) { Text("▶") }
+    }
+    if (msg.isNotEmpty()) Hint(msg)
 }
 
 /** Settings > Privacy: places where the clip pauses itself, and face blurring. */

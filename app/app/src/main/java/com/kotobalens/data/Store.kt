@@ -116,6 +116,12 @@ class Store(ctx: Context) {
     fun saveSummary(day: String, text: String) = File(summaries, "$day.txt").writeText(text)
     fun summary(day: String): String = File(summaries, "$day.txt").let { if (it.exists()) it.readText() else "" }
 
+    // ---- Journal (one diary entry per day) ----
+    private val journalDir = File(root, "journal").apply { mkdirs() }
+    fun saveJournal(day: String, o: JSONObject) = File(journalDir, "$day.json").writeText(o.toString())
+    fun journal(day: String): JSONObject? =
+        File(journalDir, "$day.json").takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+
     // ---- Memories ----
     fun addMemory(text: String) = synchronized(lock) {
         memoriesFile.appendText(JSONObject().put("time", System.currentTimeMillis()).put("text", text).toString() + "\n")
