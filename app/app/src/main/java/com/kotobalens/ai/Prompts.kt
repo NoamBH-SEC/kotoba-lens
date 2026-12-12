@@ -49,6 +49,12 @@ object Prompts {
             ". If you use a word they haven't studied, make it the flashcard word.\n"
     }
 
+    /** Word-by-word breakdown, shown when you tap a sentence in History. Comes in the same answer, so it's free. */
+    private const val WORDS_RULE =
+        "- \"words\": every content word in the sentence (skip particles like は, を, に), as " +
+            "[{\"w\": as written in the sentence, \"r\": reading in hiragana, \"m\": short English meaning, " +
+            "\"d\": dictionary form}].\n"
+
     private fun cardRule(s: Settings) =
         if (s.extras && s.flashcards)
             "- \"card\": the single most useful word in your sentence for this learner, as $CARD_FIELDS. " +
@@ -100,9 +106,9 @@ object Prompts {
             "- \"english\": a natural English translation with exactly the same meaning and level of detail.\n" +
             "- \"changed\": false if the learner is still doing essentially the same activity with the same main " +
             "objects as in the previous sentences; true otherwise.\n" +
-            "- \"note\": \"\" unless it is a sign or menu as above.\n" + cardRule(s) +
+            "- \"note\": \"\" unless it is a sign or menu as above.\n" + WORDS_RULE + cardRule(s) +
             "\nReply only with JSON: {\"changed\": boolean, \"sentence\": string, \"reading\": string, " +
-            "\"english\": string, \"note\": string, \"card\": object or null}"
+            "\"english\": string, \"note\": string, \"words\": array, \"card\": object or null}"
         return sys to recentText(recent)
     }
 
@@ -128,9 +134,9 @@ object Prompts {
             politeText(s) +
             "- \"reading\": that sentence in hiragana.\n" +
             "- \"english\": its English translation.\n" +
-            "- \"changed\": true if this is new compared with the previous sentences.\n" + cardRule(s) +
+            "- \"changed\": true if this is new compared with the previous sentences.\n" + WORDS_RULE + cardRule(s) +
             "\nReply only with JSON: {\"changed\": boolean, \"note\": string, \"sentence\": string, " +
-            "\"reading\": string, \"english\": string, \"card\": object or null}"
+            "\"reading\": string, \"english\": string, \"words\": array, \"card\": object or null}"
         return sys to recentText(recent)
     }
 

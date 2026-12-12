@@ -144,7 +144,8 @@ class Pipeline(
         val now = time
         val photo = if (s.savePhotos) store.savePhoto(jpeg, now) else ""
         val e = Entry(now, if (silent) "away" else if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
-            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo)
+            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo,
+            o.optJSONArray("words")?.toString() ?: "")
         store.add(e)
         saveCard(o.optJSONObject("card"), photo)
         if (silent) return

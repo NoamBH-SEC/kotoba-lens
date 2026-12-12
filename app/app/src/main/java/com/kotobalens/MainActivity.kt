@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -391,9 +392,23 @@ fun HistoryScreen() {
     }
 }
 
+/** One word from a sentence's breakdown. */
+class Word(val w: String, val r: String, val m: String, val d: String)
+
+fun parseWords(json: String): List<Word> = runCatching {
+    val a = org.json.JSONArray(json)
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        Word(o.optString("w"), o.optString("r"), o.optString("m"), o.optString("d"))
+    }.filter { it.w.isNotBlank() }
+}.getOrDefault(emptyList())
+
 @Composable
 fun HistoryRow(e: Entry) {
     val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<Word?>(null) }
+    val words = remember(e.words) { parseWords(e.words) }
     // The photo the sentence was about (Settings → Save photos), shown small
     val thumb = remember(e.photo) {
         if (e.photo.isBlank()) null else runCatching {
@@ -408,12 +423,31 @@ fun HistoryRow(e: Entry) {
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
-                if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 18.sp)
+                if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 18.sp,
+                    modifier = androidx.compose.ui.Modifier.clickable { open = !open })
                 if (e.reading.isNotEmpty() && e.reading != e.ja) Hint(e.reading)
                 if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodySmall)
                 if (e.note.isNotEmpty()) Text("💡 " + e.note, style = MaterialTheme.typography.bodySmall)
                 if (e.heard.isNotEmpty()) Hint("You said: " + e.heard)
-                Hint(timeFmt.format(Date(e.time)) + " · " + e.kind)
+                Hint(timeFmt.format(Date(e.time)) + " · " + e.kind + if (words.isNotEmpty() && !open) " · tap the sentence for its words" else "")
+                if (open && words.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (w in words) OutlinedButton(onClick = { picked = if (picked == w) null else w }) { Text(w.w) }
+                    }
+                    picked?.let { w ->
+                        Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
+                            fontWeight = FontWeight.Bold)
+                        if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
+                        TextButton(onClick = {
+                            val word = w.d.ifBlank { w.w }
+                            val furi = if (w.r.isNotBlank() && w.r != word) "$word[${w.r}]" else word
+                            val added = Store(ctx).addCard(com.kotobalens.data.Card(System.currentTimeMillis(), word,
+                                furi, w.r, w.m, e.ja, e.ja, e.en, e.photo))
+                            android.widget.Toast.makeText(ctx, if (added) "Added to flashcards" else "Already in your flashcards",
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text("Add as a flashcard") }
+                    }
+                }
             }
             TextButton(onClick = {
                 val svc = service() ?: return@TextButton

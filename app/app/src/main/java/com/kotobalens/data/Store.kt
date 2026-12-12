@@ -18,16 +18,17 @@ data class Entry(
     val heard: String = "",
     val model: String = "",
     val photo: String = "",    // file name in photos/, or ""
+    val words: String = "",    // word-by-word breakdown as JSON: [{w, r, m, d}]
 ) {
     fun toJson(): JSONObject = JSONObject().put("time", time).put("kind", kind).put("ja", ja)
         .put("reading", reading).put("en", en).put("note", note).put("heard", heard)
-        .put("model", model).put("photo", photo)
+        .put("model", model).put("photo", photo).put("words", words)
 
     companion object {
         fun from(o: JSONObject) = Entry(
             o.optLong("time"), o.optString("kind"), o.optString("ja"), o.optString("reading"),
             o.optString("en"), o.optString("note"), o.optString("heard"), o.optString("model"),
-            o.optString("photo"),
+            o.optString("photo"), o.optString("words"),
         )
     }
 }
