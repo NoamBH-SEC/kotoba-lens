@@ -17,6 +17,8 @@
 #define MSG_STATUS       0x08  // [json text]
 #define MSG_OTA_ACK      0x09  // [offset u32][state u8]
 #define MSG_LOG          0x0A  // [text]
+#define MSG_PHOTO_READY  0x0B  // Wi-Fi photo mode: [id][len u32][reason u8][diff u8][taken at u32]
+                               // the phone fetches it from http://<ip>/photo?id=<id>&t=<token>
 
 // Phone -> clip
 #define CMD_SET_CONFIG   0x10  // [json text]
@@ -34,6 +36,10 @@
 #define CMD_GET_STATUS   0x1C
 #define CMD_STOP_RECORD  0x1D
 #define CMD_SLEEP        0x1E
+#define CMD_SD_CHECK     0x1F  // look for a microSD card now
+#define CMD_WIFI_SET     0x20  // [ssid length u8][ssid][password length u8][password]
+#define CMD_WIFI         0x21  // [on u8] use Wi-Fi for photos (only while the phone is connected)
+#define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
 
 // Events (MSG_EVENT)
 #define EV_PRESS_1       1   // one press

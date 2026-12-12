@@ -99,6 +99,12 @@ class Settings private constructor(ctx: Context) {
     /** Write sentences (silently) for photos taken while away, so they appear in History and the recap. */
     var describeAway: Boolean get() = b("describeAway", true); set(v) = edit { putBoolean("describeAway", v) }
 
+    // ---- Wi-Fi photos at home (optional) ----
+    /** At home, the clip sends photos over Wi-Fi in full size instead of over Bluetooth. */
+    var wifiPhotos: Boolean get() = b("wifiPhotos", false); set(v) = edit { putBoolean("wifiPhotos", v) }
+    var homeSsid: String get() = s("homeSsid", ""); set(v) = edit { putString("homeSsid", v.trim()) }
+    var homeWifiPass: String get() = s("homeWifiPass", ""); set(v) = edit { putString("homeWifiPass", v) }
+
     // ---- Clip hardware (sent to the clip; it restarts when these change) ----
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
     var batteryFitted: Boolean get() = b("batteryFitted", false); set(v) = edit { putBoolean("batteryFitted", v) }
@@ -120,6 +126,15 @@ class Settings private constructor(ctx: Context) {
     // ---- History ----
     var historyDays: Int get() = i("historyDays", 90); set(v) = edit { putInt("historyDays", v) }
     var savePhotos: Boolean get() = b("savePhotos", true); set(v) = edit { putBoolean("savePhotos", v) }
+    /** Keep every photo the clip sends, not only the ones that got a sentence (for time-lapses). */
+    var keepAllPhotos: Boolean get() = b("keepAllPhotos", false); set(v) = edit { putBoolean("keepAllPhotos", v) }
+    var timelapseFps: Int get() = i("timelapseFps", 8); set(v) = edit { putInt("timelapseFps", v.coerceIn(2, 30)) }
+    /** Compress photos older than this many days (each photo only once). */
+    var compressAfterDays: Int get() = i("compressAfterDays", 7); set(v) = edit { putInt("compressAfterDays", v.coerceIn(1, 365)) }
+    var compressLevel: String get() = s("compressLevel", "gentle"); set(v) = edit { putString("compressLevel", v) }
+    /** Compress old photos by itself once a day. */
+    var compressAuto: Boolean get() = b("compressAuto", false); set(v) = edit { putBoolean("compressAuto", v) }
+    var timelapseClock: Boolean get() = b("timelapseClock", true); set(v) = edit { putBoolean("timelapseClock", v) }
 
     // ---- Anki ----
     var ankiDeck: String get() = s("ankiDeck", "Kaishi 1.5k::Kotoba Lens"); set(v) = edit { putString("ankiDeck", v.trim()) }

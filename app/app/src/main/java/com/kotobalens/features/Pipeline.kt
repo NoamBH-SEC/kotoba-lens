@@ -53,9 +53,27 @@ class Pipeline(
     private var lastAwayDescribed = 0L
     private var lastAutoAt = 0L
 
+    /** Full-size photos (Wi-Fi mode) are made smaller for the AI; the full one is what gets saved. */
+    private fun forAi(jpeg: ByteArray, maxSide: Int = 1600): ByteArray = runCatching {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, o)
+        val side = maxOf(o.outWidth, o.outHeight)
+        if (side <= maxSide) return jpeg
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
+        val scale = maxSide.toFloat() / side
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+        val out = java.io.ByteArrayOutputStream()
+        small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+        bmp.recycle(); small.recycle()
+        out.toByteArray()
+    }.getOrDefault(jpeg)
+
     suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
-        val jpeg = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
-        if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(jpeg, takenAt); return }
+        val full = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
+        val jpeg = forAi(full)
+        if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(full, jpeg, takenAt); return }
+        // "Keep every photo" (for time-lapses): saved now, even if no sentence is made for it
+        val kept = if (s.keepAllPhotos) store.savePhoto(full, System.currentTimeMillis()) else ""
         lastPhoto = jpeg
         lastPhotoAt = System.currentTimeMillis()
         if (AppState.paused.value) return
@@ -70,8 +88,8 @@ class Pipeline(
         }
         busy.withLock {
             try {
-                if (s.extras && s.quiz) quizFromPhoto(jpeg, pressed)
-                else describe(jpeg, pressed)
+                if (s.extras && s.quiz) quizFromPhoto(jpeg, pressed, full, kept)
+                else describe(jpeg, pressed, full = full, kept = kept)
             } finally {
                 status("")
             }
@@ -83,15 +101,16 @@ class Pipeline(
      * spoken: it goes into History (with a sentence, if that setting is on) for the recap and journal.
      * At most one sentence per 3 minutes of away time, to save the free allowance.
      */
-    private suspend fun onAwayPhoto(jpeg: ByteArray, takenAt: Long) {
+    private suspend fun onAwayPhoto(full: ByteArray, jpeg: ByteArray, takenAt: Long) {
         val time = if (takenAt > 1_700_000_000L) takenAt * 1000 else System.currentTimeMillis()
+        val kept = if (s.keepAllPhotos) store.savePhoto(full, time) else ""
         busy.withLock {
             try {
                 if (s.describeAway && kotlin.math.abs(time - lastAwayDescribed) >= 180_000) {
                     lastAwayDescribed = time
-                    describe(jpeg, pressed = false, silent = true, time = time)
-                } else if (s.savePhotos) {
-                    store.add(Entry(time, "away", "", "", "", photo = store.savePhoto(jpeg, time)))
+                    describe(jpeg, pressed = false, silent = true, time = time, full = full, kept = kept)
+                } else if (s.savePhotos || kept.isNotEmpty()) {
+                    store.add(Entry(time, "away", "", "", "", photo = kept.ifEmpty { store.savePhoto(full, time) }))
                 }
             } finally { status("") }
         }
@@ -123,7 +142,7 @@ class Pipeline(
     }
 
     private suspend fun describe(jpeg: ByteArray, pressed: Boolean, silent: Boolean = false,
-                                 time: Long = System.currentTimeMillis()) {
+                                 time: Long = System.currentTimeMillis(), full: ByteArray = jpeg, kept: String = "") {
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
         val recent = store.recent(5)
         val assistant = s.mode == "assistant"
@@ -143,7 +162,7 @@ class Pipeline(
             return
         }
         val now = time
-        val photo = if (s.savePhotos) store.savePhoto(jpeg, now) else ""
+        val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, now) else "" }
         val e = Entry(now, if (silent) "away" else if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
             ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo,
             o.optJSONArray("words")?.toString() ?: "")
@@ -173,7 +192,7 @@ class Pipeline(
     }
 
     // ------------------------------------------------------------ quiz
-    private suspend fun quizFromPhoto(jpeg: ByteArray, pressed: Boolean) {
+    private suspend fun quizFromPhoto(jpeg: ByteArray, pressed: Boolean, full: ByteArray = jpeg, kept: String = "") {
         if (quizQuestion.isNotEmpty() && !pressed) return       // still waiting for an answer
         status("Making a quiz question…")
         val (sys, user) = Prompts.quiz(s, store.recent(5))
@@ -184,7 +203,7 @@ class Pipeline(
         quizAnswer = o.optString("answer") + " (" + o.optString("answer_reading") + ", " + o.optString("answer_english") + ")"
         quizSay = listOf(Say(o.optString("answer"), false), Say(o.optString("answer_english"), true))
         quizCard = o.optJSONObject("card")
-        quizPhoto = if (s.savePhotos) store.savePhoto(jpeg, System.currentTimeMillis()) else ""
+        quizPhoto = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, System.currentTimeMillis()) else "" }
         AppState.quizQuestion.value = quizQuestion + "  (" + o.optString("question_english") + ")"
         val says = ArrayList<Say>()
         val hint = o.optString("hint")

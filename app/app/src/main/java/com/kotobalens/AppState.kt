@@ -19,6 +19,9 @@ object AppState {
     val clipHasMic = MutableStateFlow(false)
     val clipSdCard = MutableStateFlow(false)      // a microSD card is in the clip
     val clipQueued = MutableStateFlow(0)          // photos waiting on the card
+    /** Wi-Fi photo mode: "off", "connecting", "ready", "failed", "unreachable" or "no network saved". */
+    val clipWifi = MutableStateFlow("off")
+    val clipIp = MutableStateFlow("")
     val paused = MutableStateFlow(false)
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)

@@ -43,6 +43,8 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         fun onReady()
         /** takenAt: when the clip took it (Unix seconds), or 0 if the clip doesn't know. */
         fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long)
+        /** Wi-Fi photo mode: a photo is waiting on the clip, to fetch over Wi-Fi. */
+        fun onPhotoReady(id: Int, len: Int, reason: Int, diff: Int, takenAt: Long)
         fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int)
         fun onEvent(ev: Int, arg: Int)
         fun onStatus(json: String)
@@ -375,6 +377,8 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
                     listener.onMic(b.buf, rate, codec, purpose)
                 }
             }
+            Protocol.MSG_PHOTO_READY -> if (v.size >= 12) listener.onPhotoReady(v[1].toInt() and 0xFF,
+                get32(v, 2).toInt(), v[6].toInt() and 0xFF, v[7].toInt() and 0xFF, get32(v, 8))
             Protocol.MSG_EVENT -> if (v.size >= 3) listener.onEvent(v[1].toInt() and 0xFF, v[2].toInt() and 0xFF)
             Protocol.MSG_STATUS -> listener.onStatus(String(v, 1, v.size - 1))
             Protocol.MSG_OTA_ACK -> if (v.size >= 6) listener.onOtaAck(get32(v, 1), v[5].toInt() and 0xFF)

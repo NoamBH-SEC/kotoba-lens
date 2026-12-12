@@ -343,6 +343,8 @@ fun HomeScreen() {
 // ====================================================================== History, summaries and memories
 @Composable
 fun HistoryScreen() {
+    var view by remember { mutableStateOf("days") }
+    if (view == "photos") { StorageScreen(onBack = { view = "days" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
     val store = remember { Store(ctx) }
@@ -357,6 +359,9 @@ fun HistoryScreen() {
     LaunchedEffect(day, last) { entries = store.entries(day); summary = store.summary(day) }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        OutlinedButton(onClick = { view = "photos" }, modifier = Modifier.padding(top = 8.dp)) {
+            Text("Photos, time-lapses and storage →")
+        }
         Title("Day")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (d in days.take(30)) {
@@ -754,6 +759,29 @@ fun ClipScreen() {
         val sd by AppState.clipSdCard.collectAsState()
         val queued by AppState.clipQueued.collectAsState()
         Text("microSD card: " + if (sd) "in use" + (if (queued > 0) ", $queued photos waiting" else "") else "none (optional)")
+        val wifiState by AppState.clipWifi.collectAsState()
+        val ip by AppState.clipIp.collectAsState()
+        if (s.wifiPhotos) Text("Wi-Fi photos: " + when (wifiState) {
+            "ready" -> "on ($ip)"
+            "connecting" -> "joining your Wi-Fi…"
+            "failed" -> "couldn't join (check the name and password); trying again in 30 minutes"
+            "unreachable" -> "the phone can't reach the clip (see the guide); trying again in 30 minutes"
+            "no network saved" -> "no network saved yet"
+            else -> "off (only on your home Wi-Fi)"
+        })
+        var sdMsg by remember { mutableStateOf("") }
+        OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
+            sdMsg = "Checking…"
+            svc.checkSdCard()
+            scope.launch {
+                kotlinx.coroutines.delay(2500)
+                sdMsg = if (AppState.clipSdCard.value) "Card found" +
+                    (AppState.clipQueued.value.takeIf { it > 0 }?.let { ", $it photos waiting (they're sent now)" } ?: "")
+                else "No card found. The clip checks by itself every 3 hours and when the phone connects."
+            }
+        }, enabled = conn == Conn.READY) { Text("Check microSD card now") }
+        if (sdMsg.isNotEmpty()) Hint(sdMsg)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { service()?.reconnect() }) { Text("Reconnect") }
             OutlinedButton(onClick = { service()?.forgetClip() }) { Text("Forget clip") }
@@ -928,13 +956,16 @@ fun SettingsScreen() {
 
         Title("microSD card in the clip (optional)")
         Hint("With a card in the clip's slot, it keeps taking photos when your phone is out of range and sends " +
-            "them when it's back. Without a card, or if you take it out, the clip simply works as before; it " +
-            "checks for a card again once a minute, so you can add one any time.")
+            "them when it's back. Without a card, or if you take it out, the clip simply works as before. It " +
+            "looks for a card when the phone connects and every 3 hours; after putting one in, press " +
+            "\"Check microSD card now\" on the Clip tab.")
         SwitchRow("Keep photos while the phone is away", "", s.sdQueue) { s.sdQueue = it }
         NumberSetting("Keep going without the phone for (minutes)", s.awayMin, "Then the clip sleeps to save its " +
             "battery. 10 to 240.") { s.awayMin = it }
         SwitchRow("Write sentences for those photos", "Silently, into History and the daily recap. At most one " +
             "per 3 minutes of away time, to save the free allowance.", s.describeAway) { s.describeAway = it }
+
+        WifiSettings(s)
 
         Title("Offline")
         Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }
@@ -950,6 +981,8 @@ fun SettingsScreen() {
         Title("History")
         NumberSetting("Keep history for (days)", s.historyDays, "0 = forever.") { s.historyDays = it }
         SwitchRow("Save photos", "Used for flashcard pictures and summaries. Stored only on this phone.", s.savePhotos) { s.savePhotos = it }
+        SwitchRow("Keep every photo (for time-lapses)", "Keeps every photo the clip sends, not only the ones " +
+            "it spoke about. Uses much more space; clear it out in History → Photos and storage.", s.keepAllPhotos) { s.keepAllPhotos = it }
 
         Title("Anki")
         TextSetting("Deck", s.ankiDeck, "New cards go here. \"::\" makes a sub-deck.") { s.ankiDeck = it }

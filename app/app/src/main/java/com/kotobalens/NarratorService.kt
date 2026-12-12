@@ -71,6 +71,7 @@ class NarratorService : Service(), BleClient.Listener {
     lateinit var buds: com.kotobalens.media.BudsControl
     lateinit var privacy: com.kotobalens.privacy.PrivacyGuard
     lateinit var watch: WatchLink
+    lateinit var wifi: WifiPhotos
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
@@ -96,6 +97,9 @@ class NarratorService : Service(), BleClient.Listener {
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
+        wifi = WifiPhotos(this, scope) { ble }
+        wifi.start()
+        scope.launch { AppState.conn.collectLatest { if (it != Conn.READY) wifi.onDisconnected() } }
         privacy = com.kotobalens.privacy.PrivacyGuard(this, scope) { setPaused(it) }
         scope.launch {
             settings.changes.collectLatest {
@@ -116,6 +120,13 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch { AppState.conn.collectLatest { watch.push() } }
         scope.launch { AppState.quizQuestion.collectLatest { watch.push(vibrate = it.isNotEmpty()) } }
         scope.launch { store.cleanUp(settings.historyDays) }
+        // Compress old photos once a day, if switched on (History → Photos and storage)
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                if (settings.compressAuto) runCatching { compressNow(store, settings) }
+                delay(24 * 60 * 60_000L)
+            }
+        }
         scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
         scope.launch {
@@ -136,6 +147,7 @@ class NarratorService : Service(), BleClient.Listener {
             settings.changes.drop(1).collectLatest {
                 delay(800)
                 sendConfig()
+                wifi.settingsChanged()
             }
         }
     }
@@ -224,6 +236,8 @@ class NarratorService : Service(), BleClient.Listener {
 
     // Buttons on the Home screen
     fun captureNow() = scope.launch { ble?.command(Protocol.CMD_CAPTURE) }
+    /** "Check microSD card now" on the Clip tab. The answer comes back in the clip's status. */
+    fun checkSdCard() = scope.launch { ble?.command(Protocol.CMD_SD_CHECK) }
     fun repeatLast() = work { pipeline.onDoublePress() }
     fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
     fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
@@ -261,6 +275,7 @@ class NarratorService : Service(), BleClient.Listener {
             ble?.command(Protocol.CMD_GET_STATUS)
             ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_READY.toByte())
         }
+        wifi.onBleReady()
         statusJob?.cancel()
         statusJob = scope.launch {
             while (true) { delay(5 * 60_000L); ble?.command(Protocol.CMD_GET_STATUS) }
@@ -273,6 +288,16 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.REASON_QUEUED -> "taken while away"; else -> "auto, change $diff"
         } + ")")
         work { pipeline.onPhoto(jpeg, reason, takenAt) }
+    }
+
+    override fun onPhotoReady(id: Int, len: Int, reason: Int, diff: Int, takenAt: Long) {
+        work {
+            val jpeg = wifi.fetch(id, len)
+            if (jpeg == null) { AppState.log("Couldn't fetch a photo over Wi-Fi"); return@work }
+            ble?.command(Protocol.CMD_PHOTO_DONE, id.toByte())
+            AppState.log("Photo over Wi-Fi")
+            onPhoto(jpeg, reason, diff, takenAt)
+        }
     }
 
     override fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int) {
@@ -303,6 +328,7 @@ class NarratorService : Service(), BleClient.Listener {
             AppState.paused.value = o.optBoolean("paused")
             AppState.clipSdCard.value = o.optBoolean("sd")
             AppState.clipQueued.value = o.optInt("queued")
+            wifi.onStatus(o)
         }
     }
 

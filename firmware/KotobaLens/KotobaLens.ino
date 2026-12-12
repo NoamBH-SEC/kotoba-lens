@@ -13,6 +13,9 @@
 //    hold 2 s   = pause / resume
 //    hold 6 s   = pairing mode (forget the old phone, pair a new one)
 //
+//  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full
+//  size; the phone switches it on and off. Bluetooth is still used for the rest.
+//
 //  Hardware settings: config.h. Everything else: the phone app.
 //  Libraries: NimBLE-Arduino (by h2zero), version 2.
 // =====================================================================
@@ -24,6 +27,8 @@
 #include <SPI.h>
 #include <SD.h>
 #include <sys/time.h>
+#include <WiFi.h>
+#include <WebServer.h>
 #include "esp_camera.h"
 #include "img_converters.h"
 #include "esp_sleep.h"
@@ -45,6 +50,7 @@
 // ---------------------------------------------------------------------
 enum ButtonEvent { BTN_NONE, BTN_SINGLE, BTN_DOUBLE, BTN_TRIPLE, BTN_HOLD_SHORT, BTN_HOLD_LONG };
 struct RxMsg { uint8_t *data; uint16_t len; };
+enum WifiState { WS_OFF, WS_CONNECTING, WS_READY, WS_FAILED };
 struct ClipConfig {
   uint16_t checkSec = 4;       // how often to look for a change
   uint16_t minGapSec = 20;     // never send auto photos closer than this
@@ -116,6 +122,31 @@ bool pendingVerify = false, markedValid = false;
 bool sdMounted = false;
 uint32_t sdRetryAt = 0;
 uint16_t sdQueued = 0;
+const uint32_t SD_RETRY_MS = 3UL * 60 * 60 * 1000;   // look for a card every 3 hours (or when asked)
+
+// Wi-Fi photo mode
+WifiState wifiState = WS_OFF;
+bool wifiWanted = false;
+String wifiSsid, wifiPass;
+uint32_t wifiStartedAt = 0;
+char wifiToken[17] = "";
+WebServer *web = nullptr;
+uint8_t *readyBuf = nullptr;      // the photo waiting for the phone to fetch it
+size_t readyLen = 0;
+uint8_t readyId = 0;
+uint32_t readyAt = 0;
+String readySdPath;               // set if it came from the microSD card (deleted once the phone has it)
+uint8_t wifiMisses = 0;           // photos the phone didn't fetch in time
+
+bool wifiReady() { return wifiState == WS_READY && web != nullptr; }
+const char *wifiStateText() {
+  switch (wifiState) {
+    case WS_CONNECTING: return "connecting";
+    case WS_READY: return "ready";
+    case WS_FAILED: return "failed";
+    default: return wifiSsid.length() ? "off" : "no network saved";
+  }
+}
 
 // The LED shares its pin with the microSD card's chip select, so it stays dark while a card is in use.
 void led(bool on) { if (!sdMounted) digitalWrite(PIN_LED, on ? LOW : HIGH); }
@@ -181,15 +212,18 @@ void sendLog(const char *text) {
 }
 
 void sendStatus() {
-  char js[280];
+  char js[420];
+  String ip = wifiReady() ? WiFi.localIP().toString() : String("");
   snprintf(js, sizeof js,
            "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
-           "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u}",
+           "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u,"
+           "\"wifi\":\"%s\",\"ip\":\"%s\",\"tok\":\"%s\"}",
            FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
            paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
            dividerFitted ? "true" : "false", otaActive ? "true" : "false",
-           cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued);
-  uint8_t buf[290];
+           cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued,
+           wifiStateText(), ip.c_str(), wifiReady() ? wifiToken : "");
+  uint8_t buf[430];
   size_t n = strlen(js);
   buf[0] = MSG_STATUS;
   memcpy(buf + 1, js, n);
@@ -306,8 +340,13 @@ void openPairing() {
 // ---------------------------------------------------------------------
 //  Camera, switched off between checks to save power
 // ---------------------------------------------------------------------
+bool camHi = false;                  // started for full-size photos (Wi-Fi mode)
+framesize_t camMax = FRAMESIZE_VGA;  // the biggest size this camera gives
+
 bool cameraStart() {
-  if (camOn) return true;
+  bool wantHi = wifiReady();
+  if (camOn && camHi == wantHi) return true;
+  if (camOn) { esp_camera_deinit(); camOn = false; }
   camera_config_t c = {};
   c.ledc_channel = LEDC_CHANNEL_0;
   c.ledc_timer = LEDC_TIMER_0;
@@ -318,14 +357,19 @@ bool cameraStart() {
   c.pin_pwdn = -1; c.pin_reset = -1;
   c.xclk_freq_hz = 20000000;
   c.pixel_format = PIXFORMAT_JPEG;
-  c.frame_size = FRAMESIZE_VGA;
-  c.jpeg_quality = 12;
+  // In Wi-Fi mode the camera starts at up to 2048x1536 (it picks its own largest size if smaller),
+  // checks for changes at 640x480 as usual, and switches up only for the photos it sends.
+  c.frame_size = wantHi ? FRAMESIZE_QXGA : FRAMESIZE_VGA;
+  c.jpeg_quality = wantHi ? 10 : 12;
   c.fb_count = 2;
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
   if (s && CAMERA_UPSIDE_DOWN) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  camMax = s ? (framesize_t)s->status.framesize : FRAMESIZE_VGA;
+  if (s && wantHi) s->set_framesize(s, FRAMESIZE_VGA);
+  camHi = wantHi;
   camOn = true;
   for (int i = 0; i < 3; i++) {                // let exposure settle
     camera_fb_t *fb = esp_camera_fb_get();
@@ -338,6 +382,19 @@ void cameraStop() {
   if (!camOn) return;
   esp_camera_deinit();
   camOn = false;
+  camHi = false;
+}
+
+// Switches between the 640x480 used for spotting changes and the full size sent over Wi-Fi.
+void cameraFull(bool full) {
+  if (!camOn || !camHi) return;
+  sensor_t *s = esp_camera_sensor_get();
+  if (!s) return;
+  s->set_framesize(s, full ? camMax : FRAMESIZE_VGA);
+  for (int i = 0; i < 2; i++) {              // frames taken before the switch
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) esp_camera_fb_return(fb);
+  }
 }
 
 bool makeThumb(camera_fb_t *fb, uint8_t *thumb) {
@@ -355,11 +412,42 @@ uint32_t nowEpoch() {
   return tv.tv_sec > 1700000000 ? (uint32_t)tv.tv_sec : 0;   // 0 = the phone hasn't set the time yet
 }
 
+// Wi-Fi mode: keeps a copy of the photo and tells the phone (over Bluetooth) to fetch it.
+bool offerPhoto(const uint8_t *data, size_t len, uint8_t reason, uint8_t diff, uint32_t epoch, const String &sdPath) {
+  uint8_t *copy = (uint8_t *)ps_malloc(len);
+  if (!copy) return false;
+  memcpy(copy, data, len);
+  free(readyBuf);
+  readyBuf = copy;
+  readyLen = len;
+  readyId = ++photoId;
+  readyAt = millis();
+  readySdPath = sdPath;
+  uint8_t m[12];
+  m[0] = MSG_PHOTO_READY; m[1] = readyId; put32(m + 2, len);
+  m[6] = reason; m[7] = diff; put32(m + 8, epoch);
+  return sendRaw(m, 12);
+}
+
+void dropReady() {
+  free(readyBuf);
+  readyBuf = nullptr;
+  readyLen = 0;
+  readySdPath = "";
+}
+
 void sendPhoto(camera_fb_t *fb, uint8_t reason, uint8_t diff) {
-  uint8_t extra[6] = {reason, diff};
-  put32(extra + 2, nowEpoch());
-  photoId++;
-  if (sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, fb->buf, fb->len, extra, 6)) {
+  bool ok;
+  if (wifiReady()) {
+    if (readyBuf && reason == REASON_AUTO) return;   // the phone hasn't fetched the last one yet
+    ok = offerPhoto(fb->buf, fb->len, reason, diff, nowEpoch(), String(""));
+  } else {
+    uint8_t extra[6] = {reason, diff};
+    put32(extra + 2, nowEpoch());
+    photoId++;
+    ok = sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, fb->buf, fb->len, extra, 6);
+  }
+  if (ok) {
     lastSentMs = millis();
     haveSent = true;
   }
@@ -381,8 +469,9 @@ camera_fb_t *grabPhoto() {
 
 // ---------------------------------------------------------------------
 //  microSD card: keeps photos while the phone is away, sends them later.
-//  The card is optional. The clip looks for one only when it needs it,
-//  at most once a minute, so a card can be added or removed at any time.
+//  The card is optional. The clip looks for one when the phone connects,
+//  every 3 hours, and when you press "Check microSD card now" in the app,
+//  so a card can be added or removed at any time.
 // ---------------------------------------------------------------------
 void sdUnmount() {
   SD.end();
@@ -397,7 +486,7 @@ bool sdReady() {
     sdUnmount();                     // card was taken out
   }
   if ((int32_t)(millis() - sdRetryAt) < 0) return false;
-  sdRetryAt = millis() + 60000;
+  sdRetryAt = millis() + SD_RETRY_MS;
   SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
   if (SD.begin(PIN_SD_CS, SPI, 10000000) && SD.cardType() != CARD_NONE) {
     sdMounted = true;
@@ -435,6 +524,7 @@ void sdSendOne() {
   if (!secured || otaActive || recording || millis() - lastTry < 300) return;
   lastTry = millis();
   if (!sdMounted && sdQueued == 0) return;
+  if (wifiReady() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
   File dir = SD.open("/kotoba");
   if (!dir) { sdQueued = 0; return; }
@@ -447,9 +537,15 @@ void sdSendOne() {
   bool ok = buf && f.read(buf, len) == len;
   f.close();
   dir.close();
+  uint32_t taken = (uint32_t)strtoul(name.c_str() + 8, nullptr, 10);
+  if (ok && wifiReady()) {                     // the card's copy is deleted once the phone confirms
+    offerPhoto(buf, len, REASON_QUEUED, 0, taken, name);
+    free(buf);
+    return;
+  }
   if (ok) {
     uint8_t extra[6] = {REASON_QUEUED, 0};
-    put32(extra + 2, (uint32_t)strtoul(f.name(), nullptr, 10));
+    put32(extra + 2, taken);
     photoId++;
     ok = sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, buf, len, extra, 6);
   }
@@ -468,8 +564,16 @@ void captureNow(uint8_t reason) {
   if (fb) {
     static uint8_t thumb[THUMB_W * THUMB_H];
     if (makeThumb(fb, thumb)) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
-    sendPhoto(fb, reason, 255);
-    esp_camera_fb_return(fb);
+    if (camHi) {                               // Wi-Fi mode: take the full-size photo
+      esp_camera_fb_return(fb);
+      cameraFull(true);
+      fb = grabPhoto();
+    }
+    if (fb) {
+      sendPhoto(fb, reason, 255);
+      esp_camera_fb_return(fb);
+    }
+    cameraFull(false);
   }
   if (cfg.camSleep) cameraStop();
 }
@@ -491,15 +595,126 @@ void autoCheck() {
     bool go = !haveSent || (diff >= cfg.threshold && since >= cfg.minGapSec) || since >= cfg.maxQuietSec;
     if (go) {
       if (ok) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
-      if (cfg.burst) { esp_camera_fb_return(fb); fb = grabPhoto(); }
+      bool full = camHi && !away && !(readyBuf && wifiReady());
+      if (full) { esp_camera_fb_return(fb); cameraFull(true); fb = grabPhoto(); }
+      else if (cfg.burst) { esp_camera_fb_return(fb); fb = grabPhoto(); }
       if (fb) {
         if (away) sdSave(fb);
         else sendPhoto(fb, REASON_AUTO, diff > 255 ? 255 : diff);
       }
+      if (full) { if (fb) esp_camera_fb_return(fb); fb = nullptr; cameraFull(false); }
     }
     if (fb) esp_camera_fb_return(fb);
   }
   if (cfg.camSleep) cameraStop();
+}
+
+
+// ---------------------------------------------------------------------
+//  Wi-Fi photo mode (optional). The phone switches it on when it's on your
+//  home Wi-Fi. Photos are then fetched by the phone in full size over Wi-Fi,
+//  which is much faster than Bluetooth. Only a phone that knows the random
+//  password sent over the encrypted Bluetooth link can fetch them.
+// ---------------------------------------------------------------------
+void wifiOff(WifiState to) {
+  if (web) { web->stop(); delete web; web = nullptr; }
+  if (wifiState != WS_OFF || WiFi.getMode() != WIFI_OFF) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  dropReady();
+  wifiState = to;
+  wifiToken[0] = 0;
+  if (camHi) cameraStop();                     // the next photo starts the camera at the normal size
+}
+
+bool tokenOk() { return web && wifiToken[0] && web->arg("t") == wifiToken; }
+
+void webPhoto() {
+  if (!tokenOk()) { web->send(403, "text/plain", "no"); return; }
+  if (!readyBuf || web->arg("id").toInt() != readyId) { web->send(404, "text/plain", "gone"); return; }
+  web->setContentLength(readyLen);
+  web->send(200, "image/jpeg", "");
+  web->sendContent((const char *)readyBuf, readyLen);
+}
+
+void webPing() {
+  if (!tokenOk()) { web->send(403, "text/plain", "no"); return; }
+  web->send(200, "text/plain", "ok");
+}
+
+void wifiOn() {
+  if (wifiSsid.length() == 0) { wifiState = WS_OFF; sendStatus(); return; }
+  if (wifiState == WS_CONNECTING || wifiState == WS_READY) return;
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("kotoba-lens");
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  wifiStartedAt = millis();
+  wifiMisses = 0;
+  wifiState = WS_CONNECTING;
+  sendStatus();
+}
+
+void wifiStep() {
+  if (wifiState == WS_OFF || wifiState == WS_FAILED) return;
+  if (!secured || !wifiWanted) { wifiOff(WS_OFF); return; }   // only while the phone is connected
+  if (wifiState == WS_CONNECTING) {
+    if (WiFi.status() == WL_CONNECTED) {
+      snprintf(wifiToken, sizeof wifiToken, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+      web = new WebServer(80);
+      web->on("/photo", webPhoto);
+      web->on("/ping", webPing);
+      web->begin();
+      wifiState = WS_READY;
+      if (camOn) cameraStop();                 // restart the camera ready for full-size photos
+      sendLog((String("Wi-Fi photos on: ") + WiFi.localIP().toString()).c_str());
+      sendStatus();
+    } else if (millis() - wifiStartedAt > 20000) {
+      wifiOff(WS_FAILED);
+      sendLog("Couldn't join the Wi-Fi network: check its name and password in the app");
+      sendStatus();
+    }
+    return;
+  }
+  // Ready
+  if (WiFi.status() != WL_CONNECTED) {
+    wifiOff(WS_FAILED);
+    sendLog("Wi-Fi connection lost: photos go over Bluetooth again");
+    sendStatus();
+    return;
+  }
+  web->handleClient();
+  if (readyBuf && millis() - readyAt > 20000) {   // the phone never fetched it
+    dropReady();                                  // (a photo from the card stays on the card)
+    if (++wifiMisses >= 3) {
+      wifiOff(WS_FAILED);
+      sendLog("The phone can't reach the clip over Wi-Fi: photos go over Bluetooth again");
+      sendStatus();
+    }
+  }
+}
+
+// The phone has saved the photo: free it, and delete it from the card if it came from there.
+void photoDone(uint8_t id) {
+  if (!readyBuf || id != readyId) return;
+  if (readySdPath.length() && sdMounted) {
+    SD.remove(readySdPath);
+    if (sdQueued) sdQueued--;
+  }
+  wifiMisses = 0;
+  dropReady();
+}
+
+// "Check microSD card now" in the app.
+void sdCheckNow() {
+  sdRetryAt = millis();
+  if (sdMounted && SD.cardType() == CARD_NONE) sdUnmount();
+  bool ok = sdReady();
+  char msg[80];
+  if (ok) snprintf(msg, sizeof msg, "microSD card found, %u photos waiting", (unsigned)sdQueued);
+  else snprintf(msg, sizeof msg, "No microSD card found (next automatic check in 3 hours)");
+  sendLog(msg);
+  sendStatus();
 }
 
 // ---------------------------------------------------------------------
@@ -680,6 +895,7 @@ void readBattery() {
 void goToSleep() {
   sendEvent(EV_SLEEPING, 0);
   delay(150);
+  wifiOff(WS_OFF);
   cameraStop();
   if (sdMounted) sdUnmount();
   led(false);
@@ -797,6 +1013,30 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_OTA_ABORT: otaReset(); break;
     case CMD_GET_STATUS: readBattery(); sendStatus(); break;
     case CMD_SLEEP: goToSleep(); break;
+    case CMD_SD_CHECK: sdCheckNow(); break;
+    case CMD_WIFI_SET:
+      if (n >= 3) {
+        size_t sl = d[1];
+        if (2 + sl < n) {
+          size_t pl = d[2 + sl];
+          if (3 + sl + pl <= n && sl <= 32 && pl <= 64) {
+            wifiSsid = String((const char *)(d + 2), sl);
+            wifiPass = String((const char *)(d + 3 + sl), pl);
+            prefs.putString("wssid", wifiSsid);
+            prefs.putString("wpass", wifiPass);
+            if (wifiState != WS_OFF) wifiOff(WS_OFF);   // join the new network next time
+            if (wifiWanted) wifiOn();
+            sendStatus();
+          }
+        }
+      }
+      break;
+    case CMD_WIFI:
+      wifiWanted = n > 1 && d[1];
+      if (wifiWanted) { if (wifiState == WS_FAILED) wifiState = WS_OFF; wifiOn(); }
+      else if (wifiState != WS_OFF) { wifiOff(WS_OFF); sendStatus(); }
+      break;
+    case CMD_PHOTO_DONE: if (n > 1) photoDone(d[1]); break;
     default: break;
   }
 }
@@ -882,6 +1122,9 @@ void setup() {
   cfg.burst = prefs.getBool("burst", cfg.burst);
   cfg.sdQueue = prefs.getBool("sdq", cfg.sdQueue);
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
+  wifiSsid = prefs.getString("wssid", "");
+  wifiPass = prefs.getString("wpass", "");
+  WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it
   if (dividerFitted) {
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
@@ -925,6 +1168,8 @@ void loop() {
   }
   wasSecured = secured;
 
+  wifiStep();
+  if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }
   autoCheck();
   sdSendOne();
 
@@ -955,5 +1200,5 @@ void loop() {
       millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 
-  if (!recording) delay(10);
+  if (!recording) delay(wifiReady() ? 2 : 10);
 }

@@ -77,6 +77,11 @@ data class Card(
 data class Memory(val time: Long, val text: String)
 
 class Store(ctx: Context) {
+    companion object {
+        /** One lock for every Store, so the screens and the background service never write a file at once. */
+        private val lock = Any()
+    }
+
     private val root = ctx.filesDir
     val photos = File(root, "photos").apply { mkdirs() }
     val audio = File(root, "audio").apply { mkdirs() }
@@ -84,7 +89,6 @@ class Store(ctx: Context) {
     private val summaries = File(root, "summaries").apply { mkdirs() }
     private val memoriesFile = File(root, "memories.jsonl")
     private val cardsFile = File(root, "cards.jsonl")
-    private val lock = Any()
 
     fun today(): String = LocalDate.now().toString()
     private fun dayOf(t: Long): String = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString()
@@ -154,6 +158,84 @@ class Store(ctx: Context) {
         cardsFile.writeText(all.joinToString("") { it.toJson().toString() + "\n" })
     }
     fun deleteCard(id: Long) = saveCards(cards().filter { it.id != id })
+
+    // ---- Photos and history manager (History → Photos and storage) ----
+    fun photoTime(f: File): Long? = f.name.removeSuffix(".jpg").toLongOrNull()
+
+    /** Saved photos taken in [from, to), oldest first. */
+    fun photosIn(from: Long, to: Long): List<File> =
+        (photos.listFiles() ?: emptyArray()).filter { f -> photoTime(f)?.let { it in from until to } == true }
+            .sortedBy { photoTime(it) }
+
+    /** Every day that has a saved photo or history, newest first. */
+    fun allDays(): List<String> {
+        val d = HashSet(days())
+        photos.list()?.forEach { n -> n.removeSuffix(".jpg").toLongOrNull()?.let { d.add(dayOf(it)) } }
+        return d.sortedDescending()
+    }
+
+    /** History lines in [from, to) whose kind is in [kinds]. */
+    fun entriesIn(from: Long, to: Long, kinds: Set<String>): List<Entry> = synchronized(lock) {
+        daysBetween(from, to).flatMap { entries(it) }.filter { it.time in from until to && it.kind in kinds }
+    }
+
+    private fun daysBetween(from: Long, to: Long): List<String> {
+        val first = if (from <= 0) "" else dayOf(from)
+        val last = if (to == Long.MAX_VALUE) "\uFFFF" else dayOf(to - 1)
+        return days().filter { it in first..last }
+    }
+
+    /** Deletes history lines in [from, to) whose kind is in [kinds]. Returns how many. */
+    fun deleteEntries(from: Long, to: Long, kinds: Set<String>): Int = synchronized(lock) {
+        var n = 0
+        for (day in daysBetween(from, to)) {
+            val f = File(history, "$day.jsonl")
+            val all = entries(day)
+            val keep = all.filterNot { it.time in from until to && it.kind in kinds }
+            n += all.size - keep.size
+            if (keep.size != all.size) rewrite(f, keep)
+        }
+        n
+    }
+
+    private fun rewrite(f: File, keep: List<Entry>) {
+        if (keep.isEmpty()) f.delete()
+        else f.writeText(keep.joinToString("") { it.toJson().toString() + "\n" })
+    }
+
+    /** Photos on flashcards not yet sent to Anki: kept, so the cards still get their picture. */
+    fun photosOnWaitingCards(): Set<String> = cards().filter { !it.exported }.map { it.photo }.toSet()
+
+    /**
+     * Deletes these photos. The sentences that went with them stay (without the picture); empty
+     * "taken while away" lines are removed. Returns (deleted, kept because a flashcard uses it).
+     */
+    fun deletePhotos(files: List<File>): Pair<Int, Int> = synchronized(lock) {
+        val onCards = photosOnWaitingCards()
+        var deleted = 0; var kept = 0
+        val gone = HashSet<String>()
+        for (f in files) {
+            if (f.name in onCards) { kept++; continue }
+            if (f.delete()) { deleted++; gone.add(f.name) }
+        }
+        if (gone.isNotEmpty()) {
+            val times = gone.mapNotNull { it.removeSuffix(".jpg").toLongOrNull() }
+            val from = times.minOrNull() ?: 0L
+            for (day in daysBetween(from - 86_400_000L, Long.MAX_VALUE)) {
+                val all = entries(day)
+                if (all.none { it.photo in gone }) continue
+                val fixed = all.mapNotNull { e ->
+                    when {
+                        e.photo !in gone -> e
+                        e.kind == "away" && e.ja.isBlank() -> null
+                        else -> e.copy(photo = "")
+                    }
+                }
+                rewrite(File(history, "$day.jsonl"), fixed)
+            }
+        }
+        deleted to kept
+    }
 
     /** Deletes history and photos older than the number of days in Settings (0 = keep forever). */
     fun cleanUp(keepDays: Int) {

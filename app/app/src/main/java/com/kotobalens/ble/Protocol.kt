@@ -25,6 +25,7 @@ object Protocol {
     const val MSG_STATUS = 0x08
     const val MSG_OTA_ACK = 0x09
     const val MSG_LOG = 0x0A
+    const val MSG_PHOTO_READY = 0x0B   // Wi-Fi photo mode: fetch the photo from the clip over Wi-Fi
 
     // Phone -> clip
     const val CMD_SET_CONFIG = 0x10
@@ -42,6 +43,10 @@ object Protocol {
     const val CMD_GET_STATUS = 0x1C
     const val CMD_STOP_RECORD = 0x1D
     const val CMD_SLEEP = 0x1E
+    const val CMD_SD_CHECK = 0x1F      // look for a microSD card now
+    const val CMD_WIFI_SET = 0x20      // [ssid length][ssid][password length][password]
+    const val CMD_WIFI = 0x21          // [on]
+    const val CMD_PHOTO_DONE = 0x22    // [id] got the Wi-Fi photo
 
     // Events
     const val EV_PRESS_1 = 1
