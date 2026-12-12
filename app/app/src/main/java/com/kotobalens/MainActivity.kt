@@ -320,15 +320,22 @@ fun HistoryScreen() {
     val s = Settings.get(ctx)
     val store = remember { Store(ctx) }
     val days = remember { store.days() }
-    var day by remember { mutableStateOf(days.firstOrNull() ?: store.today()) }
-    var entries by remember { mutableStateOf(store.entries(day)) }
+    var day by remember { mutableStateOf(days.firstOrNull() ?: store.today()) }   // journal and summary
+    val range = rememberRangeState("1d")                                            // sentences
+    val allKinds = HistoryKinds.TALK + HistoryKinds.SENTENCES
+    var entries by remember { mutableStateOf(store.entriesIn(range.from, range.to, allKinds)) }
     var summary by remember { mutableStateOf(store.summary(day)) }
     var memories by remember { mutableStateOf(store.memories()) }
     var newMemory by remember { mutableStateOf("") }
     var part by remember { mutableStateOf("said") }       // said, journal, summary, memories
     val last by AppState.last.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(day, last) { entries = store.entries(day); summary = store.summary(day) }
+    LaunchedEffect(day, last) { summary = store.summary(day) }
+    // A new sentence moves "the last hour" forward to now, so it shows up
+    LaunchedEffect(last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
+    LaunchedEffect(range.from, range.to, last) {
+        entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(range.from, range.to, allKinds) }
+    }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         ScreenHeader("History") {
@@ -349,7 +356,11 @@ fun HistoryScreen() {
         }
         if (parts.none { it.first == part }) part = "said"
         Choice("", parts, part) { part = it }
-        if (part != "memories") Choice("", days.take(30).map { it to it.substring(5) }, day) { day = it }
+        // Sentences: any time range. Journal and summary are daily, so they pick a day.
+        when (part) {
+            "said" -> TimeRangePicker(range, "Which time")
+            "journal", "summary" -> DayPicker(day) { day = it }
+        }
 
         when (part) {
             "journal" -> JournalSection(day, store)
@@ -386,8 +397,19 @@ fun HistoryScreen() {
             }
             else -> {
                 Title("What it said (${entries.size})")
-                if (entries.isEmpty()) Hint("Nothing said on this day.")
-                for (e in entries.reversed()) HistoryRow(e)
+                if (entries.isEmpty()) Hint("Nothing said in ${range.label}.")
+                // A date line whenever the day changes, since a range can cover several days
+                var lastDay = ""
+                for (e in entries.sortedByDescending { it.time }) {
+                    val d = store.dayOf(e.time)
+                    if (d != lastDay && (range.to - range.from > 86_400_000L || range.isAll)) {
+                        Text(java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")),
+                            style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+                            modifier = Modifier.padding(top = K.s16, bottom = K.s4))
+                    }
+                    lastDay = d
+                    HistoryRow(e)
+                }
             }
         }
         Spacer(Modifier.height(24.dp))

@@ -170,3 +170,55 @@ fun TimeRangePicker(state: RangeState, label: String = "Time", allowAll: Boolean
         )
     }
 }
+
+/**
+ * Picks one day (for daily things: the journal and the summary). Today, Yesterday, a calendar,
+ * and arrows to step a day back or forward. [day] is "yyyy-MM-dd".
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DayPicker(day: String, onDay: (String) -> Unit) {
+    val today = LocalDate.now()
+    val date = runCatching { LocalDate.parse(day) }.getOrDefault(today)
+    var open by remember { mutableStateOf(false) }
+    val nice = remember(day) {
+        when (date) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.getDefault()).format(date)
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = K.s8)) {
+        IconAction(KIcons.Back, "Day before", { onDay(date.minusDays(1).toString()) })
+        Text(nice, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(horizontal = K.s4))
+        IconAction(KIcons.ChevronRight, "Day after", { onDay(date.plusDays(1).toString()) }, enabled = date < today)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Choice("", listOf(today.toString() to "Today", today.minusDays(1).toString() to "Yesterday"), day) { onDay(it) }
+        Column(Modifier.padding(vertical = K.s8)) { OutlinedButton(onClick = { open = true }) { Text("Pick a day") } }
+    }
+    if (open) {
+        val todayUtc = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
+            })
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    picker.selectedDateMillis?.let { onDay(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
+                    open = false
+                }) { Text("Show") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+            colors = DatePickerDefaults.colors(containerColor = K.Panel),
+        ) {
+            DatePicker(picker, colors = DatePickerDefaults.colors(
+                containerColor = K.Panel, selectedDayContainerColor = K.Accent, selectedDayContentColor = K.OnAccent,
+                todayDateBorderColor = K.Accent, todayContentColor = K.AccentText,
+            ))
+        }
+    }
+}

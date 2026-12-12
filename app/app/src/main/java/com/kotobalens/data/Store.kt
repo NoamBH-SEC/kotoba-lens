@@ -91,7 +91,7 @@ class Store(ctx: Context) {
     private val cardsFile = File(root, "cards.jsonl")
 
     fun today(): String = LocalDate.now().toString()
-    private fun dayOf(t: Long): String = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+    fun dayOf(t: Long): String = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
     fun savePhoto(jpeg: ByteArray, time: Long): String {
         val name = "$time.jpg"
