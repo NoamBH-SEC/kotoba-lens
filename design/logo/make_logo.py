@@ -14,7 +14,6 @@ checked against it directly; the SVG is then written at 1024 x 1024.
   camera        rounded body + square face; lens rings at r 39 / 31 / 23 around (226, 282)
   pagoda        two-roof pagoda with a spire, drawn from straight lines and quadratic eaves
   type          KOTOBA in Michroma (thickened to the mock's 16 px stem), LENS in Lexend Exa SemiBold,
-                これは 本です in Noto Sans JP Medium, each glyph fitted to the mock-up's measured positions
 
 Fonts (SIL Open Font License) are subset to the letters used and kept in design/logo/fonts.
 Needs: fontTools, shapely, rsvg-convert, Pillow.
@@ -107,27 +106,6 @@ def fitted_word(fontname, text, lefts, top, base, wght=None, grow=0.0, widths=No
         g.draw(TransformPen(pen, (k * sx, 0, 0, -k, x + grow / 2 - b[0] * k * sx, base - grow / 2)))
         out.append(pen.getCommands())
     return " ".join(out)
-
-def fitted_jp(text, boxes, top, base, wght=650):
-    """Japanese: each character's ink box fitted to the measured box (uniform scale, centred)."""
-    ft = font("NotoSansJP-bubble.ttf", wght)
-    gs = ft.getGlyphSet(); cmap = ft.getBestCmap()
-    out = []
-    chars = [c for c in text if c != " "]
-    # one scale for the line, from the tallest measured character (本)
-    inks = []
-    for ch in chars:
-        bp = BoundsPen(gs); gs[cmap[ord(ch)]].draw(bp); inks.append(bp.bounds)
-    k = (base - top) / max(b[3] - b[1] for b in inks)
-    for ch, b, (x0, x1) in zip(chars, inks, boxes):
-        cx_ink = (b[0] + b[2]) / 2
-        cy_ink = (b[1] + b[3]) / 2
-        pen = SVGPathPen(gs)
-        g = gs[cmap[ord(ch)]]
-        g.draw(TransformPen(pen, (k, 0, 0, -k, (x0 + x1) / 2 - cx_ink * k, (top + base) / 2 + cy_ink * k)))
-        out.append(pen.getCommands())
-    return " ".join(out)
-
 
 # ------------------------------------------------------------------ geometry
 def tile_d(inset=0.0):
@@ -365,7 +343,6 @@ def build():
                          widths=[82, 104, 88, 105, 84, 92])
     lens_word = fitted_word("LexendExa-LENS.ttf", "LENS", [373, 453, 536, 626], 843, 884, wght=600,
                             widths=[29, 32, 38, 31])
-    jp = fitted_jp("これは 本です", [(349, 384), (393, 440), (448, 491), (515, 565), (573, 618), (624, 668)], 580, 630)
 
     brow_d = "M" + " L".join(f"{f(x)},{f(y)}" for x, y in BROW_TOP)
     pl = lambda pts: "M" + " L".join(f"{f(x)},{f(y)}" for x, y in pts)
@@ -447,6 +424,7 @@ def build():
     <stop offset="0" stop-color="#2a8cf0" stop-opacity="0"/><stop offset="0.5" stop-color="#2a8cf0" stop-opacity="0.4"/>
     <stop offset="0.75" stop-color="#3aa8ff"/><stop offset="0.88" stop-color="#2a8cf0" stop-opacity="0.35"/>
     <stop offset="1" stop-color="#2a8cf0" stop-opacity="0"/></linearGradient>
+  <clipPath id="upperHalf"><rect x="0" y="0" width="{N}" height="394"/></clipPath>
   <clipPath id="belowGlasses"><rect x="0" y="520" width="{N}" height="300"/></clipPath>
 
   <!-- frame: dark front face; the top face and edges are lit separately -->
@@ -528,14 +506,6 @@ def build():
     <stop offset="0" stop-color="#f4f9ff"/><stop offset="0.55" stop-color="#e6f0fd"/><stop offset="1" stop-color="#c9daf0"/></linearGradient>
   <linearGradient id="lensWord" gradientUnits="userSpaceOnUse" x1="373" y1="0" x2="657" y2="0">
     <stop offset="0" stop-color="#3aa6f6"/><stop offset="1" stop-color="#46bafc"/></linearGradient>
-  <linearGradient id="jp" gradientUnits="userSpaceOnUse" x1="0" y1="580" x2="0" y2="630">
-    <stop offset="0" stop-color="#e8f3ff"/><stop offset="1" stop-color="#b9d6f2"/></linearGradient>
-  <linearGradient id="spk" gradientUnits="userSpaceOnUse" x1="698" y1="0" x2="766" y2="0">
-    <stop offset="0" stop-color="#a6d8ff"/><stop offset="1" stop-color="#4aa3f5"/></linearGradient>
-  <linearGradient id="ruleL" gradientUnits="userSpaceOnUse" x1="140" y1="0" x2="318" y2="0">
-    <stop offset="0" stop-color="#1f7fe8" stop-opacity="0"/><stop offset="0.35" stop-color="#2a8ef0"/><stop offset="1" stop-color="#5fd0ff"/></linearGradient>
-  <linearGradient id="ruleR" gradientUnits="userSpaceOnUse" x1="870" y1="0" x2="705" y2="0">
-    <stop offset="0" stop-color="#1f7fe8" stop-opacity="0"/><stop offset="0.35" stop-color="#2a8ef0"/><stop offset="1" stop-color="#5fd0ff"/></linearGradient>
 </defs>
 
 <g clip-path="url(#tile)">
@@ -551,20 +521,10 @@ def build():
     <path d="{arcR}" stroke="url(#arcFadeR)" stroke-width="2.6"/>
   </g>
   <!-- the ring's thin lit line -->
-  <circle cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="12" opacity="0.45" filter="url(#b5)"/>
-  <circle cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="4"/>
+  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="12" opacity="0.45" filter="url(#b5)"/>
+  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="4"/>
 
-  <!-- 2. viewfinder corners -->
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path id="corners" d="M180,201 V147 Q180,133 194,133 H256 M830,201 V147 Q830,133 816,133 H754 M180,504 V551 Q180,565 194,565 H237 M830,504 V551 Q830,565 816,565 H773"
-          stroke="#1c8cff" stroke-width="16" filter="url(#b9)" opacity="0.9"/>
-    <path d="M180,201 V147 Q180,133 194,133 H256 M830,201 V147 Q830,133 816,133 H754 M180,504 V551 Q180,565 194,565 H237 M830,504 V551 Q830,565 816,565 H773"
-          stroke="#43c4ff" stroke-width="7.5"/>
-    <path d="M180,201 V147 Q180,133 194,133 H256 M830,201 V147 Q830,133 816,133 H754 M180,504 V551 Q180,565 194,565 H237 M830,504 V551 Q830,565 816,565 H773"
-          stroke="#a6ecff" stroke-width="2.5" opacity="0.8"/>
-  </g>
-
-  <!-- 3. glasses -->
+  <!-- 2. glasses -->
   <g>
     <!-- soft shadow of the frame on the backdrop -->
     <path d="{outer_d}" fill="#000308" opacity="0.6" filter="url(#b16)" transform="translate(0,8)"/>
@@ -639,32 +599,11 @@ def build():
     <rect x="150" y="268" width="5" height="28" rx="2.5" fill="#bff4ff"/>
   </g>
 
-  <!-- 4. speech bubble -->
-  <path id="bubble" d="M342.5,541 H731 A62.5,62.5 0 0 1 731,666 H374 L312,697 L327,666 H342.5 A62.5,62.5 0 0 1 342.5,541 Z"
-        fill="#000a18" fill-opacity="0.92" stroke="#1d8cff" stroke-width="15" stroke-linejoin="round" filter="url(#b5)"/>
-  <path d="M342.5,541 H731 A62.5,62.5 0 0 1 731,666 H374 L312,697 L327,666 H342.5 A62.5,62.5 0 0 1 342.5,541 Z"
-        fill="#000a18" stroke="#3cc0ff" stroke-width="7.5" stroke-linejoin="round"/>
-  <path d="M342.5,541 H731 A62.5,62.5 0 0 1 731,666 H374 L312,697 L327,666 H342.5 A62.5,62.5 0 0 1 342.5,541 Z"
-        fill="none" stroke="#a8f0ff" stroke-width="2.4" stroke-linejoin="round" opacity="0.85"/>
-  <path d="{jp}" fill="url(#jp)"/>
-  <g fill="url(#spk)">
-    <path d="M698,594 Q698,590 702,590 H711 L728,577 Q733,574 733,580 V630 Q733,636 728,633 L711,620 H702 Q698,620 698,616 Z"/>
-  </g>
-  <g fill="none" stroke="url(#spk)" stroke-width="5" stroke-linecap="round">
-    <path d="M746,593 Q752,605 746,617"/>
-    <path d="M759,585 Q770,605 759,625"/>
-  </g>
-
-  <!-- 5. wordmark -->
+  <!-- 3. wordmark -->
   <path d="{kotoba}" fill="#9cc8ff" opacity="0.25" filter="url(#b5)"/>
   <path d="{kotoba}" fill="url(#word)" stroke="url(#word)" stroke-width="{KOTOBA_GROW}" stroke-linejoin="round"/>
   <path d="{lens_word}" fill="#2a9cff" opacity="0.6" filter="url(#b5)"/>
   <path d="{lens_word}" fill="url(#lensWord)"/>
-  <g stroke-linecap="round">
-    <path d="M140,862.5 H317 M705,862.5 H870" stroke="#2a8ef0" stroke-width="8" filter="url(#b5)" opacity="0.8"/>
-    <path d="M140,862.5 H317" stroke="url(#ruleL)" stroke-width="3"/>
-    <path d="M870,862.5 H705" stroke="url(#ruleR)" stroke-width="3"/>
-  </g>
 </g>
 </svg>
 '''

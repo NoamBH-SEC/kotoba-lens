@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.18
+
+- Simpler app icon and logo: no corner brackets around the glasses, no speech bubble, no lines beside LENS.
+
 ## 2.0.17
 
 - **New app icon and logo**, rebuilt from the approved design as vector geometry: the glasses with the camera clip, the pagoda in the right lens, the speech bubble, and KOTOBA LENS in Michroma and Lexend Exa. The blue corner lighting is fitted to the design by least squares (`design/logo/fit_backdrop.py`). The themed (one-colour) icon and the notification icon stay flat.
