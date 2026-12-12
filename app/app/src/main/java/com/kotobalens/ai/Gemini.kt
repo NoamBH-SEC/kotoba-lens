@@ -69,18 +69,60 @@ class Gemini(ctx: Context) {
         model !in missing && !usedUpToday(model) && System.currentTimeMillis() > (minuteBlock[model] ?: 0L)
 
     fun callsToday(): Int = if (quota.getString("day", "") == pacificDay()) quota.getInt("calls", 0) else 0
-    private fun countCall() {
+    private fun countCall(model: String) {
         val day = pacificDay()
         val n = if (quota.getString("day", "") == day) quota.getInt("calls", 0) else 0
-        quota.edit().putString("day", day).putInt("calls", n + 1).apply()
+        val m = callsToday(model)
+        quota.edit().putString("day", day).putInt("calls", n + 1)
+            .putString("day_$model", day).putInt("calls_$model", m + 1).apply()
     }
 
-    /** Text for the Settings screen: which models are used up today. */
+    /** Calls made today (Pacific time) with one model. */
+    fun callsToday(model: String): Int =
+        if (quota.getString("day_$model", "") == pacificDay()) quota.getInt("calls_$model", 0) else 0
+
+    /** Roughly how many free requests are left today across the sentence-writing models in use. */
+    fun visionCallsLeft(): Int = settings.activeVisionModels().filter { it !in missing }.sumOf { m ->
+        if (usedUpToday(m)) 0 else (settings.limitFor(m) - callsToday(m)).coerceAtLeast(0)
+    }
+
+    /** Milliseconds until the "make it last until" hour (local time), at least one hour. */
+    private fun msUntilDayEnd(): Long {
+        val now = java.time.LocalDateTime.now()
+        var end = now.toLocalDate().atTime(settings.dayEndHour, 0)
+        if (!end.isAfter(now)) end = end.plusDays(1)
+        return java.time.Duration.between(now, end).toMillis().coerceAtLeast(3_600_000L)
+    }
+
+    /**
+     * The smallest gap between automatic sentences that makes the free calls last until bedtime.
+     * Button presses and questions are never held back. Keeps 20% spare for those.
+     */
+    fun pacedGapMs(): Long {
+        if (!settings.paceCalls) return 0
+        val left = (visionCallsLeft() * 0.8).toLong()
+        if (left <= 0) return Long.MAX_VALUE
+        return msUntilDayEnd() / left
+    }
+
+    /** Text for the Settings screen. */
     fun quotaSummary(): String {
-        val all = settings.visionModelList() + settings.ttsModelList()
-        val out = all.filter { usedUpToday(it) }
-        return "${callsToday()} AI calls today. " +
-            (if (out.isEmpty()) "No models used up." else "Used up until midnight Pacific: " + out.joinToString(", "))
+        val lines = ArrayList<String>()
+        lines.add("${callsToday()} AI calls today (the count restarts at midnight Pacific time).")
+        for (m in settings.activeVisionModels()) {
+            val state = if (usedUpToday(m)) "used up" else "${callsToday(m)} of about ${settings.limitFor(m)}"
+            lines.add("• $m: $state")
+        }
+        lines.add("About ${visionCallsLeft()} sentence calls left today.")
+        if (settings.paceCalls) {
+            val gap = pacedGapMs()
+            lines.add(if (gap == Long.MAX_VALUE) "Automatic sentences are paused until the allowance resets."
+            else "To last until ${settings.dayEndHour}:00, automatic sentences come at most every ${gap / 1000} s " +
+                "(or your own setting, if longer).")
+        }
+        val voiceOut = settings.ttsModelList().filter { usedUpToday(it) }
+        if (voiceOut.isNotEmpty()) lines.add("Voices used up: " + voiceOut.joinToString(", ") + " (the phone's voice is used).")
+        return lines.joinToString("\n")
     }
 
     // ---------------------------------------------------------------- HTTP
@@ -182,7 +224,7 @@ class Gemini(ctx: Context) {
         json: Boolean = true,
         search: Boolean = false,
         temperature: Double = 0.8,
-        models: List<String> = settings.visionModelList(),
+        models: List<String> = settings.activeVisionModels(),
     ): AiResult {
         if (settings.apiKey.isBlank()) return AiResult(false, "", "", "No Gemini API key yet: add it in Settings")
         if (callsToday() >= settings.dailyLimit) return AiResult(false, "", "", "Daily safety limit reached (Settings)")
@@ -197,7 +239,7 @@ class Gemini(ctx: Context) {
                 val body = buildRequest(system, parts, json, search, temperature, dropped[model] ?: 0)
                 val t0 = System.currentTimeMillis()
                 val h = post(model, body)
-                countCall()
+                countCall(model)
                 AppState.log("$model: HTTP ${h.code} in ${System.currentTimeMillis() - t0} ms")
                 if (h.code == 200) {
                     val text = runCatching {
@@ -254,7 +296,7 @@ class Gemini(ctx: Context) {
                         .put("responseModalities", JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject().put("voiceConfig", voice)))
                 val h = post(model, req.toString())
-                countCall()
+                countCall(model)
                 if (h.code == 200) {
                     val pcm = runCatching {
                         val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)

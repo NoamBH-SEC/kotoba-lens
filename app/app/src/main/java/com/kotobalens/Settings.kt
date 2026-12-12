@@ -28,6 +28,20 @@ class Settings private constructor(ctx: Context) {
     var ttsModels: String
         get() = s("ttsModels", DEFAULT_TTS_MODELS); set(v) = edit { putString("ttsModels", v.trim()) }
     var dailyLimit: Int get() = i("dailyLimit", 3000); set(v) = edit { putInt("dailyLimit", v) }
+    /** On: when a model's free allowance runs out, use the next one (most free calls). Off: only the first model. */
+    var modelSwitching: Boolean get() = b("modelSwitching", true); set(v) = edit { putBoolean("modelSwitching", v) }
+    /** Space out automatic sentences so the free calls left last until bedtime. */
+    var paceCalls: Boolean get() = b("paceCalls", true); set(v) = edit { putBoolean("paceCalls", v) }
+    /** The hour (0-23) the free calls should last until. */
+    var dayEndHour: Int get() = i("dayEndHour", 23); set(v) = edit { putInt("dayEndHour", v.coerceIn(0, 23)) }
+    /** Free requests a day for each model, as Google shows them in AI Studio ("model=500, model=1500"). */
+    var modelLimits: String get() = s("modelLimits", DEFAULT_LIMITS); set(v) = edit { putString("modelLimits", v.trim()) }
+
+    fun limitFor(model: String): Int =
+        modelLimits.split(',').mapNotNull { e -> e.split('=').takeIf { it.size == 2 } }
+            .firstOrNull { it[0].trim() == model }?.get(1)?.trim()?.toIntOrNull() ?: 500
+    /** The models actually used, given the model switching setting. */
+    fun activeVisionModels(): List<String> = visionModelList().let { if (modelSwitching) it else it.take(1) }
 
     // ---- Japanese ----
     var level: Int get() = i("level", 1); set(v) = edit { putInt("level", v.coerceIn(1, 3)) }
@@ -116,6 +130,7 @@ class Settings private constructor(ctx: Context) {
         // Best first. Each has its own free daily allowance; the app moves to the next one when one runs out
         // and goes back to the first after midnight Pacific time, when Google resets them.
         const val DEFAULT_VISION_MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it"
+        const val DEFAULT_LIMITS = "gemini-3.1-flash-lite=500, gemini-3.5-flash-lite=500, gemma-4-31b-it=1500, gemma-4-26b-a4b-it=1500"
         const val DEFAULT_TTS_MODELS = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview"
 
         @Volatile private var instance: Settings? = null

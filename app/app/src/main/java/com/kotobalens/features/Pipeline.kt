@@ -50,6 +50,7 @@ class Pipeline(
 
     // ------------------------------------------------------------ photos
     private var lastAwayDescribed = 0L
+    private var lastAutoAt = 0L
 
     suspend fun onPhoto(jpeg: ByteArray, reason: Int, takenAt: Long = 0) {
         if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(jpeg, takenAt); return }
@@ -59,6 +60,12 @@ class Pipeline(
         val pressed = reason != Protocol.REASON_AUTO
         // An automatic photo while still busy with the last one is skipped (the clip sends another later).
         if (!pressed && busy.isLocked) return
+        // Pacing: automatic sentences are spaced out so the free calls last the day. Presses always go through.
+        if (!pressed) {
+            val gap = gemini.pacedGapMs()
+            if (System.currentTimeMillis() - lastAutoAt < gap) return
+            lastAutoAt = System.currentTimeMillis()
+        }
         busy.withLock {
             try {
                 if (s.extras && s.quiz) quizFromPhoto(jpeg, pressed)
