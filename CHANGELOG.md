@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.20
+
+- App icon and logo: no corner glow; the glasses and the name are centred as one block.
+
 ## 2.0.19
 
 - Matte app icon and logo: the glows are gone and the corner light is much softer.

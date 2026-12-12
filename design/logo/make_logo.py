@@ -35,7 +35,11 @@ FONTS = os.path.join(HERE, "fonts")
 N = 1010                      # the mock-up's grid
 TILE_R = 265
 # Matte finish: how much of the fitted backdrop light is kept (1.0 = the glowing mock-up look).
-MATTE_LIGHT = {"line": 0.0, "near": 0.3, "far": 0.45, "bowl": 0.3, "ring": 0.3}
+MATTE_LIGHT = {"line": 0.0, "near": 0.0, "far": 0.0, "bowl": 0.0, "ring": 0.0}
+
+# Layout: glasses (y 232-505) and wordmark (y 742-884) moved together as one centred block,
+# 105 px apart: block 245-765, centre 505 = the tile centre.
+GLASSES_DY, WORD_DY = 13, -119
 
 def _scale(c, k):
     return "#%02x%02x%02x" % tuple(min(255, round(int(c[i:i + 2], 16) * k)) for i in (1, 3, 5))
@@ -529,10 +533,10 @@ def build():
   </g>
   <!-- the ring's thin lit line -->
   <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="12" opacity="0" filter="url(#b5)"/>
-  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="3.5" opacity="0.45"/>
+  <circle clip-path="url(#upperHalf)" cx="503" cy="394" r="282" fill="none" stroke="url(#ringFade)" stroke-width="3.5" opacity="0"/>
 
   <!-- 2. glasses -->
-  <g>
+  <g transform="translate(0,{GLASSES_DY})">
     <!-- soft shadow of the frame on the backdrop -->
     <path d="{outer_d}" fill="#000308" opacity="0.6" filter="url(#b16)" transform="translate(0,8)"/>
     <!-- left lens: dark glass, lit from below right -->
@@ -607,10 +611,10 @@ def build():
   </g>
 
   <!-- 3. wordmark -->
-  
-  <path d="{kotoba}" fill="url(#word)" stroke="url(#word)" stroke-width="{KOTOBA_GROW}" stroke-linejoin="round"/>
-  
-  <path d="{lens_word}" fill="url(#lensWord)"/>
+  <g transform="translate(0,{WORD_DY})">
+    <path d="{kotoba}" fill="url(#word)" stroke="url(#word)" stroke-width="{KOTOBA_GROW}" stroke-linejoin="round"/>
+    <path d="{lens_word}" fill="url(#lensWord)"/>
+  </g>
 </g>
 </svg>
 '''
