@@ -200,11 +200,12 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
 
-    override fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int) {
+    override fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long) {
         AppState.log("Photo ${jpeg.size / 1024} KB (" + when (reason) {
-            Protocol.REASON_BUTTON -> "button"; Protocol.REASON_REQUEST -> "app"; else -> "auto, change $diff"
+            Protocol.REASON_BUTTON -> "button"; Protocol.REASON_REQUEST -> "app"
+            Protocol.REASON_QUEUED -> "taken while away"; else -> "auto, change $diff"
         } + ")")
-        work { pipeline.onPhoto(jpeg, reason) }
+        work { pipeline.onPhoto(jpeg, reason, takenAt) }
     }
 
     override fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int) {
@@ -233,6 +234,8 @@ class NarratorService : Service(), BleClient.Listener {
             AppState.clipHasSpeaker.value = o.optBoolean("speaker")
             AppState.clipHasMic.value = o.optBoolean("mic")
             AppState.paused.value = o.optBoolean("paused")
+            AppState.clipSdCard.value = o.optBoolean("sd")
+            AppState.clipQueued.value = o.optInt("queued")
         }
     }
 

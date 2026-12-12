@@ -49,7 +49,10 @@ class Pipeline(
     private fun status(text: String) { AppState.busy.value = text }
 
     // ------------------------------------------------------------ photos
-    suspend fun onPhoto(jpeg: ByteArray, reason: Int) {
+    private var lastAwayDescribed = 0L
+
+    suspend fun onPhoto(jpeg: ByteArray, reason: Int, takenAt: Long = 0) {
+        if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(jpeg, takenAt); return }
         lastPhoto = jpeg
         lastPhotoAt = System.currentTimeMillis()
         if (AppState.paused.value) return
@@ -63,6 +66,25 @@ class Pipeline(
             } finally {
                 status("")
             }
+        }
+    }
+
+    /**
+     * A photo the clip kept on its microSD card while the phone was away. It's old news, so nothing is
+     * spoken: it goes into History (with a sentence, if that setting is on) for the recap and journal.
+     * At most one sentence per 3 minutes of away time, to save the free allowance.
+     */
+    private suspend fun onAwayPhoto(jpeg: ByteArray, takenAt: Long) {
+        val time = if (takenAt > 1_700_000_000L) takenAt * 1000 else System.currentTimeMillis()
+        busy.withLock {
+            try {
+                if (s.describeAway && kotlin.math.abs(time - lastAwayDescribed) >= 180_000) {
+                    lastAwayDescribed = time
+                    describe(jpeg, pressed = false, silent = true, time = time)
+                } else if (s.savePhotos) {
+                    store.add(Entry(time, "away", "", "", "", photo = store.savePhoto(jpeg, time)))
+                }
+            } finally { status("") }
         }
     }
 
@@ -91,8 +113,9 @@ class Pipeline(
         return null to AiResult(false, "", "", "No answer")
     }
 
-    private suspend fun describe(jpeg: ByteArray, pressed: Boolean) {
-        status("Looking…")
+    private suspend fun describe(jpeg: ByteArray, pressed: Boolean, silent: Boolean = false,
+                                 time: Long = System.currentTimeMillis()) {
+        status(if (silent) "Catching up on photos taken while away…" else "Looking…")
         val recent = store.recent(5)
         val assistant = s.mode == "assistant"
         val (sys, user) = if (assistant) Prompts.assistant(s, recent, store.memories(), pressed)
@@ -105,17 +128,18 @@ class Pipeline(
         val ja = o.optString("sentence").trim()
         val note = o.optString("note").trim()
         if (ja.isEmpty() && note.isEmpty()) return
-        if (assistant && !pressed && !o.optBoolean("changed", true)) {
+        if (assistant && !pressed && !silent && !o.optBoolean("changed", true)) {
             AppState.log("Nothing new in view, staying quiet")
             return
         }
-        val now = System.currentTimeMillis()
+        val now = time
         val photo = if (s.savePhotos) store.savePhoto(jpeg, now) else ""
-        val e = Entry(now, if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
+        val e = Entry(now, if (silent) "away" else if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
             ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo)
         store.add(e)
-        AppState.last.value = e
         saveCard(o.optJSONObject("card"), photo)
+        if (silent) return
+        AppState.last.value = e
 
         val online = !o.optBoolean("offline")
         // English first, Japanese first, or Japanese only (Settings). In assistant mode the English is the

@@ -7,7 +7,7 @@
 #define RX_CHAR_UUID   "7d1a0003-5b3c-4e2a-9f10-6a1c2b3d4e5f"  // phone -> clip (write)
 
 // Clip -> phone (first byte of each notification)
-#define MSG_PHOTO_BEGIN  0x01  // [id][len u32][reason u8][diff u8]
+#define MSG_PHOTO_BEGIN  0x01  // [id][len u32][reason u8][diff u8][taken at, unix time u32]
 #define MSG_PHOTO_CHUNK  0x02  // [id][offset u32][bytes...]
 #define MSG_PHOTO_END    0x03  // [id][crc32 u32]
 #define MSG_MIC_BEGIN    0x04  // [id][len u32][rate u16][codec u8][purpose u8]
@@ -48,6 +48,7 @@
 #define REASON_AUTO      0
 #define REASON_BUTTON    1
 #define REASON_REQUEST   2
+#define REASON_QUEUED    3   // taken while the phone was away, kept on the microSD card
 
 // Audio codecs
 #define CODEC_PCM16      0

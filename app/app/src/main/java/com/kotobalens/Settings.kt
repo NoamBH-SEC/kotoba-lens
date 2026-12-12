@@ -63,6 +63,16 @@ class Settings private constructor(ctx: Context) {
     var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v) }
     var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v) }
     var camSleep: Boolean get() = b("camSleep", true); set(v) = edit { putBoolean("camSleep", v) }
+    /** Take 3 photos each time and send the sharpest (helps while walking; a little more battery). */
+    var burstPhotos: Boolean get() = b("burstPhotos", false); set(v) = edit { putBoolean("burstPhotos", v) }
+
+    // ---- microSD card in the clip (optional) ----
+    /** Keep photos on the clip's microSD card while the phone is away, and send them when it's back. */
+    var sdQueue: Boolean get() = b("sdQueue", true); set(v) = edit { putBoolean("sdQueue", v) }
+    /** How long the clip keeps taking photos without the phone before it sleeps (only with a card in). */
+    var awayMin: Int get() = i("awayMin", 30); set(v) = edit { putInt("awayMin", v.coerceIn(10, 240)) }
+    /** Write sentences (silently) for photos taken while away, so they appear in History and the recap. */
+    var describeAway: Boolean get() = b("describeAway", true); set(v) = edit { putBoolean("describeAway", v) }
 
     // ---- Clip hardware (sent to the clip; it restarts when these change) ----
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
@@ -98,6 +108,8 @@ class Settings private constructor(ctx: Context) {
         put("threshold", threshold); put("auto", autoMode); put("camSleep", camSleep)
         put("volume", clipVolume.toDouble())
         put("speaker", speakerFitted); put("divider", batteryFitted)
+        put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)
+        put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 
     companion object {

@@ -17,6 +17,8 @@ object AppState {
     val clipFirmware = MutableStateFlow("")
     val clipHasSpeaker = MutableStateFlow(false)
     val clipHasMic = MutableStateFlow(false)
+    val clipSdCard = MutableStateFlow(false)      // a microSD card is in the clip
+    val clipQueued = MutableStateFlow(0)          // photos waiting on the card
     val paused = MutableStateFlow(false)
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)

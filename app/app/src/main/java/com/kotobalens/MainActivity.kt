@@ -544,6 +544,9 @@ fun ClipScreen() {
         Text("Battery: " + if (battery >= 0) "$battery% (${mv} mV)" else "not wired (two resistors, see guide)")
         Text("Speaker: " + if (speaker) "fitted" else "not fitted")
         Text("Microphone: " + if (mic) "working" else "off")
+        val sd by AppState.clipSdCard.collectAsState()
+        val queued by AppState.clipQueued.collectAsState()
+        Text("microSD card: " + if (sd) "in use" + (if (queued > 0) ", $queued photos waiting" else "") else "none (optional)")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { service()?.reconnect() }) { Text("Reconnect") }
             OutlinedButton(onClick = { service()?.forgetClip() }) { Text("Forget clip") }
@@ -691,6 +694,18 @@ fun SettingsScreen() {
         NumberSetting("Speak at least every (seconds)", s.maxQuietSec, "Even if nothing changed. 0 = never.") { s.maxQuietSec = it }
         NumberSetting("Change sensitivity (0-255)", s.threshold, "Lower = reacts to smaller changes.") { s.threshold = it }
         SwitchRow("Camera sleeps between checks", "Saves battery; adds about half a second to each look.", s.camSleep) { s.camSleep = it }
+        SwitchRow("Sharper photos", "Takes 3 photos each time and sends the sharpest. Helps while walking; " +
+            "uses a little more battery.", s.burstPhotos) { s.burstPhotos = it }
+
+        Title("microSD card in the clip (optional)")
+        Hint("With a card in the clip's slot, it keeps taking photos when your phone is out of range and sends " +
+            "them when it's back. Without a card, or if you take it out, the clip simply works as before; it " +
+            "checks for a card again once a minute, so you can add one any time.")
+        SwitchRow("Keep photos while the phone is away", "", s.sdQueue) { s.sdQueue = it }
+        NumberSetting("Keep going without the phone for (minutes)", s.awayMin, "Then the clip sleeps to save its " +
+            "battery. 10 to 240.") { s.awayMin = it }
+        SwitchRow("Write sentences for those photos", "Silently, into History and the daily recap. At most one " +
+            "per 3 minutes of away time, to save the free allowance.", s.describeAway) { s.describeAway = it }
 
         Title("Offline")
         Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }

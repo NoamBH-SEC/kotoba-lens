@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 // ---- Change detection --------------------------------------------------
 // RGB565 pixels (2 bytes each, high byte first) -> 0-255 brightness.
@@ -71,6 +73,18 @@ static uint8_t batteryPercent(uint32_t mv) {
 
 // ---- Tiny JSON readers for the settings the phone sends ------------------
 // Finds "key": and returns the number after it, or def if it isn't there.
+// Whole numbers too big for a float (such as the time in seconds).
+static uint32_t jsonU32(const char *js, const char *key, uint32_t def) {
+  char pat[40];
+  snprintf(pat, sizeof pat, "\"%s\"", key);
+  const char *p = strstr(js, pat);
+  if (!p) return def;
+  p += strlen(pat);
+  while (*p == ' ' || *p == ':') p++;
+  if (*p < '0' || *p > '9') return def;
+  return (uint32_t)strtoul(p, nullptr, 10);
+}
+
 static float jsonNum(const char *js, const char *key, float def) {
   char pat[40];
   size_t k = strlen(key);

@@ -24,9 +24,14 @@
 #define PIN_I2S_LRC     D2   // amplifier LRC
 #define PIN_I2S_DOUT    D3   // amplifier DIN
 #define PIN_BATTERY     D4   // middle of the battery resistor divider
-#define PIN_LED         21   // the XIAO's small orange LED (on when LOW)
+#define PIN_LED         21   // the XIAO's small orange LED (on when LOW). Also the microSD card's
+                             // chip select, so the LED stays off while a card is in use.
 #define PIN_MIC_CLK     42   // built into the camera board
 #define PIN_MIC_DATA    41   // built into the camera board
+#define PIN_SD_SCK      7    // microSD slot on the camera board (D8)
+#define PIN_SD_MISO     8    // (D9)
+#define PIN_SD_MOSI     9    // (D10)
+#define PIN_SD_CS       21
 
 // ---- Camera ---------------------------------------------------------------
 #define CAMERA_UPSIDE_DOWN false

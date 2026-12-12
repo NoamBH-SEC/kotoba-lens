@@ -41,7 +41,8 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
 
     interface Listener {
         fun onReady()
-        fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int)
+        /** takenAt: when the clip took it (Unix seconds), or 0 if the clip doesn't know. */
+        fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long)
         fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int)
         fun onEvent(ev: Int, arg: Int)
         fun onStatus(json: String)
@@ -365,7 +366,8 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
                 if (isPhoto) {
                     val reason = b.meta.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
                     val diff = b.meta.getOrNull(1)?.toInt()?.and(0xFF) ?: 0
-                    listener.onPhoto(b.buf, reason, diff)
+                    val takenAt = if (b.meta.size >= 6) get32(b.meta, 2) else 0L
+                    listener.onPhoto(b.buf, reason, diff, takenAt)
                 } else {
                     val rate = if (b.meta.size >= 2) get16(b.meta, 0) else 16000
                     val codec = b.meta.getOrNull(2)?.toInt()?.and(0xFF) ?: Protocol.CODEC_MULAW

@@ -56,6 +56,7 @@ object Protocol {
     const val REASON_AUTO = 0
     const val REASON_BUTTON = 1
     const val REASON_REQUEST = 2
+    const val REASON_QUEUED = 3      // taken while the phone was away, kept on the clip's microSD card
 
     // Audio codecs
     const val CODEC_PCM16 = 0

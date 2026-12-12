@@ -21,6 +21,9 @@
 #include <ESP_I2S.h>
 #include <Update.h>
 #include <Preferences.h>
+#include <SPI.h>
+#include <SD.h>
+#include <sys/time.h>
 #include "esp_camera.h"
 #include "img_converters.h"
 #include "esp_sleep.h"
@@ -50,6 +53,9 @@ struct ClipConfig {
   bool autoMode = true;        // send photos on change by itself
   bool camSleep = true;        // switch the camera off between checks
   float volume = 0.3f;         // clip speaker volume
+  bool burst = false;          // take 3 photos and send the sharpest
+  bool sdQueue = true;         // keep photos on the microSD card while the phone is away
+  uint16_t awayMin = 30;       // ...for this many minutes, then sleep
 };
 
 // ---------------------------------------------------------------------
@@ -107,7 +113,12 @@ bool pendingVerify = false, markedValid = false;
 // ---------------------------------------------------------------------
 //  Small utilities
 // ---------------------------------------------------------------------
-void led(bool on) { digitalWrite(PIN_LED, on ? LOW : HIGH); }
+bool sdMounted = false;
+uint32_t sdRetryAt = 0;
+uint16_t sdQueued = 0;
+
+// The LED shares its pin with the microSD card's chip select, so it stays dark while a card is in use.
+void led(bool on) { if (!sdMounted) digitalWrite(PIN_LED, on ? LOW : HIGH); }
 
 bool pairingOpen() { return bondsAtConnect == 0 || (int32_t)(millis() - pairingUntil) < 0; }
 
@@ -170,15 +181,15 @@ void sendLog(const char *text) {
 }
 
 void sendStatus() {
-  char js[240];
+  char js[280];
   snprintf(js, sizeof js,
            "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
-           "\"divider\":%s,\"ota\":%s,\"auto\":%s}",
+           "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u}",
            FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
            paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
            dividerFitted ? "true" : "false", otaActive ? "true" : "false",
-           cfg.autoMode ? "true" : "false");
-  uint8_t buf[250];
+           cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued);
+  uint8_t buf[290];
   size_t n = strlen(js);
   buf[0] = MSG_STATUS;
   memcpy(buf + 1, js, n);
@@ -338,12 +349,114 @@ bool makeThumb(camera_fb_t *fb, uint8_t *thumb) {
   return true;
 }
 
+uint32_t nowEpoch() {
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return tv.tv_sec > 1700000000 ? (uint32_t)tv.tv_sec : 0;   // 0 = the phone hasn't set the time yet
+}
+
 void sendPhoto(camera_fb_t *fb, uint8_t reason, uint8_t diff) {
-  uint8_t extra[2] = {reason, diff};
+  uint8_t extra[6] = {reason, diff};
+  put32(extra + 2, nowEpoch());
   photoId++;
-  if (sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, fb->buf, fb->len, extra, 2)) {
+  if (sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, fb->buf, fb->len, extra, 6)) {
     lastSentMs = millis();
     haveSent = true;
+  }
+}
+
+// "Sharper photos": takes up to 3 frames and keeps the one with the biggest JPEG.
+// A blurry photo compresses smaller, so the biggest file is usually the sharpest.
+camera_fb_t *grabPhoto() {
+  camera_fb_t *best = esp_camera_fb_get();
+  if (!cfg.burst || !best) return best;
+  for (int i = 0; i < 2; i++) {
+    camera_fb_t *f = esp_camera_fb_get();
+    if (!f) break;
+    if (f->len > best->len) { esp_camera_fb_return(best); best = f; }
+    else esp_camera_fb_return(f);
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------
+//  microSD card: keeps photos while the phone is away, sends them later.
+//  The card is optional. The clip looks for one only when it needs it,
+//  at most once a minute, so a card can be added or removed at any time.
+// ---------------------------------------------------------------------
+void sdUnmount() {
+  SD.end();
+  sdMounted = false;
+  pinMode(PIN_LED, OUTPUT);
+  digitalWrite(PIN_LED, HIGH);       // LED off
+}
+
+bool sdReady() {
+  if (sdMounted) {
+    if (SD.cardType() != CARD_NONE) return true;
+    sdUnmount();                     // card was taken out
+  }
+  if ((int32_t)(millis() - sdRetryAt) < 0) return false;
+  sdRetryAt = millis() + 60000;
+  SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+  if (SD.begin(PIN_SD_CS, SPI, 10000000) && SD.cardType() != CARD_NONE) {
+    sdMounted = true;
+    if (!SD.exists("/kotoba")) SD.mkdir("/kotoba");
+    sdQueued = 0;                    // count photos left from before
+    File dir = SD.open("/kotoba");
+    if (dir) {
+      for (File f = dir.openNextFile(); f; f = dir.openNextFile()) { if (!f.isDirectory()) sdQueued++; f.close(); }
+      dir.close();
+    }
+    Serial.println("microSD card found");
+    return true;
+  }
+  sdUnmount();
+  return false;
+}
+
+void sdSave(camera_fb_t *fb) {
+  if (!sdReady() || sdQueued >= 400) return;
+  char path[48];
+  snprintf(path, sizeof path, "/kotoba/%010lu_%08lu.jpg", (unsigned long)nowEpoch(), (unsigned long)millis());
+  File f = SD.open(path, FILE_WRITE);
+  if (!f) { sdUnmount(); return; }
+  size_t w = f.write(fb->buf, fb->len);
+  f.close();
+  if (w != fb->len) { SD.remove(path); sdUnmount(); return; }
+  sdQueued++;
+  lastSentMs = millis();
+  haveSent = true;
+}
+
+// Sends one waiting photo from the card (called from the loop while connected).
+void sdSendOne() {
+  static uint32_t lastTry = 0;
+  if (!secured || otaActive || recording || millis() - lastTry < 300) return;
+  lastTry = millis();
+  if (!sdMounted && sdQueued == 0) return;
+  if (!sdReady()) return;
+  File dir = SD.open("/kotoba");
+  if (!dir) { sdQueued = 0; return; }
+  File f = dir.openNextFile();
+  while (f && f.isDirectory()) { f.close(); f = dir.openNextFile(); }
+  if (!f) { dir.close(); sdQueued = 0; return; }
+  String name = String("/kotoba/") + f.name();
+  size_t len = f.size();
+  uint8_t *buf = (len > 0 && len < 400000) ? (uint8_t *)ps_malloc(len) : nullptr;
+  bool ok = buf && f.read(buf, len) == len;
+  f.close();
+  dir.close();
+  if (ok) {
+    uint8_t extra[6] = {REASON_QUEUED, 0};
+    put32(extra + 2, (uint32_t)strtoul(f.name(), nullptr, 10));
+    photoId++;
+    ok = sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, buf, len, extra, 6);
+  }
+  free(buf);
+  if (ok || len == 0 || len >= 400000) {
+    SD.remove(name);
+    if (sdQueued) sdQueued--;
   }
 }
 
@@ -351,7 +464,7 @@ void captureNow(uint8_t reason) {
   if (!cameraStart()) { sendLog("Camera failed to start"); return; }
   camera_fb_t *fb = esp_camera_fb_get();       // drop one frame so the photo is fresh
   if (fb) esp_camera_fb_return(fb);
-  fb = esp_camera_fb_get();
+  fb = grabPhoto();
   if (fb) {
     static uint8_t thumb[THUMB_W * THUMB_H];
     if (makeThumb(fb, thumb)) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
@@ -362,7 +475,10 @@ void captureNow(uint8_t reason) {
 }
 
 void autoCheck() {
-  if (!secured || paused || !cfg.autoMode || otaActive || recording) return;
+  // Without the phone, keep looking only if photos can wait on a microSD card.
+  bool away = !secured;
+  if (away && !(cfg.sdQueue && sdReady())) return;
+  if (paused || !cfg.autoMode || otaActive || recording) return;
   if (millis() - lastCheckMs < cfg.checkSec * 1000UL) return;
   lastCheckMs = millis();
   if (!cameraStart()) return;
@@ -375,9 +491,13 @@ void autoCheck() {
     bool go = !haveSent || (diff >= cfg.threshold && since >= cfg.minGapSec) || since >= cfg.maxQuietSec;
     if (go) {
       if (ok) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
-      sendPhoto(fb, REASON_AUTO, diff > 255 ? 255 : diff);
+      if (cfg.burst) { esp_camera_fb_return(fb); fb = grabPhoto(); }
+      if (fb) {
+        if (away) sdSave(fb);
+        else sendPhoto(fb, REASON_AUTO, diff > 255 ? 255 : diff);
+      }
     }
-    esp_camera_fb_return(fb);
+    if (fb) esp_camera_fb_return(fb);
   }
   if (cfg.camSleep) cameraStop();
 }
@@ -561,6 +681,7 @@ void goToSleep() {
   sendEvent(EV_SLEEPING, 0);
   delay(150);
   cameraStop();
+  if (sdMounted) sdUnmount();
   led(false);
   rtc_gpio_pullup_en((gpio_num_t)PIN_BUTTON);
   rtc_gpio_pulldown_dis((gpio_num_t)PIN_BUTTON);
@@ -588,6 +709,17 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
+  bool burst = jsonBool(js, "burst", cfg.burst), sdq = jsonBool(js, "sdQueue", cfg.sdQueue);
+  uint16_t away = (uint16_t)jsonNum(js, "awayMin", cfg.awayMin);
+  if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
+    cfg.burst = burst; cfg.sdQueue = sdq; cfg.awayMin = away;
+    prefs.putBool("burst", burst); prefs.putBool("sdq", sdq); prefs.putUShort("away", away);
+  }
+  uint32_t epoch = jsonU32(js, "epoch", 0);     // the phone's clock, for the time stamps on saved photos
+  if (epoch > 1700000000) {
+    struct timeval tv = {(time_t)epoch, 0};
+    settimeofday(&tv, nullptr);
+  }
   if (cfg.checkSec < 1) cfg.checkSec = 1;
   if (cfg.volume < 0) cfg.volume = 0;
   if (cfg.volume > 1) cfg.volume = 1;
@@ -747,6 +879,9 @@ void setup() {
   prefs.begin("kotoba", false);
   speakerFitted = prefs.getBool("spk", SPEAKER_FITTED);
   dividerFitted = prefs.getBool("div", BATTERY_DIVIDER_FITTED);
+  cfg.burst = prefs.getBool("burst", cfg.burst);
+  cfg.sdQueue = prefs.getBool("sdq", cfg.sdQueue);
+  cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
   if (dividerFitted) {
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
@@ -784,12 +919,14 @@ void loop() {
   if (recording) recordStep();
 
   if (secured && !wasSecured) {               // phone just connected securely
+    if (cfg.sdQueue) { sdRetryAt = millis(); sdReady(); }   // look for photos waiting on a card
     readBattery();
     sendStatus();
   }
   wasSecured = secured;
 
   autoCheck();
+  sdSendOne();
 
   if (millis() - lastBatteryMs > 60000) {
     lastBatteryMs = millis();
@@ -811,8 +948,11 @@ void loop() {
     }
   }
 
+  // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
+  uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
+                      ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
   if (!connected && !otaActive && (int32_t)(millis() - pairingUntil) >= 0 &&
-      millis() - disconnectedAt > SLEEP_AFTER_DISCONNECT_MIN * 60000UL)
+      millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 
   if (!recording) delay(10);
