@@ -96,11 +96,11 @@ class Gemini(ctx: Context) {
 
     /**
      * The smallest gap between automatic sentences that makes the free calls last until bedtime.
-     * Button presses and questions are never held back. Keeps 20% spare for those.
+     * Button presses and questions are never held back. Keeps 10% spare for those.
      */
     fun pacedGapMs(): Long {
         if (!settings.paceCalls) return 0
-        val left = (visionCallsLeft() * 0.8).toLong()
+        val left = (visionCallsLeft() * 0.9).toLong()
         if (left <= 0) return Long.MAX_VALUE
         return msUntilDayEnd() / left
     }

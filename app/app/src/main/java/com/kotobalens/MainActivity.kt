@@ -868,7 +868,7 @@ fun SettingsScreen() {
             "when one is used up). Off: only the first model in the list, so the style stays the same; " +
             "fewer calls, so automatic sentences come less often.", s.modelSwitching) { s.modelSwitching = it }
         SwitchRow("Make the free calls last all day", "Spaces out automatic sentences based on how many free " +
-            "calls are left. Button presses and questions are never held back.", s.paceCalls) { s.paceCalls = it }
+            "calls are left, keeping 10% spare for button presses and questions, which are never held back.", s.paceCalls) { s.paceCalls = it }
         NumberSetting("…until (hour, 0-23)", s.dayEndHour) { s.dayEndHour = it }
         TextSetting("Free requests a day per model", s.modelLimits, "As shown for your key in AI Studio " +
             "(aistudio.google.com, Usage). Used to work out what's left.") { s.modelLimits = it }
