@@ -65,6 +65,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // On-device Gemini Nano (offline mode)
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+    // Blur faces on the phone before photos are sent (Settings > Privacy)
+    implementation("com.google.mlkit:face-detection:16.1.7")
     // Add cards straight into AnkiDroid
     implementation("com.github.ankidroid:Anki-Android:api-v1.1.0")
 }

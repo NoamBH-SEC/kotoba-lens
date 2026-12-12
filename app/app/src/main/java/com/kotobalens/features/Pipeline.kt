@@ -53,7 +53,8 @@ class Pipeline(
     private var lastAwayDescribed = 0L
     private var lastAutoAt = 0L
 
-    suspend fun onPhoto(jpeg: ByteArray, reason: Int, takenAt: Long = 0) {
+    suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
+        val jpeg = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
         if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(jpeg, takenAt); return }
         lastPhoto = jpeg
         lastPhotoAt = System.currentTimeMillis()

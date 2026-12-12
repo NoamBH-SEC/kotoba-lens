@@ -107,6 +107,11 @@ class Settings private constructor(ctx: Context) {
     /** "off", "fallback" (only when online fails) or "always". Works only with the app open on screen. */
     var offline: String get() = s("offline", "fallback"); set(v) = edit { putString("offline", v) }
 
+    // ---- Privacy ----
+    /** Places where the clip pauses by itself, as JSON (see privacy/PrivacyGuard.kt). */
+    var privacyPlaces: String get() = s("privacyPlaces", "[]"); set(v) = edit { putString("privacyPlaces", v) }
+    var blurFaces: Boolean get() = b("blurFaces", false); set(v) = edit { putBoolean("blurFaces", v) }
+
     // ---- History ----
     var historyDays: Int get() = i("historyDays", 90); set(v) = edit { putInt("historyDays", v) }
     var savePhotos: Boolean get() = b("savePhotos", true); set(v) = edit { putBoolean("savePhotos", v) }

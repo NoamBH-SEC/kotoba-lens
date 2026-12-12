@@ -586,6 +586,50 @@ fun LearnScreen() {
     }
 }
 
+/** Settings > Privacy: places where the clip pauses itself, and face blurring. */
+@Composable
+fun PrivacySettings(s: Settings) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var places by remember { mutableStateOf(com.kotobalens.privacy.PrivacyGuard.places(s)) }
+    var name by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        msg = if (com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) "Location allowed. Tap Pause here again." else "Location wasn't allowed."
+    }
+    Title("Privacy")
+    SwitchRow("Blur faces", "Faces are pixelated on the phone before a photo is sent to Google or saved. " +
+        "Adds a fraction of a second.", s.blurFaces) { s.blurFaces = it }
+    Text("Private places")
+    Hint("The clip pauses by itself in these places and resumes when you leave (checked every 2 minutes). " +
+        "Locations stay on your phone. It never resumes a pause you started yourself.")
+    for (p in places) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("• ${p.name} (${p.radius} m)", modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+            places = places - p; com.kotobalens.privacy.PrivacyGuard.savePlaces(s, places)
+        }) { Text("Remove") }
+    }
+    OutlinedTextField(name, { name = it }, label = { Text("Name for where you are now (e.g. Home bathroom)") },
+        modifier = Modifier.fillMaxWidth())
+    Button(onClick = {
+        if (!com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) {
+            askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            return@Button
+        }
+        msg = "Finding where you are…"
+        scope.launch {
+            val loc = com.kotobalens.privacy.PrivacyGuard.currentLocation(ctx)
+            if (loc == null) { msg = "Couldn't get your location. Is Location on?"; return@launch }
+            places = places + com.kotobalens.privacy.Place(name.ifBlank { "Place ${places.size + 1}" }, loc.latitude, loc.longitude)
+            com.kotobalens.privacy.PrivacyGuard.savePlaces(s, places)
+            name = ""
+            msg = "Added. The clip will pause within about 150 m of here."
+            NarratorService.instance?.let { svc -> svc.goForeground(svc.currentNotification()) }
+        }
+    }) { Text("Pause here") }
+    if (msg.isNotEmpty()) Hint(msg)
+}
+
 /** Today's numbers, the last 7 days as bars, and (if switched on) streaks. */
 @Composable
 fun ProgressSection(store: Store, s: Settings) {
@@ -849,6 +893,8 @@ fun SettingsScreen() {
         Title("Offline")
         Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }
         Hint("Only works while the app is open on screen (Android's rule). Voice questions always need internet.")
+
+        PrivacySettings(s)
 
         Title("History")
         NumberSetting("Keep history for (days)", s.historyDays, "0 = forever.") { s.historyDays = it }

@@ -69,6 +69,7 @@ class NarratorService : Service(), BleClient.Listener {
     lateinit var updater: Updater
     lateinit var ankiProgress: com.kotobalens.anki.AnkiProgress
     lateinit var buds: com.kotobalens.media.BudsControl
+    lateinit var privacy: com.kotobalens.privacy.PrivacyGuard
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
@@ -90,12 +91,16 @@ class NarratorService : Service(), BleClient.Listener {
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
         createChannel()
-        val n = notification("Starting…")
-        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else startForeground(1, n)
+        goForeground(notification("Starting…"))
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
+        privacy = com.kotobalens.privacy.PrivacyGuard(this, scope) { setPaused(it) }
+        scope.launch {
+            settings.changes.collectLatest {
+                if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty()) privacy.start() else privacy.stop()
+            }
+        }
         buds = com.kotobalens.media.BudsControl(this) { action(it) }
         if (settings.budsControl) buds.start()
         speech.afterSpeaking = { if (settings.budsControl) buds.claim() }
@@ -157,6 +162,8 @@ class NarratorService : Service(), BleClient.Listener {
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
+    fun currentNotification(): Notification = notification(if (AppState.paused.value) "Paused" else "Running")
+
     private fun notification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val pause = PendingIntent.getService(this, 1,
@@ -172,6 +179,20 @@ class NarratorService : Service(), BleClient.Listener {
             .addAction(Notification.Action.Builder(null, if (AppState.paused.value) "Resume" else "Pause", pause).build())
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
+    }
+
+    /**
+     * Runs as a foreground service: "connected device" for the clip, plus "location" when private places are
+     * set and location is allowed (so the privacy pause can check where you are with the screen off).
+     */
+    fun goForeground(n: Notification) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() &&
+                com.kotobalens.privacy.PrivacyGuard.hasPermission(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            try { startForeground(1, n, type) }
+            catch (e: Exception) { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
+        } else startForeground(1, n)
     }
 
     /** Runs work with the phone kept awake until it finishes. */
