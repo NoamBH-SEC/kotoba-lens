@@ -41,6 +41,8 @@ class NarratorService : Service(), BleClient.Listener {
     companion object {
         const val ACTION_STOP = "stop"
         const val ACTION_PAUSE = "pause"
+        /** Run a named action (extra "what"), from the widget or the watch. */
+        const val ACTION_DO = "do"
         private const val CHANNEL = "narrator"
 
         @Volatile var instance: NarratorService? = null
@@ -100,6 +102,9 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch {
             settings.changes.collectLatest { if (settings.budsControl) buds.start() else buds.stop() }
         }
+        // Keep the home screen widget up to date
+        scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService) } }
+        scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService) } }
         scope.launch { store.cleanUp(settings.historyDays) }
         scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
@@ -129,6 +134,7 @@ class NarratorService : Service(), BleClient.Listener {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_PAUSE -> setPaused(!AppState.paused.value)
+            ACTION_DO -> intent.getStringExtra("what")?.let { action(it) }
         }
         return START_STICKY
     }

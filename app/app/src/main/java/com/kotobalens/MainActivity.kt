@@ -311,6 +311,9 @@ fun HomeScreen() {
         SwitchRow("Keep screen on", "Needed for offline AI: Android only lets it run while the app is on screen.",
             s.keepScreenOn) { s.keepScreenOn = it; (ctx as? MainActivity)?.applyScreenOn() }
 
+        Hint("Optional: a home screen widget shows the last sentence with Look, Repeat and Pause buttons. " +
+            "Long-press your home screen, tap Widgets, then Kotoba Lens.")
+
         Title("Ask")
         OutlinedTextField(value = question, onValueChange = { question = it },
             label = { Text("Type a question (e.g. How do I say \"I'm tired\"?)") }, modifier = Modifier.fillMaxWidth())
