@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.21
+
+- **Fixed: the Kotoba Lens notification jumping around.** It now keeps one fixed place in the notification shade, updates silently and only when its text changes, and no longer re-expands itself.
+- **Fixed: a stuck "Off" notification after pressing Stop.** Stopping now removes the notification every time, and Stop never briefly starts the service when it isn't running.
+- The notification says "Bluetooth is off" instead of "Off" while running with Bluetooth off, and shows the real status after Pause/Resume.
+
 ## 2.0.20
 
 - App icon and logo: no corner glow; the glasses and the name are centred as one block.

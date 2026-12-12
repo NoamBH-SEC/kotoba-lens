@@ -54,8 +54,15 @@ class NarratorService : Service(), BleClient.Listener {
         }
 
         fun stop(ctx: Context) {
+            if (instance == null) {
+                // Not running: starting it only to stop it would flash a notification. Just clear any leftover.
+                ctx.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+                return
+            }
             ctx.startService(Intent(ctx, NarratorService::class.java).setAction(ACTION_STOP))
         }
+
+        private const val NOTIFICATION_ID = 1
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -75,6 +82,10 @@ class NarratorService : Service(), BleClient.Listener {
     var ble: BleClient? = null
         private set
     private var statusJob: Job? = null
+    private var notifyJob: Job? = null
+    @Volatile private var stopping = false
+    private var lastText = ""
+    private val startedAt = System.currentTimeMillis()
     private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -93,7 +104,7 @@ class NarratorService : Service(), BleClient.Listener {
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
         createChannel()
-        goForeground(notification("Starting…"))
+        goForeground(notification("Starting…").also { lastText = "Starting…" })
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
@@ -129,17 +140,10 @@ class NarratorService : Service(), BleClient.Listener {
         }
         scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
         // Keep the notification up to date
-        scope.launch {
+        notifyJob = scope.launch {
             AppState.conn.collectLatest { c ->
-                val text = when (c) {
-                    Conn.READY -> "Connected" + (if (AppState.paused.value) " (paused)" else "") +
-                        (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
-                    Conn.PAIRING -> "Pairing…"
-                    Conn.CONNECTING -> "Connecting to the clip…"
-                    Conn.SCANNING -> "Looking for the clip…"
-                    Conn.OFF -> "Off"
-                }
-                getSystemService(NotificationManager::class.java).notify(1, notification(text))
+                val text = statusText(c)
+                post(text)
             }
         }
         // Send changed settings to the clip
@@ -163,6 +167,10 @@ class NarratorService : Service(), BleClient.Listener {
 
     override fun onDestroy() {
         instance = null
+        stopping = true
+        // Stop the notification updates first: ble.stop() below reports "off", and an update posted
+        // after the service has gone would leave a stuck notification that can't be swiped away.
+        notifyJob?.cancel()
         AppState.running.value = false
         ble?.stop()
         buds.stop()
@@ -170,6 +178,8 @@ class NarratorService : Service(), BleClient.Listener {
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         super.onDestroy()
     }
 
@@ -180,7 +190,7 @@ class NarratorService : Service(), BleClient.Listener {
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
-    fun currentNotification(): Notification = notification(if (AppState.paused.value) "Paused" else "Running")
+    fun currentNotification(): Notification = notification(lastText.ifEmpty { statusText(AppState.conn.value) })
 
     private fun notification(text: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -194,6 +204,13 @@ class NarratorService : Service(), BleClient.Listener {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            // One fixed time and sort key, silent updates: the notification stays put in the shade
+            // instead of jumping around and re-expanding whenever it (or another notification) updates.
+            .setWhen(startedAt)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setSortKey("kotobalens")
+            .setCategory(Notification.CATEGORY_SERVICE)
             .addAction(Notification.Action.Builder(null, if (AppState.paused.value) "Resume" else "Pause", pause).build())
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
@@ -208,9 +225,9 @@ class NarratorService : Service(), BleClient.Listener {
             var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() &&
                 com.kotobalens.privacy.PrivacyGuard.hasPermission(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            try { startForeground(1, n, type) }
-            catch (e: Exception) { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
-        } else startForeground(1, n)
+            try { startForeground(NOTIFICATION_ID, n, type) }
+            catch (e: Exception) { startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
+        } else startForeground(NOTIFICATION_ID, n)
     }
 
     /** Runs work with the phone kept awake until it finishes. */
@@ -231,7 +248,24 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.paused.value = p
         scope.launch { ble?.command(Protocol.CMD_PAUSE, if (p) 1 else 0) }
         speech.stop()
-        getSystemService(NotificationManager::class.java).notify(1, notification(if (p) "Paused" else "Running"))
+        post(statusText(AppState.conn.value))
+    }
+
+    private fun statusText(c: Conn): String = when (c) {
+        Conn.READY -> "Connected" + (if (AppState.paused.value) " (paused)" else "") +
+            (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
+        Conn.PAIRING -> "Pairing…"
+        Conn.CONNECTING -> "Connecting to the clip…"
+        Conn.SCANNING -> "Looking for the clip…" + (if (AppState.paused.value) " (paused)" else "")
+        Conn.OFF -> "Bluetooth is off"
+    }
+
+    /** Updates the notification, only when its text has changed, and never after the service has stopped. */
+    @Synchronized
+    private fun post(text: String) {
+        if (stopping || text == lastText) return
+        lastText = text
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
     // Buttons on the Home screen
