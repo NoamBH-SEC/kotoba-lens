@@ -224,6 +224,7 @@ class Pipeline(
         status("Listening…")
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
+        if (s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
         val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh)
         val parts = ArrayList<Part>()
@@ -268,6 +269,62 @@ class Pipeline(
     }
 
     // ------------------------------------------------------------ learning screen
+    // ------------------------------------------------------------ conversation practice
+    private var convAt = 0L
+
+    /** Starts a new conversation: the partner asks the first question (about what you see, if a photo is fresh). */
+    suspend fun startConversation() = busy.withLock {
+        AppState.conversation.value = emptyList()
+        try { conversationTurn(null, opening = true) } finally { status("") }
+    }
+
+    /** A typed reply, for when you can't speak out loud. */
+    suspend fun conversationTyped(text: String) = busy.withLock {
+        try { conversationTurn(Part.Text("They typed: " + text), opening = false, typed = text) } finally { status("") }
+    }
+
+    fun endConversation() { AppState.conversation.value = emptyList() }
+
+    private suspend fun conversationTurn(input: Part?, opening: Boolean, typed: String = "") {
+        // A conversation left alone for 10 minutes starts fresh
+        if (System.currentTimeMillis() - convAt > 600_000) AppState.conversation.value = emptyList()
+        convAt = System.currentTimeMillis()
+        status("Thinking of a reply…")
+        val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
+        val history = AppState.conversation.value
+        val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
+        val (sys, user) = Prompts.conversation(s, history, photoFresh, opening || history.isEmpty() && input == null, vocab)
+        val parts = ArrayList<Part>()
+        if (input != null) parts.add(input)
+        if (photoFresh && (opening || history.size < 2)) lastPhoto?.let { parts.add(Part.Image(it)) }
+        parts.add(Part.Text(user))
+        val r = gemini.generate(sys, parts, temperature = 0.8)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log("Conversation: ${r.error}"); return }
+        val heard = typed.ifBlank { o.optString("heard") }
+        val reply = o.optString("reply")
+        val lines = ArrayList(history)
+        if (heard.isNotBlank()) lines.add("You" to heard)
+        val better = o.optString("better")
+        if (better.isNotBlank()) lines.add("Better" to better)
+        lines.add("Partner" to reply + "  (" + o.optString("reply_english") + ")")
+        AppState.conversation.value = lines
+        val now = System.currentTimeMillis()
+        store.add(Entry(now, "conversation", reply, o.optString("reply_reading"), o.optString("reply_english"),
+            listOf(o.optString("correction"), better).filter { it.isNotBlank() }.joinToString(" → "), heard, r.model))
+        val says = ArrayList<Say>()
+        if (o.optString("correction").isNotBlank()) says.add(Say(o.optString("correction"), true))
+        if (better.isNotBlank()) says.add(Say(better, false))
+        when (s.englishMode) {
+            1 -> { says.add(Say(o.optString("reply_english"), true)); says.add(Say(reply, false)) }
+            2 -> { says.add(Say(reply, false)); says.add(Say(o.optString("reply_english"), true)) }
+            else -> says.add(Say(reply, false))
+        }
+        status("Speaking…")
+        speech.speak(says.filter { it.text.isNotBlank() })
+        if (o.optBoolean("end")) endConversation() else beep(Protocol.BEEP_QUIZ)
+    }
+
     class Recap(val ja: String, val reading: String, val en: String, val cards: Int, val error: String = "")
 
     /** Makes today's recap and adds its words to the flashcard list. */

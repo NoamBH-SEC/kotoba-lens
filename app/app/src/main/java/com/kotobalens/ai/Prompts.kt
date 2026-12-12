@@ -196,6 +196,31 @@ object Prompts {
         return sys to "Here is what they said."
     }
 
+    /**
+     * Conversation practice: a friendly back-and-forth in Japanese at the learner's level, about what they
+     * see or anything they bring up. Gentle corrections, and a question back to keep it going.
+     */
+    fun conversation(s: Settings, history: List<Pair<String, String>>, hasPhoto: Boolean, opening: Boolean,
+                     vocab: com.kotobalens.anki.AnkiProgress.Snapshot? = null): Pair<String, String> {
+        val sys = "You are a friendly Japanese conversation partner for a learner, chatting while they go about " +
+            "their day. " + (if (hasPhoto) "You also get a photo of what they see (their point of view), which " +
+            "you can talk about. " else "") + "\nLevel: " + levelText(s.level) + vocabText(vocab) + "\n" +
+            politeText(s) +
+            "Rules:\n- Reply with 1 or 2 short, natural Japanese sentences, then usually one simple question back.\n" +
+            "- If what they said had a mistake or sounded unnatural, give a short, kind correction in English in " +
+            "\"correction\" and the natural way to say it in \"better\". Otherwise leave both empty.\n" +
+            "- If they speak English, answer in Japanese anyway, and put how to say their sentence in \"better\".\n" +
+            "- If they say goodbye or ask to stop, reply with a short goodbye and set \"end\" to true.\n" +
+            (if (opening) "- They haven't said anything yet: open the conversation with one easy question about " +
+                (if (hasPhoto) "what they're looking at or doing." else "their day.") + "\n" else "") +
+            "\nReply only with JSON: {\"heard\": what they said (\"\" if nothing), \"correction\": string, " +
+            "\"better\": string, \"better_reading\": string, \"reply\": Japanese, \"reply_reading\": hiragana, " +
+            "\"reply_english\": English, \"end\": boolean}"
+        val talk = if (history.isEmpty()) "(new conversation)" else
+            "Conversation so far:\n" + history.takeLast(12).joinToString("\n") { (who, t) -> "$who: $t" }
+        return sys to talk
+    }
+
     /** Daily recap: a short summary in easy Japanese plus words worth learning. */
     fun recap(s: Settings, entries: List<Entry>): Pair<String, String> {
         val sys = "You help a Japanese learner review their day. Below is everything their wearable said to them " +

@@ -510,6 +510,31 @@ fun LearnScreen() {
         if (busy.isNotEmpty()) Hint(busy)
         for (c in cards.reversed()) CardRow(c) { store.deleteCard(c.id); cards = store.cards() }
 
+        Title("Conversation practice")
+        SwitchRow("Conversation practice", "While on, talking to the clip (3 presses) is a chat in Japanese at " +
+            "your level instead of questions and commands, with gentle corrections. Leave it off while you " +
+            "aren't speaking; you can also type your replies below.", s.conversation) { s.conversation = it }
+        if (s.conversation) {
+            val conv by AppState.conversation.collectAsState()
+            var reply by remember { mutableStateOf("") }
+            for ((who, text) in conv) Text("$who: $text", style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (who == "Partner") FontWeight.Normal else FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { service()?.let { svc -> svc.scope.launch { svc.pipeline.startConversation() } } }) {
+                    Text(if (conv.isEmpty()) "Start a conversation" else "Start again")
+                }
+                if (conv.isNotEmpty()) OutlinedButton(onClick = { service()?.pipeline?.endConversation() }) { Text("End") }
+            }
+            if (conv.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(reply, { reply = it }, label = { Text("Type your reply (Japanese or English)") },
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val t = reply.trim(); reply = ""
+                    if (t.isNotEmpty()) service()?.let { svc -> svc.scope.launch { svc.pipeline.conversationTyped(t) } }
+                }) { Text("Send") }
+            }
+        }
+
         Title("Practice with the clip")
         Hint("• Pronunciation: after it says a sentence, press 3 times and say it back. It scores you and gives a tip.\n" +
             "• How do I say…?: press 3 times and ask (\"How do I say 'where is the station'?\").\n" +

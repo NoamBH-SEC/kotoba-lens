@@ -23,6 +23,8 @@ object AppState {
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)
     val quizQuestion = MutableStateFlow("")
+    /** The current practice conversation, as (who, text) lines: "You" or "Partner". */
+    val conversation = MutableStateFlow(listOf<Pair<String, String>>())
     val update = MutableStateFlow("")             // firmware update progress text
     val running = MutableStateFlow(false)
     val log = MutableStateFlow(listOf<String>())

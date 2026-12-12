@@ -60,6 +60,8 @@ class Settings private constructor(ctx: Context) {
     var howToSay: Boolean get() = b("howToSay", true); set(v) = edit { putBoolean("howToSay", v) }
     var readSigns: Boolean get() = b("readSigns", true); set(v) = edit { putBoolean("readSigns", v) }
     var flashcards: Boolean get() = b("flashcards", true); set(v) = edit { putBoolean("flashcards", v) }
+    /** Conversation practice: talking to the clip (3 presses) becomes a chat in Japanese instead of commands. */
+    var conversation: Boolean get() = b("conversation", false); set(v) = edit { putBoolean("conversation", v) }
     var quiz: Boolean get() = b("quiz", false); set(v) = edit { putBoolean("quiz", v) }
 
     // ---- Voice and sound ----
