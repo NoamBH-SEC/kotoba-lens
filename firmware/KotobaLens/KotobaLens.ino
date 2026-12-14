@@ -206,7 +206,17 @@ void voiceStopAll();
 volatile bool vidMicBusy = false;   // the video's sound task is reading the microphone (voice listens through it)
 
 // Full speed while video or voice commands run, otherwise the power-saving speed in config.h
-void cpuUpdate() { setCpuFrequencyMhz((vidRun || voiceRun) ? 240 : CPU_MHZ); }
+// Full speed while video or voice commands run, and the whole time Wi-Fi is on: changing the processor
+// speed while Wi-Fi is connected made the clip drop off Wi-Fi (switching voice commands on did exactly that).
+// So the speed only ever changes while Wi-Fi is off; with Wi-Fi on it stays at full speed.
+extern int wifiStateNow();
+void cpuUpdate() {
+  bool wifiUp = wifiStateNow() != 0;
+  int want = (vidRun || voiceRun || wifiUp) ? 240 : CPU_MHZ;
+  if (getCpuFrequencyMhz() == (uint32_t)want) return;
+  if (wifiUp && want < 240) return;            // never slow down under a live Wi-Fi connection
+  setCpuFrequencyMhz(want);
+}
 const char *wifiStateText() {
   switch (wifiState) {
     case WS_CONNECTING: return "connecting";
@@ -856,6 +866,7 @@ void wifiOff(WifiState to) {
   dropReady();
   wifiState = to;
   wifiToken[0] = 0;
+  cpuUpdate();                                 // Wi-Fi is off now: back to the power-saving speed if nothing else needs more
   if (camHi) cameraStop();                     // the next photo starts the camera at the normal size
 }
 
@@ -888,9 +899,12 @@ const char *wifiReasonText(uint8_t r) {
   }
 }
 
+int wifiStateNow() { return (int)wifiState; }
+
 void wifiOn() {
   if (wifiSsid.length() == 0) { wifiState = WS_OFF; sendStatus(); return; }
   if (wifiState == WS_CONNECTING || wifiState == WS_READY) return;
+  if (getCpuFrequencyMhz() != 240) setCpuFrequencyMhz(240);   // before Wi-Fi starts (see cpuUpdate)
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("kotoba-lens");
   WiFi.setSleep(true);                         // modem sleep: needed to share the radio with Bluetooth

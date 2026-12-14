@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Switching voice commands on no longer drops the clip off Wi-Fi.** Voice commands now start fine (your log shows "Voice commands on"), but starting them raised the processor speed, and changing the speed while Wi-Fi is connected knocked Wi-Fi off for about 20 seconds. The clip now runs at full speed the whole time Wi-Fi is on and only changes speed while Wi-Fi is off.
+
 ## 2.0.77
 
 - **Voice commands crash found and fixed.** The crash call chain showed Espressif's speech library looking for its "fst" part (the word list and phrase builder MultiNet 7 uses) and, not finding it, building a file path from nothing, which crashed. Our speech model package only had the MultiNet 7 part; Espressif's own tool adds "fst" too. The release's speech model now includes it.
