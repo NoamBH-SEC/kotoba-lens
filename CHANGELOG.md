@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **History: the play button now plays and stops.** Press once to play; it shows a spinner while the voice is made, then a pause icon and "Playing…". Press again to stop, and the next press starts from the beginning. Pressing quickly no longer plays the sentence several times. If your media volume is all the way down, it tells you.
+- **Enlarged photos zoom:** pinch to zoom, twist to rotate, drag to move, double-tap to zoom in or back.
+
 ## 2.0.40
 
 - **History: tap a photo to see it big.** Tap anywhere outside the photo, or Back, to close it.

@@ -60,6 +60,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -427,7 +430,10 @@ fun HistoryScreen() {
     }
 }
 
-/** A photo shown large over the screen. Tapping anywhere outside the photo (or Back) closes it. */
+/**
+ * A photo shown large over the screen. Pinch to zoom, twist to rotate, drag to move, double-tap to zoom in
+ * or back. Tapping anywhere outside the photo (or Back) closes it.
+ */
 @Composable
 fun PhotoViewer(file: File, onClose: () -> Unit) {
     // Big enough for the screen, without loading a full 3 MP photo at full size
@@ -446,12 +452,34 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.85f))
             .clickable(interactionSource = noRipple, indication = null, onClickLabel = "Close") { onClose() },
             contentAlignment = Alignment.Center) {
-            if (photo != null) Image(bitmap = photo, contentDescription = "Photo",
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                // A tap on the photo itself keeps it open
-                modifier = Modifier.fillMaxWidth().padding(K.s12).clip(K.control)
-                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null) {})
+            if (photo != null) {
+                // Pinch to zoom, twist to rotate, drag to move; double-tap zooms in, or back to how it was
+                var scale by remember { mutableStateOf(1f) }
+                var angle by remember { mutableStateOf(0f) }
+                var pan by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                val gestures = androidx.compose.foundation.gestures.rememberTransformableState { zoom, move, turn ->
+                    scale = (scale * zoom).coerceIn(1f, 8f)
+                    angle += turn
+                    pan = if (scale <= 1.01f && kotlin.math.abs(angle % 360f) < 1f) androidx.compose.ui.geometry.Offset.Zero
+                        else pan + move
+                }
+                Image(bitmap = photo, contentDescription = "Photo. Pinch to zoom, double-tap to zoom in or out.",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().padding(K.s12)
+                        .graphicsLayer {
+                            scaleX = scale; scaleY = scale; rotationZ = angle
+                            translationX = pan.x; translationY = pan.y
+                        }
+                        .clip(K.control)
+                        .transformable(gestures)
+                        // A tap on the photo keeps it open; a double-tap zooms
+                        .pointerInput(Unit) {
+                            androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = {
+                                if (scale > 1.01f || angle != 0f) { scale = 1f; angle = 0f; pan = androidx.compose.ui.geometry.Offset.Zero }
+                                else scale = 2.5f
+                            })
+                        })
+            }
             else Text("This photo isn't on the phone any more.", color = androidx.compose.ui.graphics.Color.White)
         }
     }
@@ -498,7 +526,10 @@ fun HistoryRow(e: Entry) {
                 if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodySmall)
                 if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodySmall, color = K.AccentText)
                 if (e.heard.isNotEmpty()) Hint("You said: " + e.heard)
-                Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind + if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
+                val playingNow by (service()?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+                if (playingNow == "history:" + e.time) Text("Playing…", style = MaterialTheme.typography.labelSmall,
+                    color = K.AccentText, modifier = Modifier.padding(top = 2.dp))
+                else Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind + if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
                     style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
                 if (open && words.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -526,10 +557,24 @@ fun HistoryRow(e: Entry) {
                     }
                 }
             }
-            if (e.ja.isNotEmpty()) IconAction(KIcons.Play, "Say it again", {
-                val svc = service() ?: return@IconAction
-                svc.scope.launch { svc.speech.speak(listOf(Say(e.ja, false))) }
-            })
+            if (e.ja.isNotEmpty() || e.en.isNotEmpty()) {
+                // Play / stop. The id ties the button to this sentence, so only its icon changes.
+                val id = "history:" + e.time
+                val svc = service()
+                val playingId by (svc?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+                val preparing by (svc?.speech?.preparing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+                val mine = playingId == id
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    if (mine && preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp),
+                        strokeWidth = 2.dp, color = K.AccentText)
+                    else IconAction(if (mine) KIcons.Pause else KIcons.Play, if (mine) "Stop" else "Play", {
+                        val s2 = service() ?: return@IconAction
+                        if (!mine && s2.speech.volumeOff()) android.widget.Toast.makeText(ctx,
+                            "Your media volume is off", android.widget.Toast.LENGTH_SHORT).show()
+                        s2.speech.toggle(s2.scope, id, if (e.ja.isNotEmpty()) listOf(Say(e.ja, false)) else listOf(Say(e.en, true)))
+                    })
+                }
+            }
         }
         HorizontalDivider(Modifier.padding(top = K.s8), color = K.BorderSubtle)
     }

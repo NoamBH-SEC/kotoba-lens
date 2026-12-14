@@ -17,6 +17,7 @@ import com.kotobalens.ble.BleClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -196,6 +197,46 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         stopRequested = true
         runCatching { track?.pause(); track?.flush() }
     }
+
+    // ------------------------------------------------------------ play buttons in the app
+    /** What an app play button is playing right now (its id), or null. */
+    val nowPlaying = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** True while that speech is still being made (before any sound). */
+    val preparing = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private var buttonJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * A play button: the first press plays, a press while it plays stops it, and the next press starts
+     * from the beginning again. Pressing quickly never queues the same speech up several times.
+     */
+    fun toggle(scope: kotlinx.coroutines.CoroutineScope, id: String, says: List<Say>) {
+        val wasThis = nowPlaying.value == id
+        buttonJob?.cancel()
+        stop()
+        nowPlaying.value = null
+        preparing.value = false
+        if (wasThis) return
+        nowPlaying.value = id
+        preparing.value = true
+        buttonJob = scope.launch {
+            try {
+                val parts = ArrayList<Pcm>()
+                for ((i, s) in says.withIndex()) {
+                    val p = synth(s) ?: continue
+                    if (parts.isNotEmpty() && i > 0) parts.add(Codec.silence(p.rate, settings.englishPauseMs))
+                    parts.add(p)
+                }
+                preparing.value = false
+                if (parts.isEmpty()) { AppState.log("No voice available"); return@launch }
+                play(Codec.concat(parts))
+            } finally {
+                if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }
+            }
+        }
+    }
+
+    /** True if the volume this speech plays at is turned all the way down. */
+    fun volumeOff(): Boolean = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     /** Saves speech to a WAV file (for Anki cards). */
     suspend fun toWavFile(text: String, file: File): Boolean {
