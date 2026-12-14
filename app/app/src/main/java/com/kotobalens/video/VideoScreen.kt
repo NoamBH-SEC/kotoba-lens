@@ -298,6 +298,10 @@ fun VideoScreen(onBack: () -> Unit) {
 
         // ---- Settings
         Title("Video settings")
+        VideoSizeChoice(s)
+        SwitchRow("Flip the picture", "If the video (and photos) come out upside down.", s.cameraFlip) {
+            s.cameraFlip = it; service()?.pushClipConfig()
+        }
         Choice("Picture quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) {
             s.videoQuality = it.toInt(); service()?.pushClipConfig()
         }
@@ -364,6 +368,7 @@ private fun LiveScreen(onClose: () -> Unit) {
     val saved by player.saved.collectAsState()
     val s = Settings.get(ctx)
     var upscale by remember { mutableStateOf(s.liveUpscale) }
+    s.changes.collectAsState().value
     LaunchedEffect(upscale) { player.upscale = upscale }
 
     Column(Modifier.fillMaxSize().background(Color.Black)) {
@@ -387,6 +392,13 @@ private fun LiveScreen(onClose: () -> Unit) {
                 }
                 androidx.compose.material3.Switch(checked = upscale, onCheckedChange = { upscale = it; s.liveUpscale = it })
             }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                VideoSizeChoice(s, dark = true)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
+                Text("Flip the picture", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(checked = s.cameraFlip, onCheckedChange = { s.cameraFlip = it; service()?.pushClipConfig() })
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
                 modifier = Modifier.padding(top = K.s12)) {
                 if (!rec) Button(onClick = { player.startRecording() }, enabled = fps > 0) { Text("Record on phone") }
@@ -407,6 +419,29 @@ private fun LiveScreen(onClose: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Video picture size: more pixels or more frames a second. Applies to recording (from the next recording)
+ * and live view (at once). Frame rates are for the OV3660 camera.
+ */
+@Composable
+fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
+    val cam by AppState.clipCamera.collectAsState()
+    val fast5640 = cam == "OV5640"
+    Choice("Picture size", listOf(
+        "0" to (if (fast5640) "1280×720 · ~25 fps" else "960×540 · ~35 fps"),
+        "3" to "1024×768 (4:3) · ~28 fps",
+        "1" to (if (fast5640) "1280×720 · ~25 fps" else "1280×720 · ~17 fps"),
+        "2" to "1920×1080 · ~17 fps",
+    ).distinctBy { it.second }, s.videoRes.toString()) { s.videoRes = it.toInt(); service()?.pushClipConfig() }
+    Text(when (s.videoRes) {
+        0 -> "Smoothest. The full wide view at half the sensor's resolution; the phone makes it 720p."
+        3 -> "A taller view (4:3: more above and below), still fairly smooth."
+        1 -> "Sharper, about half the frame rate: the camera reads its whole area and shrinks it."
+        else -> "Sharpest, about half the frame rate, and big files: a slow card may skip frames (use Smaller files)."
+    } + if (dark) "" else " Live view changes at once; a recording uses the new size from the next one.",
+        style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
 }
 
 private val dateFmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())

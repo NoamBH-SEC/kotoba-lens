@@ -232,7 +232,7 @@ class VideoService : Service() {
             val r = conv.convert(input, tmp, smoothFps) { f, text -> update(text, base + f * (1 - base)) }
             update("Saving to Movies/Kotoba Lens…", 1f)
             val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(if (takenAt > 0) takenAt else input.lastModified()))
-            val name = "KotobaLens_${stamp}_720p" + (if (fg != null) "_60fps" else "") + ".mp4"
+            val name = "KotobaLens_${stamp}_${r.height}p" + (if (fg != null) "_60fps" else "") + ".mp4"
             val uri = toMovies(tmp, name, if (takenAt > 0) takenAt else input.lastModified())
                 ?: throw IllegalStateException("Couldn't save to Movies")
             VideoJobs.remember(this, VideoJobs.Made(name, uri.toString(), System.currentTimeMillis(), r.seconds, r.outFps, fg != null))

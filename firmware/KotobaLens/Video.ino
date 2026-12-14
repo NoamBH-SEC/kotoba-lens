@@ -24,13 +24,16 @@ volatile int vidStreamers = 0;         // live viewers over Wi-Fi
 static uint8_t vidQuality = 12;        // JPEG quality: lower = sharper, bigger files
 static bool vidDim = true;             // keep the frame rate in dim light (shorter exposure)
 static uint16_t vidSegMin = 10;        // start a new file every this many minutes
+// Picture size: 0 fast 960x540 (~35 fps, binned), 1 1280x720 (~17 fps), 2 1920x1080 (~17 fps),
+// 3 1024x768 4:3 (~28 fps, taller view). Frame rates for the OV3660; an OV5640 is faster at 720p.
+static uint8_t vidRes = 0;
 static char pageKey[17] = "";          // password for the clip's video page
 static uint16_t vidW = 960, vidH = 540;
 static char vidSensor[8] = "";
 
 // ---- Capture task and newest frame (for live view and photos)
 static volatile bool vidTaskQuit = false, vidTaskDone = true;
-static const size_t LATEST_MAX = 256 * 1024;
+static const size_t LATEST_MAX = 420 * 1024;   // room for a 1920x1080 JPEG
 static uint8_t *latestBuf = nullptr;
 static size_t latestLen = 0;
 static int64_t latestTs = 0;
@@ -77,6 +80,8 @@ void videoLoadPrefs() {
   vidQuality = prefs.getUChar("vq", vidQuality);
   vidDim = prefs.getBool("vdim", vidDim);
   vidSegMin = prefs.getUShort("vseg", vidSegMin);
+  vidRes = prefs.getUChar("vres", vidRes);
+  if (vidRes > 3) vidRes = 0;
   String k = prefs.getString("pkey", "");
   if (k.length() == 16) strcpy(pageKey, k.c_str()); else videoNewPageKey();
 }
@@ -85,6 +90,8 @@ void videoApplyConfig(const char *js) {
   int q = (int)jsonNum(js, "vq", vidQuality);
   bool dim = jsonBool(js, "vdim", vidDim);
   int seg = (int)jsonNum(js, "vseg", vidSegMin);
+  int res = (int)jsonNum(js, "vres", vidRes);
+  if (res >= 0 && res <= 3 && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
   if (q < 6) q = 6;
   if (q > 30) q = 30;
   if (seg < 1) seg = 1;
@@ -118,7 +125,8 @@ static bool vidCameraInit() {
   c.pin_pwdn = -1; c.pin_reset = -1;
   c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
   c.pixel_format = PIXFORMAT_JPEG;
-  c.frame_size = FRAMESIZE_HD;         // also sizes the frame buffers (about 184 KB each)
+  // Also sizes the frame buffers (width x height / 5 bytes each)
+  c.frame_size = vidRes == 2 ? FRAMESIZE_FHD : (vidRes == 3 ? FRAMESIZE_XGA : FRAMESIZE_HD);
   c.jpeg_quality = vidQuality;
   c.fb_count = 3;                      // a little slack while a frame is being copied
   c.fb_location = CAMERA_FB_IN_PSRAM;
@@ -126,9 +134,10 @@ static bool vidCameraInit() {
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return false;
-  if (CAMERA_UPSIDE_DOWN) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
-  vidW = 1280; vidH = 720;
-  if (s->id.PID == OV3660_PID) {
+  if (camFlip) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  vidW = vidRes == 2 ? 1920 : (vidRes == 3 ? 1024 : 1280);
+  vidH = vidRes == 2 ? 1080 : (vidRes == 3 ? 768 : 720);
+  if (s->id.PID == OV3660_PID && vidRes == 0) {
     strcpy(vidSensor, "OV3660");
     // Binned 960x540 from the sensor's full 16:9 area (the values the driver itself
     // would use for a binned 16:9 size): about 35 frames a second at a 20 MHz clock.
@@ -141,6 +150,8 @@ static bool vidCameraInit() {
       s->set_reg(s, 0x3a14, 0xff, 0x02); s->set_reg(s, 0x3a15, 0xff, 0x90);
       s->set_reg(s, 0x3a0d, 0xff, 0x08); s->set_reg(s, 0x3a0e, 0xff, 0x06);
     }
+  } else if (s->id.PID == OV3660_PID) {
+    strcpy(vidSensor, "OV3660");     // the driver's own sizes: sharper, slower
   } else if (s->id.PID == OV5640_PID) {
     strcpy(vidSensor, "OV5640");     // its 1280x720 mode is already binned: about 25 fps
   } else {
@@ -483,6 +494,12 @@ void videoStopRecording(const char *why) {
     beepKind(err ? 3 : 6);
     sendEvent(EV_VIDEO, err ? 4 : 0);
   }
+}
+
+// The picture size or the flip changed. Live view restarts the camera with it at once (the viewer just
+// sees a short pause); a recording keeps going and the change applies from the next recording.
+void videoCameraChanged() {
+  if (vidRun && !vidRec) vidEngineStop();       // videoLoop starts it again while someone is watching
 }
 
 void videoStopAll() {

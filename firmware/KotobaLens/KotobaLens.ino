@@ -402,6 +402,8 @@ void openPairing() {
 //  Camera, switched off between checks to save power
 // ---------------------------------------------------------------------
 bool camHi = false;                  // started for full-size photos (Wi-Fi mode)
+bool camFlip = CAMERA_UPSIDE_DOWN;   // turn the picture round (app: Flip the picture), kept on the clip
+void videoCameraChanged();           // Video.ino: restart video with new camera settings
 framesize_t camMax = FRAMESIZE_VGA;  // the biggest size this camera gives
 
 bool cameraStart() {
@@ -428,7 +430,7 @@ bool cameraStart() {
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
-  if (s && CAMERA_UPSIDE_DOWN) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  if (s && camFlip) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
   camMax = s ? (framesize_t)s->status.framesize : FRAMESIZE_VGA;
   if (s && wantHi) s->set_framesize(s, FRAMESIZE_VGA);
   camHi = wantHi;
@@ -1031,6 +1033,13 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
+  bool flip = jsonBool(js, "flip", camFlip);
+  if (flip != camFlip) {                       // the picture is upside down: turn it round (photos and video)
+    camFlip = flip;
+    prefs.putBool("flip", flip);
+    if (camOn && !vidRun) cameraStop();        // the next photo starts the camera the new way round
+    videoCameraChanged();
+  }
   videoApplyConfig(js);
   voiceApplyConfig(js);
   bool burst = jsonBool(js, "burst", cfg.burst), sdq = jsonBool(js, "sdQueue", cfg.sdQueue);
@@ -1255,6 +1264,7 @@ void setup() {
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
+  camFlip = prefs.getBool("flip", camFlip);
   videoLoadPrefs();
   voiceLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it

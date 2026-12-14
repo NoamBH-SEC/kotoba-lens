@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * frame instead.
  */
 class VideoConverter(private val frameGen: FrameGen?) {
-    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double)
+    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double, val height: Int)
 
     @Volatile var cancelled = false
 
@@ -33,7 +33,10 @@ class VideoConverter(private val frameGen: FrameGen?) {
     fun convert(input: File, output: File, smoothFps: Int, progress: (Float, String) -> Unit): Result {
         val avi = AviFile.open(input)
         require(avi.realFrames > 1) { "This video has no frames" }
-        val outW = 1280; val outH = 720
+        // 720p for the fast and 720p modes (the 960x540 is scaled up), 1080p for 1080p, 960x720 for 4:3
+        val outH = if (avi.height >= 1000) 1080 else 720
+        val outW = (((if (avi.height > 0) avi.width.toDouble() / avi.height else 16.0 / 9) * outH / 16).roundToInt() * 16)
+            .coerceIn(16, 1920)
         val smooth = smoothFps > 0 && frameGen != null
         val outFps = if (smooth) smoothFps.toDouble() else avi.fps
         val raf = RandomAccessFile(input, "r")
@@ -151,7 +154,7 @@ class VideoConverter(private val frameGen: FrameGen?) {
             venc.signalEndOfInputStream()
             drainVideo(venc, mux, info, true)
             mux.finish()
-            return Result(endTime, real.size, framesOut, madeUp, outFps)
+            return Result(endTime, real.size, framesOut, madeUp, outFps, outH)
         } finally {
             runCatching { gl.release() }
             runCatching { egl.releaseSurface(eglSurface) }

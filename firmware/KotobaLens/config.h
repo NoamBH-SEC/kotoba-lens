@@ -34,7 +34,7 @@
 #define PIN_SD_CS       21
 
 // ---- Camera ---------------------------------------------------------------
-#define CAMERA_UPSIDE_DOWN false
+#define CAMERA_UPSIDE_DOWN false   // only the starting value: the app's "Flip the picture" changes it
 
 // ---- Power saving (explained in the guide) --------------------------------
 #define CPU_MHZ                   80   // 80 saves power; 160 or 240 if anything feels slow
