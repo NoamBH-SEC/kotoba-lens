@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.34
 
 - **"Which time" is now a scroll wheel** like the clock app's (Photos and storage, and History): spin it and it settles on one choice in the middle band, with a light tick for each step. Tap an option to spin straight to it.
 
