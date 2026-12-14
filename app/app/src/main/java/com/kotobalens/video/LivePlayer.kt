@@ -29,6 +29,10 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     val recording = MutableStateFlow(false)
     val recSeconds = MutableStateFlow(0)
     val saved = MutableStateFlow<File?>(null)
+    /** Scale the picture up to the screen (sharp GPU upscaling), or show it at its own size. */
+    @Volatile var upscale = true
+        set(v) { field = v; gl.post { redraw() } }
+    private var shown: Bitmap? = null
 
     private val glThread = HandlerThread("live-gl").apply { start() }
     private val gl = Handler(glThread.looper)
@@ -96,9 +100,19 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
         val bmp = latest.getAndSet(null) ?: return
         e.makeCurrent(s)
         u.upload(bmp)
-        u.draw(viewW, viewH)
+        u.draw(viewW, viewH, upscale = upscale)
         e.swap(s)
         free.add(bmp)
+    }
+
+    /** Draws the last picture again (after the upscale switch changes). */
+    private fun redraw() {
+        val e = egl ?: return
+        val u = up ?: return
+        val s = screen ?: return
+        e.makeCurrent(s)
+        u.draw(viewW, viewH, upscale = upscale)
+        e.swap(s)
     }
 
     // ---- Recording on the phone

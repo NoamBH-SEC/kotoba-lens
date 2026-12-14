@@ -1,0 +1,175 @@
+// =====================================================================
+//  Voice commands, on the clip itself (no phone, no internet)
+//
+//  Say "start video" (or "start recording") and "stop video" (or "stop
+//  recording"). Uses Espressif's MultiNet 7 English command recogniser,
+//  which runs on the ESP32-S3 and needs its model in the flash "model"
+//  partition. That partition comes with the one-time USB install of
+//  firmware-full.bin (guide: Voice commands); without it the clip says so
+//  and everything else works as before.
+//
+//  Listens only while you switch "Voice commands" on in the app. The
+//  setting is kept on the clip, so it keeps listening without the phone.
+//  While on, the clip doesn't go to deep sleep and runs at full speed, so
+//  the battery lasts noticeably less.
+// =====================================================================
+
+volatile bool voiceRun = false;           // the recogniser is loaded and listening
+static bool voiceWanted = false;          // switched on in the app (kept on the clip)
+static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB install, 3 not enough memory
+static volatile bool voiceQuit = false, voiceDone = true;
+static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop)
+static volatile float voiceHeardProb = 0;
+static StreamBufferHandle_t voiceStream = nullptr;   // sound from the video recording, while it has the microphone
+static srmodel_list_t *srModels = nullptr;
+static esp_mn_iface_t *mnIface = nullptr;
+static model_iface_data_t *mnData = nullptr;
+static uint32_t voiceCooldownUntil = 0;
+static float voiceGain = 4.0f;
+
+// Phonemes made with Espressif's alphabet from the CMU dictionary (tool/multinet_g2p.py)
+struct VoiceCommand { int id; const char *words; const char *phonemes; };
+static const VoiceCommand VOICE_COMMANDS[] = {
+  {1, "start video", "STnRT VgDmb"},
+  {1, "start recording", "STnRT RcKeRDgl"},
+  {2, "stop video", "STnP VgDmb"},
+  {2, "stop recording", "STnP RcKeRDgl"},
+};
+static const float VOICE_MIN_PROB = 0.25f;   // MultiNet's own threshold applies first; this filters weak matches
+
+// The video sound task hands its samples here while it owns the microphone.
+void voiceFeed(const int16_t *pcm, size_t samples) {
+  if (voiceRun && voiceStream) xStreamBufferSend(voiceStream, pcm, samples * 2, 0);
+}
+
+// Keeps speech at a steady level for the recogniser (the PDM microphone is quiet). Slow, so a
+// loud moment doesn't make the following quiet words vanish.
+static void voiceLevel(int16_t *s, int n) {
+  int64_t sum = 0;
+  for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
+  float rms = sqrtf((float)sum / n);
+  float loud = rms * voiceGain;
+  if (rms > 60) {                                   // only learn from sound, not silence
+    if (loud > 6000) voiceGain *= 0.9f;
+    else if (loud < 2000) voiceGain *= 1.02f;
+    if (voiceGain < 1) voiceGain = 1;
+    if (voiceGain > 16) voiceGain = 16;
+  }
+  for (int i = 0; i < n; i++) {
+    int32_t v = (int32_t)(s[i] * voiceGain);
+    s[i] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+  }
+}
+
+static void voiceTask(void *) {
+  int chunk = mnIface->get_samp_chunksize(mnData);   // samples per detect() call (32 ms)
+  int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  int have = 0;
+  while (buf && !voiceQuit) {
+    if (recording) { have = 0; vTaskDelay(pdMS_TO_TICKS(30)); continue; }   // you're talking to the phone
+    size_t got;
+    if (vidMicBusy) {
+      got = xStreamBufferReceive(voiceStream, (uint8_t *)(buf + have), (chunk - have) * 2, pdMS_TO_TICKS(100)) / 2;
+    } else {
+      got = mic.readBytes((char *)(buf + have), (chunk - have) * 2) / 2;
+    }
+    have += got;
+    if (have < chunk) continue;
+    have = 0;
+    voiceLevel(buf, chunk);
+    esp_mn_state_t st = mnIface->detect(mnData, buf);
+    if (st == ESP_MN_STATE_DETECTED) {
+      esp_mn_results_t *r = mnIface->get_results(mnData);
+      if (r && r->num > 0 && r->prob[0] >= VOICE_MIN_PROB && (int32_t)(millis() - voiceCooldownUntil) >= 0) {
+        voiceHeardProb = r->prob[0];
+        voiceHeard = r->command_id[0];
+        voiceCooldownUntil = millis() + 2500;      // one command at a time
+      }
+      mnIface->clean(mnData);
+    } else if (st == ESP_MN_STATE_TIMEOUT) {
+      mnIface->clean(mnData);                      // keep listening
+    }
+  }
+  free(buf);
+  voiceDone = true;
+  vTaskDelete(nullptr);
+}
+
+static bool voiceStart() {
+  if (voiceRun) return true;
+  if (!micOk) { voiceState = 0; sendLog("Voice commands need the microphone, which isn't working"); return false; }
+  if (!srModels) srModels = esp_srmodel_init("model");
+  if (!srModels) {
+    voiceState = 2;
+    sendLog("Voice commands need a one-time install over USB (guide: Voice commands)");
+    return false;
+  }
+  char *name = esp_srmodel_filter(srModels, ESP_MN_PREFIX, ESP_MN_ENGLISH);
+  if (!name) { voiceState = 2; sendLog("The voice model is missing: do the one-time USB install again"); return false; }
+  if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 3300000) {
+    voiceState = 3;
+    sendLog("Not enough memory for voice commands right now (stop the video and try again)");
+    return false;
+  }
+  mnIface = esp_mn_handle_from_name(name);
+  mnData = mnIface->create(name, 6000);
+  if (!mnData) { voiceState = 3; sendLog("Voice commands couldn't start (memory)"); return false; }
+  esp_mn_commands_alloc(mnIface, mnData);
+  for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
+  esp_mn_commands_update();
+  if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
+  xStreamBufferReset(voiceStream);
+  micAcquire();
+  voiceGain = 4.0f;
+  voiceQuit = false; voiceDone = false;
+  voiceRun = true;
+  cpuUpdate();
+  xTaskCreatePinnedToCore(voiceTask, "voice", 8192, nullptr, 3, nullptr, 1);
+  voiceState = 1;
+  sendLog("Voice commands on: say \"start video\" or \"stop video\"");
+  return true;
+}
+
+static void voiceStop() {
+  if (!voiceRun) { if (voiceState != 2) voiceState = 0; return; }
+  voiceQuit = true;
+  for (int i = 0; i < 300 && !voiceDone; i++) delay(5);
+  voiceRun = false;
+  micRelease();
+  if (mnData) { esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr; }
+  voiceState = 0;
+  cpuUpdate();
+}
+
+void voiceLoadPrefs() { voiceWanted = prefs.getBool("voice", false); }
+
+void voiceApplyConfig(const char *js) {
+  bool v = jsonBool(js, "voice", voiceWanted);
+  if (v != voiceWanted) { voiceWanted = v; prefs.putBool("voice", v); }
+}
+
+void voiceStatusJson(char *out, size_t n) {
+  snprintf(out, n, ",\"vc\":%u}", voiceState);
+}
+
+void voiceLoop() {
+  static uint32_t lastTry = 0;
+  if (voiceWanted && !voiceRun && voiceState != 2 && !otaActive && millis() - lastTry > 30000) {
+    lastTry = millis();
+    voiceStart();
+    if (secured) sendStatus();
+  }
+  if (!voiceWanted && voiceRun) { voiceStop(); if (secured) sendStatus(); }
+  if (!voiceWanted && voiceState == 2) voiceState = 0;
+  int cmd = voiceHeard;
+  if (!cmd) return;
+  voiceHeard = 0;
+  char msg[60];
+  snprintf(msg, sizeof msg, "Heard \"%s video\" (%.0f%%)", cmd == 1 ? "start" : "stop", voiceHeardProb * 100);
+  sendLog(msg);
+  if (cmd == 1 && !vidRec) videoStartRecording(true);
+  else if (cmd == 2 && vidRec) videoStopRecording("stopped by voice");
+  else beepKind(cmd == 1 ? 5 : 6);                  // already in that state: just confirm
+}
+
+void voiceStopAll() { voiceStop(); }

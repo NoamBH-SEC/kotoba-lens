@@ -1,6 +1,6 @@
 // =====================================================================
-//  Video: records to the microSD card, streams live over Wi-Fi, and serves
-//  a page for downloading the recordings.
+//  Video: records to the microSD card, streams live over Wi-Fi to the app,
+//  and lets the app list, download and delete the recordings.
 //
 //  The OV3660 camera's normal 1280x720 mode reads the whole 1080p area of the
 //  sensor and shrinks it, which limits it to about 17 frames a second. Instead
@@ -41,8 +41,8 @@ static int64_t vidPrevTs = 0;
 static uint32_t vidIdleAt = 0;
 
 // ---- Recording
-static const uint32_t RING_SIZE = 2560 * 1024;
-static const uint32_t IDX_MAX = 60000;   // about 25 minutes of chunks
+static uint32_t RING_SIZE = 2560 * 1024;   // smaller while voice commands hold their 3 MB model
+static const uint32_t IDX_MAX = 40000;   // about 17 minutes of chunks (files roll over before that)
 static const uint32_t WRITE_PIECE = 32768;
 static uint8_t *ring = nullptr, *recIdx = nullptr;
 static volatile uint32_t rHead = 0, rTail = 0;
@@ -269,6 +269,7 @@ static void vidAudioTask(void *) {
   size_t have = 0;
   while (!recAudioQuit) {
     size_t got = mic.readBytes((char *)tmp, sizeof tmp);
+    if (got >= 2) voiceFeed(tmp, got / 2);           // voice commands keep listening during the video
     if (!recVideoStarted || got == 0) continue;   // the sound starts with the first frame
     size_t off = 0;
     while (off < got) {
@@ -372,8 +373,9 @@ static bool vidEngineStart() {
   if (!ringMux) ringMux = xSemaphoreCreateMutex();
   if (!latestBuf) latestBuf = (uint8_t *)ps_malloc(LATEST_MAX);
   if (!latestBuf) return false;
-  setCpuFrequencyMhz(240);
-  if (!vidCameraInit()) { esp_camera_deinit(); setCpuFrequencyMhz(CPU_MHZ); return false; }
+  vidRun = true;                       // (for cpuUpdate; cleared again if the camera fails)
+  cpuUpdate();
+  if (!vidCameraInit()) { esp_camera_deinit(); vidRun = false; cpuUpdate(); return false; }
   latestLen = 0;
   vidFps = 0; vidPrevTs = 0;
   vidTaskQuit = false; vidTaskDone = false;
@@ -390,7 +392,7 @@ static void vidEngineStop() {
   esp_camera_deinit();
   vidRun = false;
   vidFps = 0;
-  setCpuFrequencyMhz(CPU_MHZ);
+  cpuUpdate();
 }
 
 void videoStartRecording(bool fromButton) {
@@ -409,6 +411,7 @@ void videoStartRecording(bool fromButton) {
     sendEvent(EV_VIDEO, 2); beepKind(3);
     return;
   }
+  if (!ring) RING_SIZE = voiceRun ? 1280 * 1024 : 2560 * 1024;
   if (!ring) ring = (uint8_t *)ps_malloc(RING_SIZE);
   if (!recIdx) recIdx = (uint8_t *)ps_malloc(IDX_MAX * 16);
   if (!ring || !recIdx) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); return; }
@@ -438,7 +441,8 @@ void videoStartRecording(bool fromButton) {
   recAudioQuit = false; recAudioDone = true;
   vidRecOpen = true;
   xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1);
-  if (micOk && micBegin()) {
+  if (micOk && micAcquire()) {
+    vidMicBusy = true;
     recAudioDone = false;
     xTaskCreatePinnedToCore(vidAudioTask, "vidsound", 4096, nullptr, 3, nullptr, 0);
   }
@@ -461,11 +465,12 @@ void videoStopRecording(const char *why) {
   xSemaphoreGive(ringMux);
   recAudioQuit = true;
   for (int i = 0; i < 300 && !recAudioDone; i++) delay(5);
-  if (recAudioDone) mic.end();
+  if (recAudioDone && vidMicBusy) { vidMicBusy = false; micRelease(); }
   recWriterQuit = true;
   uint32_t t0 = millis();
   while (!recWriterDone && millis() - t0 < 20000) delay(10);   // the buffer is written out
   vidRec = false;
+  if (!vidRolling) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; }   // memory back (voice commands use it)
   bool err = recWriteError;
   cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
   if (why) {
@@ -513,8 +518,8 @@ void videoLoop() {
   }
   // A new file every few minutes keeps files a handy size (and well under the card's 4 GB limit)
   if (millis() - recStartMs > vidSegMin * 60000UL || idxCount > IDX_MAX - 3000 || recFileBytes > 3600UL * 1048576UL) {
-    videoStopRecording(nullptr);
     vidRolling = true;
+    videoStopRecording(nullptr);
     videoStartRecording(false);
     vidRolling = false;
     return;
@@ -523,10 +528,10 @@ void videoLoop() {
 }
 
 // ---------------------------------------------------------------------
-//  Web page and live view (only while the clip is on Wi-Fi)
-//    port 81: the page, the file list, downloads, delete
+//  Over Wi-Fi, for the app only (no browser page)
+//    port 81: the file list, downloads, delete
 //    port 82: live video (MJPEG) and single snapshots
-//  Every request needs ?k=<page key>; the app shows the link.
+//  Every request needs ?k=<key>, a password the clip sends the app over encrypted Bluetooth.
 // ---------------------------------------------------------------------
 static httpd_handle_t httpFiles = nullptr, httpLive = nullptr;
 
@@ -540,7 +545,7 @@ static bool keyOk(httpd_req_t *r) {
 static esp_err_t deny(httpd_req_t *r) {
   httpd_resp_set_status(r, "403 Forbidden");
   httpd_resp_set_type(r, "text/plain");
-  return httpd_resp_sendstr(r, "Open this page from the Kotoba Lens app (Video, Open the clip's page).");
+  return httpd_resp_sendstr(r, "no");
 }
 
 static bool goodName(const char *n) {
@@ -548,14 +553,6 @@ static bool goodName(const char *n) {
   if (len < 5 || len > 30 || strcmp(n + len - 4, ".avi")) return false;
   for (size_t i = 0; i < len; i++) if (!(isalnum((int)n[i]) || n[i] == '_' || n[i] == '.' || n[i] == '-')) return false;
   return n[0] != '.';
-}
-
-// The page itself is in videopage.h (PAGE)
-
-static esp_err_t hPage(httpd_req_t *r) {
-  if (!keyOk(r)) return deny(r);
-  httpd_resp_set_type(r, "text/html");
-  return httpd_resp_send(r, PAGE, sizeof(PAGE) - 1);
 }
 
 static esp_err_t hList(httpd_req_t *r) {
@@ -722,7 +719,7 @@ void videoServersStart() {
     c.send_wait_timeout = 15;
     if (httpd_start(&httpFiles, &c) == ESP_OK) {
       httpd_uri_t u[] = {
-        {"/", HTTP_GET, hPage, nullptr}, {"/api/list", HTTP_GET, hList, nullptr},
+        {"/api/list", HTTP_GET, hList, nullptr},
         {"/v/*", HTTP_GET, hDownload, nullptr}, {"/del", HTTP_POST, hDelete, nullptr},
       };
       for (auto &x : u) httpd_register_uri_handler(httpFiles, &x);

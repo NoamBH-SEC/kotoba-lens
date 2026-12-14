@@ -40,6 +40,7 @@ fun ClipScreen() {
     if (Nav.clipView.value == "video") { com.kotobalens.video.VideoScreen(onBack = { Nav.clipView.value = "main" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
+    s.changes.collectAsState().value          // redraw when a setting changes
     val conn by AppState.conn.collectAsState()
     val fw by AppState.clipFirmware.collectAsState()
     val battery by AppState.battery.collectAsState()
@@ -98,6 +99,10 @@ fun ClipScreen() {
             if (!ready) OutlinedButton(onClick = { service()?.reconnect() }) { Text("Reconnect") }
         }
         if (sdMsg.isNotEmpty() && sdMsg != "Checking…") Hint(sdMsg, Modifier.padding(top = K.s4))
+
+        SwitchRow("Clip Wi-Fi", if (s.clipWifi) "The clip joins Wi-Fi when it's useful: Wi-Fi photos at home, and the " +
+            "Video screen (home Wi-Fi or your hotspot)." else "Off: the clip never joins Wi-Fi. Everything goes over Bluetooth.",
+            s.clipWifi) { s.clipWifi = it; service()?.wifi?.settingsChanged() }
 
         // ---- Video
         Title("Video")

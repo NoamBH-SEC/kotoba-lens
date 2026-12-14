@@ -51,6 +51,28 @@ jobs:
           cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
           (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)
 
+      # Voice commands: Espressif's MultiNet 7 English model goes into the "model" flash partition
+      # (partitions.csv, at 0x4D0000) of the full install image. The model version matches the
+      # speech library inside the ESP32 board support.
+      - name: Add the voice command model to the full install image
+        run: |
+          S=$(ls -d ~/.arduino15/packages/esp32/tools/esp32s3-libs/*/ | head -1)
+          V=$(grep -i "esp-sr" "$S/versions.txt" | head -1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40}" | head -1 || true)
+          echo "esp-sr in the board support: '$V'"
+          git clone -q --filter=blob:none --sparse https://github.com/espressif/esp-sr.git /tmp/esp-sr
+          cd /tmp/esp-sr
+          if [ -n "$V" ]; then git checkout -q "v$V" 2>/dev/null || git checkout -q "$V" 2>/dev/null || echo "using esp-sr master"; fi
+          git sparse-checkout set --no-cone '/model/multinet_model/mn7_en/' '/model/pack_model.py'
+          mkdir -p /tmp/srm/mn7_en
+          cp model/multinet_model/mn7_en/* /tmp/srm/mn7_en/
+          python3 model/pack_model.py -m /tmp/srm -o srmodels.bin
+          cd -
+          M=/tmp/srm/srmodels.bin
+          ls -la $M
+          [ $(stat -c%s $M) -le $((0x320000)) ] || { echo "model too big for its partition"; exit 1; }
+          dd if=$M of=out/firmware-full.bin bs=1 seek=$((0x4D0000)) conv=notrunc status=none
+          ls -la out/firmware-full.bin
+
       # ---------------------------------------------------------------- phone app
       - uses: actions/setup-java@v4
         with:

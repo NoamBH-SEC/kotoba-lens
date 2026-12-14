@@ -131,7 +131,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (!b.ready) return
         val photos = s.wifiPhotos && s.homeSsid.isNotBlank() && onHomeWifi()
         val video = videoWanted && (s.homeSsid.isNotBlank() && onHomeWifi() || s.hotspotSsid.isNotBlank())
-        val wanted = (photos || video) && System.currentTimeMillis() >= retryAfter
+        val wanted = s.clipWifi && (photos || video) && System.currentTimeMillis() >= retryAfter
         if (wanted) sendCredentials()
         if (wanted == sentWanted) return
         if (wanted) sendCredentials()

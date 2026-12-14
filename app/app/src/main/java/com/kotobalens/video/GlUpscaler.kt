@@ -123,12 +123,14 @@ class GlUpscaler {
      * Draws the uploaded picture into the current surface (outW x outH), fitted inside with black bars
      * if the shapes differ. sharp: 0 = none, about 0.35 = the default.
      */
-    fun draw(outW: Int, outH: Int, sharp: Float = 0.35f) {
+    fun draw(outW: Int, outH: Int, sharp: Float = 0.35f, upscale: Boolean = true) {
         if (texW == 0) return
         GLES30.glViewport(0, 0, outW, outH)
         GLES30.glClearColor(0f, 0f, 0f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        val scale = minOf(outW.toFloat() / texW, outH.toFloat() / texH)
+        // upscale off: never bigger than the picture's own pixels (1 picture pixel = 1 screen pixel)
+        val fit = minOf(outW.toFloat() / texW, outH.toFloat() / texH)
+        val scale = if (upscale) fit else minOf(fit, 1f)
         val w = (texW * scale).toInt(); val h = (texH * scale).toInt()
         GLES30.glViewport((outW - w) / 2, (outH - h) / 2, w, h)
         GLES30.glUseProgram(program)

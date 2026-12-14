@@ -188,7 +188,8 @@ class VideoService : Service() {
         is VideoJobs.Job.FromClip -> {
             val f = download(job.item)
             val r = convert(f, job.smoothFps, job.item.takenAt)
-            if (!Settings.get(this).videoKeepAvi) f.delete()
+            // The AVI goes only if the clip still has its own copy, or you chose not to keep it
+            if (!Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
             r
         }
         is VideoJobs.Job.Convert -> convert(job.file, job.smoothFps, job.takenAt)
@@ -206,6 +207,15 @@ class VideoService : Service() {
                 "(${"%.1f".format(speed)} MB/s)", frac * 0.5f)
         }
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
+        val s = Settings.get(this)
+        s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
+        // Only once the whole file is here and its length matches the clip's
+        if (s.videoDeleteAfter && dest.length() == item.bytes) {
+            val gone = ClipVideos.delete(this, item.name)
+            AppState.log(if (gone) "Deleted ${item.name} from the clip's card (it's on the phone now)"
+                else "Couldn't delete ${item.name} from the clip; delete it in Video later")
+        }
+        VideoJobs.changed.value++
         return dest
     }
 

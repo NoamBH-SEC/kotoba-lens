@@ -21,8 +21,6 @@ object ClipVideos {
     private fun key() = AppState.clipPageKey.value
     fun ready() = AppState.clipWifi.value == "ready" && ip().isNotEmpty() && key().isNotEmpty()
 
-    /** The clip's page, for a browser on any device on the same network. */
-    fun pageUrl() = "http://${ip()}:81/?k=${key()}"
     fun streamPath() = "/stream?k=${key()}"
 
     fun list(ctx: Context): Listing {

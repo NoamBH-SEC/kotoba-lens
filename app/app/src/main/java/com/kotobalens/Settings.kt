@@ -112,8 +112,15 @@ class Settings private constructor(ctx: Context) {
     var videoDim: Boolean get() = b("videoDim", true); set(v) = edit { putBoolean("videoDim", v) }
     /** A new file on the clip every this many minutes. */
     var videoSegMin: Int get() = i("videoSegMin", 10); set(v) = edit { putInt("videoSegMin", v.coerceIn(1, 20)) }
-    /** 0 = keep the clip's frame rate, 60 = smooth to 60 fps with AI frames. */
-    var videoSmooth: Int get() = i("videoSmooth", 0); set(v) = edit { putInt("videoSmooth", v) }
+    /** Delete a video from the clip's card once it's safely on the phone. */
+    var videoDeleteAfter: Boolean get() = b("videoDeleteAfter", false); set(v) = edit { putBoolean("videoDeleteAfter", v) }
+    /** Names of clip videos already downloaded to the phone. */
+    var videoDownloaded: Set<String> get() = p.getStringSet("videoDownloaded", emptySet()) ?: emptySet()
+        set(v) = edit { putStringSet("videoDownloaded", v.toSet()) }
+    /** Live view: scale the picture up to fill the screen (off: shown at its own size, pixel for pixel). */
+    var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
+    /** Let the clip join Wi-Fi at all (video list, downloads, live view, Wi-Fi photos). */
+    var clipWifi: Boolean get() = b("clipWifi", true); set(v) = edit { putBoolean("clipWifi", v) }
     /** Keep the clip's original AVI on the phone after making the MP4. */
     var videoKeepAvi: Boolean get() = b("videoKeepAvi", false); set(v) = edit { putBoolean("videoKeepAvi", v) }
     /** The phone's hotspot, so the clip can stream away from home. */

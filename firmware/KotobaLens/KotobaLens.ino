@@ -15,12 +15,15 @@
 //
 //    4 presses  = start / stop recording video to the microSD card
 //
+//  Voice commands (switched on in the app): say "start video" / "stop video".
+//  Recognised on the clip itself (Voice.ino).
+//
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full
 //  size; the phone switches it on and off. Bluetooth is still used for the rest.
 //
 //  Video (needs a microSD card): 960x540 at about 35 frames a second with sound,
-//  saved as AVI files. The phone turns them into 720p MP4s. Over Wi-Fi the clip
-//  also streams live video and serves a page for downloading the recordings.
+//  saved as AVI files. The phone turns them into 720p MP4s. Over Wi-Fi the app
+//  can watch live and download the recordings.
 //
 //  Hardware settings: config.h. Everything else: the phone app.
 //  Libraries: NimBLE-Arduino (by h2zero), version 2.
@@ -44,13 +47,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
 #include "esp_http_server.h"
 
 #include "config.h"
 #include "protocol.h"
 #include "helpers.h"
 #include "avi.h"
-#include "videopage.h"
+#include "esp_mn_iface.h"
+#include "esp_mn_models.h"
+#include "esp_mn_speech_commands.h"
+#include "model_path.h"
 
 #ifndef FW_VERSION
 #define FW_VERSION "2.0.0"   // the GitHub build replaces this with 2.0.<build number>
@@ -172,6 +179,19 @@ void videoStatusJson(char *out, size_t n);
 void videoLoadPrefs();
 void videoApplyConfig(const char *js);
 void videoNewPageKey();
+
+// Voice commands (Voice.ino)
+extern volatile bool voiceRun;
+void voiceLoop();
+void voiceLoadPrefs();
+void voiceApplyConfig(const char *js);
+void voiceStatusJson(char *out, size_t n);
+void voiceFeed(const int16_t *pcm, size_t samples);
+void voiceStopAll();
+volatile bool vidMicBusy = false;   // the video's sound task is reading the microphone (voice listens through it)
+
+// Full speed while video or voice commands run, otherwise the power-saving speed in config.h
+void cpuUpdate() { setCpuFrequencyMhz((vidRun || voiceRun) ? 240 : CPU_MHZ); }
 const char *wifiStateText() {
   switch (wifiState) {
     case WS_CONNECTING: return "connecting";
@@ -259,6 +279,9 @@ void sendStatus() {
   size_t used = strlen(js) - 1;                // drop the closing brace and add the video fields
   js[used] = 0;
   videoStatusJson(js + used, sizeof(js) - used);
+  used = strlen(js) - 1;
+  js[used] = 0;
+  voiceStatusJson(js + used, sizeof(js) - used);
   uint8_t buf[710];
   size_t n = strlen(js);
   buf[0] = MSG_STATUS;
@@ -792,10 +815,21 @@ bool micBegin() {
   return mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
+// The microphone is shared by talking, video sound and voice commands: on while anyone needs it.
+static int micUsers = 0;
+bool micAcquire() {
+  if (micUsers == 0 && !micBegin()) return false;
+  micUsers++;
+  return true;
+}
+void micRelease() {
+  if (micUsers > 0 && --micUsers == 0) mic.end();
+}
+
 void startRecording(uint16_t maxMs, uint8_t purpose) {
   if (!micOk || !micBuf || recording) return;
   if (vidRec) { sendLog("The microphone is recording video sound: stop the video to talk"); beepKind(3); return; }
-  if (!micBegin()) { sendLog("Microphone failed to start"); return; }
+  if (!micAcquire()) { sendLog("Microphone failed to start"); return; }
   int16_t junk[400];                           // the first ~25 ms are noise
   mic.readBytes((char *)junk, sizeof(junk));
   micLen = 0;
@@ -810,7 +844,7 @@ void stopRecording() {
   if (!recording) return;
   recording = false;
   led(false);
-  mic.end();                                   // the microphone is off unless recording
+  micRelease();                                // the microphone is off unless someone needs it
   sendEvent(EV_TALK_END, recordPurpose);
   uint8_t extra[4];
   put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = recordPurpose;
@@ -996,6 +1030,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
   videoApplyConfig(js);
+  voiceApplyConfig(js);
   bool burst = jsonBool(js, "burst", cfg.burst), sdq = jsonBool(js, "sdQueue", cfg.sdQueue);
   uint16_t away = (uint16_t)jsonNum(js, "awayMin", cfg.awayMin);
   if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
@@ -1071,8 +1106,10 @@ void handleCommand(const uint8_t *d, size_t n) {
         otaReset();
         otaSize = get32(d + 1);
         memcpy(otaSha, d + 5, 32);
-        if (otaSize == 0 || otaSize > 0x300000) { sendOtaAck(0, OTA_TOO_BIG); break; }
-        videoStopAll();                          // frees the video memory for the update
+        const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+        if (otaSize == 0 || !next || otaSize > next->size) { sendOtaAck(0, OTA_TOO_BIG); break; }
+        videoStopAll();                          // frees the video and voice memory for the update
+        voiceStopAll();
         otaBuf = (uint8_t *)ps_malloc(otaSize);
         if (!otaBuf) { sendOtaAck(0, OTA_TOO_BIG); break; }
         otaActive = true;
@@ -1209,6 +1246,7 @@ void setup() {
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
   videoLoadPrefs();
+  voiceLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it
   if (dividerFitted) {
     analogReadResolution(12);
@@ -1256,6 +1294,7 @@ void loop() {
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }
   videoLoop();
+  voiceLoop();
   autoCheck();
   sdSendOne();
 
@@ -1282,7 +1321,7 @@ void loop() {
   // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
   uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
                       ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
-  if (!connected && !otaActive && !vidRun && (int32_t)(millis() - pairingUntil) >= 0 &&
+  if (!connected && !otaActive && !vidRun && !voiceRun && (int32_t)(millis() - pairingUntil) >= 0 &&
       millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 
