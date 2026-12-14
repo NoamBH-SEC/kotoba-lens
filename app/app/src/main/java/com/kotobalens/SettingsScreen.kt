@@ -121,7 +121,7 @@ private val GROUPS = listOf(
         Page("anki", "Anki", "deck note type flashcards kaishi ankidroid") { s -> s.ankiDeck },
     )),
     Group("", listOf(
-        Page("about", "About and updates", "version github repository token update app") { _ -> "App updates and where they come from" },
+        Page("about", "About and updates", "version github repository token update app firmware clip") { _ -> "App updates and where they come from" },
         Page("advanced", "Advanced", "models safety limit reset activity log debug") { _ -> "Model lists, safety limit, activity log" },
     )),
 )
@@ -380,40 +380,8 @@ private fun SettingsPage(id: String, s: Settings) {
 @Composable
 private fun AboutPage(s: Settings) {
     s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val progress by AppState.update.collectAsState()
-    var release by remember { mutableStateOf<Updater.Release?>(null) }
-    val appVersion = remember {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
-    }
-    Row(Modifier.padding(vertical = K.s8)) {
-        Text("App version", style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.weight(1f))
-        Text(appVersion, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-        OutlinedButton(onClick = {
-            val svc = service() ?: return@OutlinedButton
-            AppState.update.value = "Checking…"
-            scope.launch {
-                svc.updater.latest().onSuccess { release = it; AppState.update.value = "" }
-                    .onFailure { AppState.update.value = it.message ?: "Couldn't check" }
-            }
-        }, loading = progress == "Checking…") { Text("Check for app updates") }
-        release?.let { r ->
-            val newer = Updater.newer(r.version, appVersion)
-            if (newer) Button(onClick = {
-                val svc = service() ?: return@Button
-                svc.scope.launch { AppState.update.value = svc.updater.updateApp(r) { AppState.update.value = it } }
-            }) { Text("Install ${r.version}") }
-        }
-    }
-    release?.let { r ->
-        if (!Updater.newer(r.version, appVersion)) Hint("You have the newest app (${r.version}).", Modifier.padding(top = K.s8))
-        else if (r.notes.isNotBlank()) Hint("What's new:\n" + r.notes.take(600), Modifier.padding(top = K.s8))
-    }
-    if (progress.isNotEmpty() && progress != "Checking…") Hint(progress, Modifier.padding(top = K.s8))
-    Hint("The clip's firmware is updated from the Clip tab.", Modifier.padding(top = K.s12))
+    UpdatesSection()
+    Hint("Earlier versions of the clip's firmware are on the Clip tab.", Modifier.padding(top = K.s12))
     Sub("Where updates come from")
     TextSetting("GitHub repository", s.githubRepo, "Like yourname/kotoba-lens") { s.githubRepo = it }
     TextSetting("GitHub token (only for a private repository)", s.githubToken, secret = true) { s.githubToken = it }

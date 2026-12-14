@@ -52,7 +52,6 @@ fun ClipScreen() {
     val wifiState by AppState.clipWifi.collectAsState()
     val ip by AppState.clipIp.collectAsState()
     val progress by AppState.update.collectAsState()
-    var release by remember { mutableStateOf<Updater.Release?>(null) }
     var older by remember { mutableStateOf<List<Updater.Release>>(emptyList()) }
     var sdMsg by remember { mutableStateOf("") }
     var confirmForget by remember { mutableStateOf(false) }
@@ -123,36 +122,9 @@ fun ClipScreen() {
         }
         Hint("Clip settings (camera, away mode, Wi-Fi, parts) are in Settings → The clip.", Modifier.padding(top = K.s8))
 
-        // ---- Firmware
-        Title("Firmware")
-        Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-            OutlinedButton(onClick = {
-                val svc = service() ?: return@OutlinedButton
-                AppState.update.value = "Checking…"
-                scope.launch {
-                    svc.updater.latest().onSuccess { release = it; AppState.update.value = "" }
-                        .onFailure { AppState.update.value = it.message ?: "Couldn't check" }
-                }
-            }, loading = progress == "Checking…") { Text("Check for updates") }
-            release?.let { r ->
-                val clipOld = fw.isEmpty() || Updater.newer(r.version, fw)
-                if (clipOld) Button(onClick = {
-                    val svc = service() ?: return@Button
-                    val b = svc.ble ?: return@Button
-                    svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
-                }, enabled = ready) { Text("Install ${r.version}") }
-            }
-        }
-        release?.let { r ->
-            if (fw.isNotEmpty() && !Updater.newer(r.version, fw)) Hint("The clip has the newest firmware.", Modifier.padding(top = K.s8))
-            else {
-                if (r.notes.isNotBlank()) Hint("What's new:\n" + r.notes.take(600), Modifier.padding(top = K.s8))
-                Hint("Keep the clip charged and near the phone; it takes about a minute.", Modifier.padding(top = K.s4))
-            }
-        }
-        if (progress.isNotEmpty() && progress != "Checking…") Text(progress, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(vertical = K.s8))
-        Hint("App updates are in Settings → About and updates.", Modifier.padding(top = K.s8))
+        // ---- Updates (the app and the clip together; also in Settings -> About and updates)
+        Title("Updates")
+        UpdatesSection()
 
         Title("Earlier firmware")
         Hint("Every build is kept on GitHub. If a new firmware doesn't behave as expected, put an earlier one back.")

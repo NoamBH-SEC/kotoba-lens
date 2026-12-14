@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Updates in one place:** the Clip tab and Settings → About and updates each show the app and the clip's firmware together, with one Check for updates and an Install button for each. A check in one place shows in the other.
+
 ## 2.0.50
 
 - **Flip the picture** (Settings → Camera, the Video screen, and live view): for a camera board that sits the other way up. Turns photos and video round on the clip; kept on the clip.

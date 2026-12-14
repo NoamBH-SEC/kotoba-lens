@@ -112,7 +112,7 @@ private val TIPS = listOf(
         "Daily recap: a short review of the day's best words, which also makes flashcards."), "Learn", { Nav.go(2) }),
     Tip("The Clip tab", listOf(
         "Everything about the device: battery, microSD card, Wi-Fi photos, speaker and microphone, firmware.",
-        "Check for updates installs new firmware over Bluetooth in about a minute. If a new version misbehaves, " +
+        "Updates shows the app and the clip together: Check for updates, then Install for either (the clip takes about a minute over Bluetooth). If a new version misbehaves, " +
             "Show earlier versions puts an older one back. Forget this clip is at the bottom, for pairing a new one."),
         "Clip tab", { Nav.go(3) }),
     Tip("Away from your phone", listOf(
@@ -142,7 +142,7 @@ private val TIPS = listOf(
     Tip("Looks, battery and updates", listOf(
         "Appearance: dark (the default), light, or the same as your phone.",
         "Battery and screen: allow background use so Samsung doesn't stop the app in your pocket.",
-        "About and updates: install new versions of the app. Every version is kept, so you can always go back."),
+        "About and updates: the same app and clip updates as the Clip tab. Every version is kept, so you can always go back."),
         "Appearance", { Nav.go(4, "appearance") }),
     Tip("You're ready", listOf(
         "Two habits help: press the clip whenever you're curious about something, and press it 3 times to say " +
