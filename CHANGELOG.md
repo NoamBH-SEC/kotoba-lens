@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.48
 
 - New voice command **"Kotoba start capturing Japanese"**: the same as Home → Start capturing, and it switches to Japanese mode. It needs the phone connected (the phone makes the sentences); without it the clip gives the error beep.
 
