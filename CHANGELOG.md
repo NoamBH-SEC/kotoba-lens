@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.74
 
 - **Crash reports include the call chain** (the addresses of the functions that led to the crash), and each release now carries firmware.elf, so a crash can be traced to the exact function. For the voice commands crash: it happens inside Espressif's speech library while creating the engine (in a text-length function, strlen), so the chain is needed to see why.
 
