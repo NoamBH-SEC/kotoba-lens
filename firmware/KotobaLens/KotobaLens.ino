@@ -15,7 +15,8 @@
 //
 //    4 presses  = start / stop recording video to the microSD card
 //
-//  Voice commands (switched on in the app): say "start video" / "stop video".
+//  Voice commands (switched on in the app): say "Kotoba start recording" /
+//  "Kotoba stop recording".
 //  Recognised on the clip itself (Voice.ino).
 //
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full

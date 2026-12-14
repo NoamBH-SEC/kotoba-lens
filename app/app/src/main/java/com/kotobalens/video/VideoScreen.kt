@@ -160,9 +160,9 @@ fun VideoScreen(onBack: () -> Unit) {
 
         // ---- Voice
         Title("Voice commands")
-        SwitchRow("Listen for \"start video\" and \"stop video\"", when {
-            !s.voiceCommands -> "Off. When on, the clip itself recognises the words (no phone or internet needed), " +
-                "and keeps listening after the phone leaves. \"Start recording\" and \"stop recording\" work too."
+        SwitchRow("Listen for \"Kotoba start recording\" and \"Kotoba stop recording\"", when {
+            !s.voiceCommands -> "Off. When on, the clip itself recognises these two phrases (no phone or internet " +
+                "needed) and keeps listening after the phone leaves. Only the full phrases work."
             voice == 1 -> "Listening. The clip stays awake at full speed while this is on, so the battery runs down " +
                 "noticeably faster."
             voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +

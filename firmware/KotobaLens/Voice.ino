@@ -1,8 +1,8 @@
 // =====================================================================
 //  Voice commands, on the clip itself (no phone, no internet)
 //
-//  Say "start video" (or "start recording") and "stop video" (or "stop
-//  recording"). Uses Espressif's MultiNet 7 English command recogniser,
+//  Say "Kotoba start recording" and "Kotoba stop recording" (only these:
+//  the name in front keeps everyday talk from setting it off). Uses Espressif's MultiNet 7 English command recogniser,
 //  which runs on the ESP32-S3 and needs its model in the flash "model"
 //  partition. That partition comes with the one-time USB install of
 //  firmware-full.bin (guide: Voice commands); without it the clip says so
@@ -27,13 +27,15 @@ static model_iface_data_t *mnData = nullptr;
 static uint32_t voiceCooldownUntil = 0;
 static float voiceGain = 4.0f;
 
-// Phonemes made with Espressif's alphabet from the CMU dictionary (tool/multinet_g2p.py)
+// Phonemes in Espressif's alphabet (tool/multinet_g2p.py), from the CMU dictionary. "Kotoba" isn't in
+// it, so it's spelled out both ways people say it: ko-TO-buh (K OW0 T OW1 B AH0) and ko-TO-bah (.. AA1).
+// Each command is the same phrase with either ending of "Kotoba", so both count as one command.
 struct VoiceCommand { int id; const char *words; const char *phonemes; };
 static const VoiceCommand VOICE_COMMANDS[] = {
-  {1, "start video", "STnRT VgDmb"},
-  {1, "start recording", "STnRT RcKeRDgl"},
-  {2, "stop video", "STnP VgDmb"},
-  {2, "stop recording", "STnP RcKeRDgl"},
+  {1, "kotoba start recording", "KbTbBc STnRT RcKeRDgl"},
+  {1, "kotoba start recording", "KbTbBn STnRT RcKeRDgl"},
+  {2, "kotoba stop recording", "KbTbBc STnP RcKeRDgl"},
+  {2, "kotoba stop recording", "KbTbBn STnP RcKeRDgl"},
 };
 static const float VOICE_MIN_PROB = 0.25f;   // MultiNet's own threshold applies first; this filters weak matches
 
@@ -126,7 +128,7 @@ static bool voiceStart() {
   cpuUpdate();
   xTaskCreatePinnedToCore(voiceTask, "voice", 8192, nullptr, 3, nullptr, 1);
   voiceState = 1;
-  sendLog("Voice commands on: say \"start video\" or \"stop video\"");
+  sendLog("Voice commands on: say \"Kotoba start recording\" or \"Kotoba stop recording\"");
   return true;
 }
 
@@ -165,7 +167,7 @@ void voiceLoop() {
   if (!cmd) return;
   voiceHeard = 0;
   char msg[60];
-  snprintf(msg, sizeof msg, "Heard \"%s video\" (%.0f%%)", cmd == 1 ? "start" : "stop", voiceHeardProb * 100);
+  snprintf(msg, sizeof msg, "Heard \"Kotoba %s recording\" (%.0f%%)", cmd == 1 ? "start" : "stop", voiceHeardProb * 100);
   sendLog(msg);
   if (cmd == 1 && !vidRec) videoStartRecording(true);
   else if (cmd == 2 && vidRec) videoStopRecording("stopped by voice");
