@@ -102,7 +102,7 @@ fun ClipScreen() {
 
         SwitchRow("Clip Wi-Fi", if (s.clipWifi) "The clip joins Wi-Fi when it's useful: Wi-Fi photos at home, and the " +
             "Video screen (home Wi-Fi or your hotspot)." else "Off: the clip never joins Wi-Fi. Everything goes over Bluetooth.",
-            s.clipWifi) { s.clipWifi = it; service()?.wifi?.settingsChanged() }
+            s.clipWifi) { s.clipWifi = it; if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged() }
 
         // ---- Video
         Title("Video")

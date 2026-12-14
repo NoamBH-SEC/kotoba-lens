@@ -149,7 +149,7 @@ class NarratorService : Service(), BleClient.Listener {
         // Send changed settings to the clip
         scope.launch {
             settings.changes.drop(1).collectLatest {
-                delay(800)
+                delay(2000)            // waits until you've stopped typing (Wi-Fi names and passwords)
                 sendConfig()
                 wifi.settingsChanged()
             }

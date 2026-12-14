@@ -36,7 +36,20 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private var verifiedToken = ""
     /** The Video screen is open (or live view is on): keep the clip on Wi-Fi, at home or on the phone's hotspot. */
     @Volatile var videoWanted = false
-        set(v) { if (field != v) { field = v; retryAfter = 0; scope.launch { sendCredentials(); evaluate() } } }
+        set(v) { if (field != v) { field = v; if (v) retryNow() else scope.launch { evaluate() } } }
+
+    /** Forget earlier failures and try Wi-Fi again now (opening the Video screen, the switch, "Try again"). */
+    fun retryNow() {
+        retryAfter = 0
+        sentWanted = null
+        sentCreds = ""
+        verifiedToken = ""
+        AppState.clipWifi.value = "off"
+        scope.launch { sendCredentials(); evaluate() }
+    }
+
+    /** After a failure, how long before trying by itself again: short while you're on the Video screen. */
+    private fun backoff() = if (videoWanted) 2 * 60_000L else 30 * 60_000L
 
     fun start() {
         scope.launch {
@@ -66,8 +79,13 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         AppState.clipIp.value = ""
     }
 
+    /**
+     * A setting changed. Network names and passwords are only sent once you've stopped typing for a moment
+     * (this is called after a short pause), and a new name or password is tried straight away.
+     */
     fun settingsChanged() {
-        if (!s.wifiPhotos) retryAfter = 0
+        val creds = network()?.let { it.first + "\u0000" + it.second } ?: ""
+        if (creds != sentCreds || !s.wifiPhotos) { retryAfter = 0; sentWanted = null }
         scope.launch { sendCredentials(); evaluate() }
     }
 
@@ -80,7 +98,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         AppState.clipIp.value = ip
         if (AppState.clipWifi.value != "unreachable" || state != "off") AppState.clipWifi.value = state
         when (state) {
-            "failed" -> { retryAfter = System.currentTimeMillis() + 30 * 60_000L; sentWanted = null }
+            "failed" -> { retryAfter = System.currentTimeMillis() + backoff(); sentWanted = null }
             "ready" -> if (token.isNotEmpty() && token != verifiedToken) scope.launch { verify() }
         }
     }
@@ -93,9 +111,9 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
             verifiedToken = t
             AppState.log("Wi-Fi photos on (clip at $ip)")
         } else {
-            AppState.log("The phone can't reach the clip over Wi-Fi (some routers keep devices apart, or a " +
-                "guest network). Photos keep going over Bluetooth; trying again in 30 minutes.")
-            retryAfter = System.currentTimeMillis() + 30 * 60_000L
+            AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\" (some routers " +
+                "keep devices apart, a guest network, or a VPN on the phone). Photos keep going over Bluetooth.")
+            retryAfter = System.currentTimeMillis() + backoff()
             ble()?.command(Protocol.CMD_WIFI, 0)
             sentWanted = false
             AppState.clipWifi.value = "unreachable"
@@ -118,6 +136,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (!b.ready) return
         val (name, password) = network() ?: return
         val key = name + "\u0000" + password
+        AppState.clipWifiNetwork.value = name
         if (key == sentCreds) return
         val ssid = name.toByteArray()
         val pass = password.toByteArray()

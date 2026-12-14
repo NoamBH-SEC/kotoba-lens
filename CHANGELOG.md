@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Fixed: the clip couldn't join the phone's hotspot (or a newly typed Wi-Fi).** The name and password were sent to the clip after every letter typed, so it tried half-typed networks, failed, and then waited 30 minutes. Now they're sent once you stop typing, and a new name or password is tried straight away.
+- Clip Wi-Fi shows which network the clip is joining, and says what to check when it fails. **Try again now** retries at once; on the Video screen it also retries by itself after 2 minutes instead of 30.
+- An old "the phone can't reach the clip" message no longer stays on screen.
+
 ## 2.0.37
 
 - **Assistant mode is now a general smart-glasses assistant**, separate from Japanese practice. It tells you what things are, reads and translates text (every language treated the same), answers questions in the language you speak, and remembers what you tell it, all in plain English. No Japanese sentences, readings, flashcards, quiz or conversation practice, and Japanese only comes up when it's in front of you or you ask. Its prompts were rewritten from scratch (no more "Japanese learner").

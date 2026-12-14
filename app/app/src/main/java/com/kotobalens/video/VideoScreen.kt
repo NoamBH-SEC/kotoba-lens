@@ -128,10 +128,14 @@ fun VideoScreen(onBack: () -> Unit) {
         Text("Video", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
         Hint("The clip films 960×540 at about 35 frames a second with sound (its sensor's fast mode, full wide view). " +
             "The phone turns that into a sharp 720p MP4, and can smooth it to 60 fps with AI frames.")
-        SwitchRow("Clip Wi-Fi", if (s.clipWifi) wifiLine(wifi, ip, s) else "Off: the clip stays off Wi-Fi (saves battery). " +
+        val joining by AppState.clipWifiNetwork.collectAsState()
+        SwitchRow("Clip Wi-Fi", if (s.clipWifi) wifiLine(wifi, ip, s, joining) else "Off: the clip stays off Wi-Fi (saves battery). " +
             "Recording still works; the list, downloads and live view need Wi-Fi.", s.clipWifi) {
-            s.clipWifi = it; service()?.wifi?.settingsChanged()
+            s.clipWifi = it
+            if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()
         }
+        if (s.clipWifi && wifi in setOf("failed", "unreachable", "off", "no network saved") && ready)
+            TextButton(onClick = { service()?.wifi?.retryNow() }) { Text("Try again now") }
 
         // ---- Record on the clip's card
         Title("Record on the clip")
@@ -305,9 +309,9 @@ fun VideoScreen(onBack: () -> Unit) {
             "phone (only while the clip still has its own copy).", s.videoKeepAvi) { s.videoKeepAvi = it }
         TextSetting("Phone hotspot name", s.hotspotSsid, "For live view and the list away from home: turn on the phone's " +
             "hotspot and set its band to 2.4 GHz (Settings → Connections → Mobile Hotspot → Band); the clip has no 5 GHz.") {
-            s.hotspotSsid = it; service()?.wifi?.settingsChanged()
+            s.hotspotSsid = it
         }
-        TextSetting("Phone hotspot password", s.hotspotPass, secret = true) { s.hotspotPass = it; service()?.wifi?.settingsChanged() }
+        TextSetting("Phone hotspot password", s.hotspotPass, secret = true) { s.hotspotPass = it }
         Spacer(Modifier.height(K.s32))
     }
 
@@ -402,11 +406,13 @@ private fun clock(sec: Int): String = if (sec >= 3600) "%d:%02d:%02d".format(sec
 
 private fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-private fun wifiLine(state: String, ip: String, s: Settings): String = when (state) {
-    "ready" -> "The clip is on Wi-Fi ($ip)."
-    "connecting" -> "The clip is joining Wi-Fi…"
-    "failed" -> "The clip couldn't join the Wi-Fi: check the name and password (Settings → The clip, or the hotspot below)."
-    "unreachable" -> "The phone can't reach the clip on this network (some routers keep devices apart)."
+private fun wifiLine(state: String, ip: String, s: Settings, network: String = ""): String = when (state) {
+    "ready" -> "The clip is on \"$network\" ($ip)."
+    "connecting" -> "The clip is joining \"$network\"…"
+    "failed" -> "The clip couldn't join \"$network\". Check the name and password (capitals count). For the phone's " +
+        "hotspot: band 2.4 GHz, and if it still fails, set its security to WPA2-Personal (Mobile Hotspot → Configure)."
+    "unreachable" -> "The clip joined \"$network\" ($ip) but the phone can't reach it. On home Wi-Fi: a guest network, " +
+        "a router setting that keeps devices apart, or a VPN or Secure Wi-Fi on the phone. The phone's hotspot avoids this."
     else -> if (s.homeSsid.isBlank() && s.hotspotSsid.isBlank())
         "Set your home Wi-Fi (Settings → The clip) or the phone's hotspot (below) so the clip can join Wi-Fi."
     else "Waiting for the clip to join Wi-Fi (home Wi-Fi when the phone is on it, otherwise your hotspot)."

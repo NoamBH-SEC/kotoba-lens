@@ -22,6 +22,8 @@ object AppState {
     /** Wi-Fi photo mode: "off", "connecting", "ready", "failed", "unreachable" or "no network saved". */
     val clipWifi = MutableStateFlow("off")
     val clipIp = MutableStateFlow("")
+    /** The Wi-Fi network the clip was told to join (your home Wi-Fi or the phone's hotspot). */
+    val clipWifiNetwork = MutableStateFlow("")
     /** Video on the clip: "off", "rec", "live" or "rec+live". */
     val clipVideo = MutableStateFlow("off")
     val clipVideoSec = MutableStateFlow(0)
