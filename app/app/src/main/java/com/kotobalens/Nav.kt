@@ -23,6 +23,7 @@ object Nav {
     val historyScroll = ScrollState(0)
     val learnScroll = ScrollState(0)
     val cardsList = LazyListState()
+    val historyList = LazyListState()
 
     /** Opens a place in the app (used by Tips → Show me). */
     fun go(tabIndex: Int, settings: String = "", learn: String = "main", history: String = "days") {

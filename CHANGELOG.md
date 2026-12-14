@@ -4,6 +4,9 @@ What changed in each version, newest first. Version numbers match the releases o
 
 ## NEXT
 
+- **Resting when it's put down:** if the picture hasn't changed for 5 minutes (the clip is lying on a table or in a bag), the clip stops sending "nothing new" photos and looks only once every 10 minutes. As soon as the picture changes, or you press its button, it goes back to normal. Home and the notification show "resting". Both times are in Settings → Camera (0 turns resting off).
+- **Long history no longer crashes the app:** the History tab is now a lazy list (only the rows on screen exist), and list photos are small copies decoded in the background, held in a fixed-size memory cache and saved as small files in the app's cache folder (at most 40 MB), the way image libraries like Glide and Coil do it. Before, every row decoded a large copy of its photo at once on the main thread, which ran out of memory on long ranges.
+- "Speak at least every 0 seconds" now really means never (it sent a photo at every check).
 - **Finding the voice commands crash:** the clip now notes how far voice commands got (loading the model, starting the engine, adding phrases, the microphone, recognising speech) and how much memory was free, and reports it with the restart reason a few seconds after the phone connects (before, the message was sent too early and lost). Voice commands are also held back after a crash at any point while listening, not only while starting.
 - The voice listener runs at the main loop's priority with a bigger stack, so it can't hold up Bluetooth and Wi-Fi.
 

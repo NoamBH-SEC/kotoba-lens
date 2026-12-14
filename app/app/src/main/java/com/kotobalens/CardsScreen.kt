@@ -231,12 +231,9 @@ private fun Badge(text: String) {
 
 @Composable
 private fun Thumb(store: Store, photo: String, size: androidx.compose.ui.unit.Dp) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val bmp by produceState<ImageBitmap?>(null, photo) {
-        value = withContext(Dispatchers.IO) {
-            store.photoFile(photo)?.let { f ->
-                runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap() }.getOrNull()
-            }
-        }
+        value = withContext(Dispatchers.IO) { store.photoFile(photo)?.let { com.kotobalens.ui.Thumbs.load(ctx.applicationContext, it) } }
     }
     bmp?.let { Image(it, null, contentScale = ContentScale.Crop,
         modifier = Modifier.size(size).clip(K.control).border(1.dp, K.BorderSubtle, K.control)) }

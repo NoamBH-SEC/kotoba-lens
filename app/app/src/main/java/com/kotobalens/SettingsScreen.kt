@@ -241,6 +241,11 @@ private fun SettingsPage(id: String, s: Settings) {
                 NumberSetting("Never speak more often than every (seconds)", s.minGapSec) { s.minGapSec = it }
                 NumberSetting("Speak at least every (seconds)", s.maxQuietSec, "Even if nothing changed. 0: never.") { s.maxQuietSec = it }
                 NumberSetting("Change sensitivity (0 to 255)", s.threshold, "Lower reacts to smaller changes.") { s.threshold = it }
+                Sub("When it's put down")
+                NumberSetting("Rest after nothing changes for (minutes)", s.restMin,
+                    "The clip is probably lying somewhere, not on you: it stops the \"nothing new\" photos. 0: never rest.") { s.restMin = it }
+                if (s.restMin > 0) NumberSetting("While resting, look every (minutes)", s.restCheckMin,
+                    "When the picture changes (you picked it up) or you press its button, it goes back to normal.") { s.restCheckMin = it }
             }
             com.kotobalens.video.FlipSwitches(s)
             Sub("Photo quality and battery")

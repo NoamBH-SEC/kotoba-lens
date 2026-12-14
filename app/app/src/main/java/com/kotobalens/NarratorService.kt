@@ -284,7 +284,7 @@ class NarratorService : Service(), BleClient.Listener {
     }
 
     private fun statusText(c: Conn): String = when (c) {
-        Conn.READY -> "Connected" + (if (!AppState.capturing.value) " (not capturing)" else if (AppState.paused.value) " (paused)" else "") +
+        Conn.READY -> "Connected" + (if (!AppState.capturing.value) " (not capturing)" else if (AppState.paused.value) " (paused)" else if (AppState.clipResting.value) " (resting: nothing changing)" else "") +
             (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
         Conn.PAIRING -> "Pairing…"
         Conn.CONNECTING -> "Connecting to the clip…"
@@ -435,6 +435,8 @@ class NarratorService : Service(), BleClient.Listener {
                 AppState.clipPageKey.value = o.optString("pk")
             }
             if (o.has("vc")) AppState.clipVoice.value = o.optInt("vc")
+            val rest = o.optBoolean("rest")
+            if (rest != AppState.clipResting.value) { AppState.clipResting.value = rest; post(statusText(AppState.conn.value)) }
             wifi.onStatus(o)
         }
     }

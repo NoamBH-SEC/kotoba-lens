@@ -87,6 +87,10 @@ class Settings private constructor(ctx: Context) {
     var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v) }
     var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v) }
     var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v) }
+    /** Nothing changed for this many minutes (the clip isn't being worn): rest. 0 = never. */
+    var restMin: Int get() = i("restMin", 5); set(v) = edit { putInt("restMin", v.coerceIn(0, 120)) }
+    /** While resting, look this often (minutes), and go back to normal on a change. */
+    var restCheckMin: Int get() = i("restCheckMin", 10); set(v) = edit { putInt("restCheckMin", v.coerceIn(1, 120)) }
     var camSleep: Boolean get() = b("camSleep", true); set(v) = edit { putBoolean("camSleep", v) }
     /** Take 3 photos each time and send the sharpest (helps while walking; a little more battery). */
     var burstPhotos: Boolean get() = b("burstPhotos", false); set(v) = edit { putBoolean("burstPhotos", v) }
@@ -196,6 +200,7 @@ class Settings private constructor(ctx: Context) {
     fun clipConfigJson(): String = JSONObject().apply {
         put("checkSec", checkSec); put("minGapSec", minGapSec); put("maxQuietSec", maxQuietSec)
         put("threshold", threshold); put("auto", autoMode); put("camSleep", camSleep)
+        put("restMin", restMin); put("restCheckMin", restCheckMin)
         put("volume", clipVolume.toDouble())
         put("speaker", speakerFitted); put("divider", batteryFitted)
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)

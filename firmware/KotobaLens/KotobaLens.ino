@@ -84,6 +84,8 @@ struct ClipConfig {
   bool burst = false;          // take 3 photos and send the sharpest
   bool sdQueue = true;         // keep photos on the microSD card while the phone is away
   uint16_t awayMin = 30;       // ...for this many minutes, then sleep
+  uint16_t restMin = 5;        // nothing changed for this long (the clip is lying somewhere): rest; 0 = never
+  uint16_t restCheckMin = 10;  // while resting, look this often, and wake on a change
 };
 
 // ---------------------------------------------------------------------
@@ -104,6 +106,8 @@ ClipConfig cfg;
 bool paused = false;
 uint8_t photoId = 0, micId = 0;
 uint32_t lastCheckMs = 0, lastSentMs = 0;
+uint32_t lastChangeMs = 0;     // the last time the scene changed
+bool resting = false;          // nothing has changed for a while: looking only every restCheckMin minutes
 bool haveSent = false;
 const int THUMB_W = 80, THUMB_H = 60;          // VGA scaled down 8x
 uint8_t prevThumb[THUMB_W * THUMB_H];
@@ -280,12 +284,12 @@ void sendStatus() {
   snprintf(js, sizeof js,
            "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
            "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u,"
-           "\"wifi\":\"%s\",\"ip\":\"%s\",\"tok\":\"%s\"}",
+           "\"wifi\":\"%s\",\"ip\":\"%s\",\"tok\":\"%s\",\"rest\":%s}",
            FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
            paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
            dividerFitted ? "true" : "false", otaActive ? "true" : "false",
            cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued,
-           wifiStateText(), ip.c_str(), wifiReady() ? wifiToken : "");
+           wifiStateText(), ip.c_str(), wifiReady() ? wifiToken : "", resting ? "true" : "false");
   size_t used = strlen(js) - 1;                // drop the closing brace and add the video fields
   js[used] = 0;
   videoStatusJson(js + used, sizeof(js) - used);
@@ -683,8 +687,10 @@ void autoCheck() {
   bool away = !secured;
   if (away && !(cfg.sdQueue && sdReady())) return;
   if (paused || !cfg.autoMode || otaActive || recording || vidRun) return;
-  if (millis() - lastCheckMs < cfg.checkSec * 1000UL) return;
+  uint32_t every = resting ? cfg.restCheckMin * 60000UL : cfg.checkSec * 1000UL;
+  if (millis() - lastCheckMs < every) return;
   lastCheckMs = millis();
+  if (!lastChangeMs) lastChangeMs = millis();
   if (!cameraStart()) return;
   camera_fb_t *fb = esp_camera_fb_get();
   if (fb) {
@@ -692,7 +698,19 @@ void autoCheck() {
     bool ok = makeThumb(fb, thumb);
     uint32_t diff = (ok && havePrevThumb) ? meanAbsDiff(thumb, prevThumb, sizeof(thumb)) : 255;
     uint32_t since = (millis() - lastSentMs) / 1000;
-    bool go = !haveSent || (diff >= cfg.threshold && since >= cfg.minGapSec) || since >= cfg.maxQuietSec;
+    bool changed = diff >= cfg.threshold;
+    if (changed) {
+      lastChangeMs = millis();
+      if (resting) { resting = false; sendLog("Something changed: looking as usual again"); if (secured) sendStatus(); }
+    } else if (!resting && cfg.restMin && millis() - lastChangeMs > cfg.restMin * 60000UL) {
+      resting = true;                          // lying on a table, or in a bag: no more "nothing new" photos
+      char m[120];
+      snprintf(m, sizeof m, "Nothing has changed for %u minutes: resting, looking once every %u minutes",
+               cfg.restMin, cfg.restCheckMin);
+      sendLog(m);
+      if (secured) sendStatus();
+    }
+    bool go = !haveSent || (changed && since >= cfg.minGapSec) || (!resting && cfg.maxQuietSec && since >= cfg.maxQuietSec);
     if (go) {
       if (ok) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
       bool full = camHi && !away && !(readyBuf && wifiPhotos());
@@ -1079,6 +1097,10 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.maxQuietSec = (uint16_t)jsonNum(js, "maxQuietSec", cfg.maxQuietSec);
   cfg.threshold = (uint8_t)jsonNum(js, "threshold", cfg.threshold);
   cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
+  cfg.restMin = (uint16_t)jsonNum(js, "restMin", cfg.restMin);
+  cfg.restCheckMin = (uint16_t)jsonNum(js, "restCheckMin", cfg.restCheckMin);
+  if (cfg.restCheckMin < 1) cfg.restCheckMin = 1;
+  if (!cfg.restMin && resting) { resting = false; sendStatus(); }
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
   bool oldFlip = jsonBool(js, "flip", camVflip && camHmirror);       // older apps: one switch for both
@@ -1283,6 +1305,8 @@ void handleButton(ButtonEvent e) {
       if (recording) { stopRecording(); break; }
       sendEvent(EV_PRESS_1, 0);
       captureNow(REASON_BUTTON);
+      lastChangeMs = millis();                 // you're wearing it: stop resting
+      if (resting) { resting = false; sendStatus(); }
       break;
     case BTN_DOUBLE: sendEvent(EV_PRESS_2, 0); break;
     case BTN_TRIPLE:

@@ -89,6 +89,13 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
 
+    /** Low on memory: drop the cached list pictures (they're made again when needed). */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) com.kotobalens.ui.Thumbs.trim()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings.get(this)
@@ -218,6 +225,7 @@ fun HomeScreen() {
     ver.hashCode()
 
     val reduced = reducedMotion()
+    val resting by AppState.clipResting.collectAsState()
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         ScreenHeader("Kotoba Lens")
@@ -225,7 +233,8 @@ fun HomeScreen() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                 StatusDot(when (conn) { Conn.READY -> if (paused) K.Amber else K.Green; Conn.OFF -> K.Solid; else -> K.Amber })
                 Text(when (conn) {
-                    Conn.READY -> if (!capturing) "Clip connected, not capturing" else if (paused) "Clip connected, paused" else "Clip connected, capturing"
+                    Conn.READY -> if (!capturing) "Clip connected, not capturing" else if (paused) "Clip connected, paused"
+                        else if (resting) "Clip connected, resting (nothing changing)" else "Clip connected, capturing"
                     Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
                     Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> if (running) "Bluetooth is off" else "Stopped"
                 }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -401,7 +410,10 @@ fun HistoryScreen() {
         entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(range.from, range.to, allKinds) }
     }
 
-    Column(Modifier.verticalScroll(Nav.historyScroll)) {
+    // One lazy list: only the rows on screen are built and their photos loaded, however long the range
+    val sorted = remember(entries) { entries.sortedByDescending { it.time } }
+    androidx.compose.foundation.lazy.LazyColumn(state = Nav.historyList) {
+      item {
         ScreenHeader("History") {
             TextButton(onClick = { view = "photos" }) {
                 Text("Photos and storage")
@@ -411,7 +423,7 @@ fun HistoryScreen() {
         if (days.isEmpty()) {
             EmptyState("Nothing saved yet", "Everything the clip says is kept here by day, with its photo. Start the " +
                 "app on the Home tab and press the clip's button.")
-            return@Column
+            return@item
         }
         // Sibling views of the same day: what it said (the main one), the journal, and (if on) summary and memories
         val parts = buildList {
@@ -463,21 +475,24 @@ fun HistoryScreen() {
             else -> {
                 Title("What it said (${entries.size})")
                 if (entries.isEmpty()) Hint("Nothing said in ${range.label}.")
-                // A date line whenever the day changes, since a range can cover several days
-                var lastDay = ""
-                for (e in entries.sortedByDescending { it.time }) {
-                    val d = store.dayOf(e.time)
-                    if (d != lastDay && (range.to - range.from > 86_400_000L || range.isAll)) {
-                        Text(java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")),
-                            style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-                            modifier = Modifier.padding(top = K.s16, bottom = K.s4))
-                    }
-                    lastDay = d
-                    HistoryRow(e)
-                }
             }
         }
-        Spacer(Modifier.height(24.dp))
+      }
+      if (days.isNotEmpty() && part == "said") {
+        val multiDay = range.to - range.from > 86_400_000L || range.isAll
+        items(sorted.size, key = { sorted[it].time }) { i ->
+            val e = sorted[i]
+            // A date line whenever the day changes, since a range can cover several days
+            val d = store.dayOf(e.time)
+            if (multiDay && (i == 0 || store.dayOf(sorted[i - 1].time) != d)) {
+                Text(java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")),
+                    style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+                    modifier = Modifier.padding(top = K.s16, bottom = K.s4))
+            }
+            HistoryRow(e)
+        }
+      }
+      item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -556,12 +571,7 @@ fun HistoryRow(e: Entry) {
     var bigPhoto by remember { mutableStateOf(false) }
     if (bigPhoto) PhotoViewer(File(ctx.filesDir, "photos/" + e.photo)) { bigPhoto = false }
     // The photo the sentence was about (Settings → Save photos), shown small
-    val thumb = remember(e.photo) {
-        if (e.photo.isBlank()) null else runCatching {
-            BitmapFactory.decodeFile(File(ctx.filesDir, "photos/" + e.photo).path,
-                BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
-        }.getOrNull()
-    }
+    val thumb by com.kotobalens.ui.rememberThumb(if (e.photo.isBlank()) null else File(ctx.filesDir, "photos/" + e.photo))
     Column(Modifier.fillMaxWidth().padding(top = K.s8)) {
         Row(verticalAlignment = Alignment.Top) {
             if (thumb != null) {

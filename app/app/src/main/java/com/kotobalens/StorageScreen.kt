@@ -343,17 +343,7 @@ private val thumbTime = SimpleDateFormat("HH:mm", Locale.US)
 
 @Composable
 private fun Thumb(f: File, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val bmp by produceState<ImageBitmap?>(null, f) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(f.path, o)
-                var sample = 1
-                while (o.outWidth / (sample * 2) >= 200) sample *= 2
-                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-            }.getOrNull()
-        }
-    }
+    val bmp by com.kotobalens.ui.rememberThumb(f)
     Box(modifier.aspectRatio(4f / 3f).clip(K.control).background(K.ElementBg)
         .border(if (selected) 2.dp else 1.dp, if (selected) K.Accent else K.BorderSubtle, K.control).clickable { onClick() }) {
         bmp?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
