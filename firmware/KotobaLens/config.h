@@ -37,5 +37,11 @@
 #define CAMERA_UPSIDE_DOWN false   // only the starting value: the app's "Flip the picture" changes it
 
 // ---- Power saving (explained in the guide) --------------------------------
+// The Bluetooth protocol's version, in the status ("proto"). Raise it when messages change, so the app can
+// tell an older clip to update. 2: pause kept on the clip, speech model over Wi-Fi.
+#define PROTOCOL_VERSION          2
+// A new firmware is kept only after it has run this long with the phone connected; before that, a crash
+// or restart rolls it back to the previous one.
+#define CONFIRM_AFTER_MS          (3UL * 60 * 1000)
 #define CPU_MHZ                   80   // 80 saves power; 160 or 240 if anything feels slow
 #define SLEEP_AFTER_DISCONNECT_MIN 10  // deep sleep if no phone for this long; button wakes it

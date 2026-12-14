@@ -583,7 +583,10 @@ static esp_err_t hList(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   httpd_resp_set_type(r, "application/json");
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-  if (!sdMounted && !vidRec) { sdRetryAt = millis(); sdReady(); }   // look for the card now, not in 3 hours
+  if (!sdMounted && !vidRec) {                 // look for the card now (the main loop mounts it), not in 3 hours
+    sdMountRequest = true;
+    for (int i = 0; i < 80 && sdMountRequest; i++) delay(50);
+  }
   if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
   if (!vidRec) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +

@@ -155,6 +155,7 @@ uint64_t cardFreeBytes() {
   return sdIsMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
 }
 uint32_t sdRetryAt = 0;
+volatile bool sdMountRequest = false;   // the web server asks; only the main loop mounts the card
 uint16_t sdQueued = 0;
 const uint32_t SD_RETRY_MS = 3UL * 60 * 60 * 1000;   // look for a card every 3 hours (or when asked)
 
@@ -332,10 +333,10 @@ void sendStatus() {
   char js[700];
   String ip = wifiReady() ? WiFi.localIP().toString() : String("");
   snprintf(js, sizeof js,
-           "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
+           "{\"proto\":%d,\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
            "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u,"
            "\"wifi\":\"%s\",\"ip\":\"%s\",\"tok\":\"%s\",\"rest\":%s}",
-           FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
+           PROTOCOL_VERSION, FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
            paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
            dividerFitted ? "true" : "false", otaActive ? "true" : "false",
            cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued,
@@ -691,7 +692,7 @@ void sdSave(camera_fb_t *fb) {
 // Sends one waiting photo from the card (called from the loop while connected).
 void sdSendOne() {
   static uint32_t lastTry = 0;
-  if (!secured || otaActive || recording || vidRec || millis() - lastTry < 300) return;
+  if (!secured || paused || otaActive || recording || vidRec || millis() - lastTry < 300) return;   // paused: they wait
   lastTry = millis();
   if (!sdMounted && sdQueued == 0) return;
   if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
@@ -1280,6 +1281,7 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_CAPTURE: captureNow(REASON_REQUEST); break;
     case CMD_PAUSE:
       paused = n > 1 && d[1];
+      prefs.putBool("paused", paused);         // kept through a restart (privacy: never wake up unpaused)
       if (paused) cameraStop();
       sendStatus();
       break;
@@ -1302,7 +1304,7 @@ void handleCommand(const uint8_t *d, size_t n) {
       if (n > 5 && spkBuf) {
         uint32_t off = get32(d + 1);
         size_t len = n - 5;
-        if (off + len <= spkExpected) {
+        if (off <= spkExpected && len <= spkExpected - off) {
           memcpy(spkBuf + off, d + 5, len);
           if (off + len > spkLen) spkLen = off + len;
         }
@@ -1418,6 +1420,7 @@ ButtonEvent readButton() {
 void setPausedFromClip(bool p) {
   if (paused == p) { beepKind(p ? 2 : 1); sendEvent(EV_PAUSE, p ? 1 : 0); return; }   // already so: just confirm
   paused = p;
+  prefs.putBool("paused", paused);
   if (paused) cameraStop();
   sendEvent(EV_PAUSE, paused ? 1 : 0);
   beepKind(paused ? 2 : 1);
@@ -1468,6 +1471,7 @@ void setup() {
   cfg.burst = prefs.getBool("burst", cfg.burst);
   cfg.sdQueue = prefs.getBool("sdq", cfg.sdQueue);
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
+  paused = prefs.getBool("paused", false);
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
   bool f = prefs.getBool("flip", CAMERA_UPSIDE_DOWN);   // from 2.0.50, before the two switches
@@ -1550,6 +1554,7 @@ void loop() {
     sendLog(m);
   }
 
+  if (sdMountRequest) { sdRetryAt = millis(); sdReady(); sdMountRequest = false; }   // asked by the video list
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }
   videoLoop();
@@ -1568,7 +1573,7 @@ void loop() {
 
   // A new firmware is kept only once your phone has connected to it.
   if (pendingVerify && !markedValid) {
-    if (secured && millis() > 15000) {
+    if (secured && millis() > CONFIRM_AFTER_MS) {   // a firmware that crashes within 3 minutes is rolled back
       esp_ota_mark_app_valid_cancel_rollback();
       markedValid = true;
       sendLog("New firmware confirmed");

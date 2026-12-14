@@ -44,6 +44,12 @@ static const char *voiceName = nullptr;
 static TaskHandle_t voiceTaskH = nullptr;
 static bool voiceTaskCaps = false;
 static volatile bool voiceCreated = false, voiceFailed = false, voiceMicOn = false;
+static volatile bool voiceOrphan = false;      // voiceStop stopped waiting; the task frees the engine itself
+#ifdef CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL
+#define MALLOC_INTERNAL_BELOW CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL
+#else
+#define MALLOC_INTERNAL_BELOW 4096
+#endif
 static void voiceFinish();   // sound from the video recording, while it has the microphone
 static srmodel_list_t *srModels = nullptr;
 static esp_mn_iface_t *mnIface = nullptr;
@@ -109,14 +115,21 @@ static void voiceLevel(int16_t *s, int n) {
 
 static void voiceTask(void *) {
   vstep(30);
+  // While the engine is set up, even small allocations go to PSRAM: the speech library makes many small
+  // ones, which otherwise used up ordinary memory (down to 8 KB) until opening a file on the card failed
+  // and the clip restarted. Big buffers already go to PSRAM; the normal rule is restored afterwards.
+  heap_caps_malloc_extmem_enable(32);
   mnData = mnIface->create(voiceName, 6000);
+  if (mnData) {
+    vstep(40);
+    esp_mn_commands_alloc(mnIface, mnData);
+    vstep(41);
+    for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
+    vstep(42);
+    esp_mn_commands_update();
+  }
+  heap_caps_malloc_extmem_enable(MALLOC_INTERNAL_BELOW);
   if (!mnData) { voiceFailed = true; voiceFinish(); return; }
-  vstep(40);
-  esp_mn_commands_alloc(mnIface, mnData);
-  vstep(41);
-  for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
-  vstep(42);
-  esp_mn_commands_update();
   vstep(50);
   voiceCreated = true;
   while (!voiceMicOn && !voiceQuit) vTaskDelay(pdMS_TO_TICKS(20));   // voiceLoop starts the microphone
@@ -166,6 +179,9 @@ static void voiceTask(void *) {
 // itself), so it just waits; an ordinary one deletes itself.
 static void voiceFinish() {
   bool caps = voiceTaskCaps;
+  if (voiceOrphan && mnData) {                 // voiceStop gave up waiting for us: clean up here instead
+    esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr;
+  }
   voiceDone = true;
   if (caps) vTaskSuspend(nullptr);
   else vTaskDelete(nullptr);
@@ -173,6 +189,7 @@ static void voiceFinish() {
 
 static bool voiceStart() {
   if (voiceRun) return true;
+  if (voiceTaskH && !voiceDone) return false;   // the last engine is still being set up; it stops when ready
   if (!micOk) { voiceState = 0; sendLog("Voice commands need the microphone, which isn't working"); return false; }
   if (!srModels) {
     // Check the speech model is really there before handing it to esp-sr: an empty or half-written
@@ -237,10 +254,12 @@ static bool voiceStart() {
   // takes its share, and keep it set up while voice commands run (see autoCheck).
   if (!vidRun) cameraStart();
   mnIface = esp_mn_handle_from_name(name);
+  // In PSRAM: ordinary memory is scarce with Wi-Fi, Bluetooth, the camera and the speech engine all running
+  if (!voiceStream) voiceStream = xStreamBufferCreateWithCaps(16384, 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
   xStreamBufferReset(voiceStream);
   voiceGain = 4.0f;
-  voiceQuit = false; voiceDone = false; voiceCreated = false; voiceFailed = false; voiceMicOn = false;
+  voiceQuit = false; voiceDone = false; voiceCreated = false; voiceFailed = false; voiceMicOn = false; voiceOrphan = false;
   voiceRun = true;
   cpuUpdate();
   // The speech engine is set up inside its own task with a big stack: setting it up on the main loop's
@@ -260,11 +279,16 @@ static bool voiceStart() {
 static void voiceStop() {
   if (!voiceRun) { if (voiceState != 2) voiceState = 0; return; }
   voiceQuit = true;
-  for (int i = 0; i < 2000 && !voiceDone; i++) delay(5);   // (setting up the engine can take a few seconds)
-  voiceReap();
+  for (int i = 0; i < 4000 && !voiceDone; i++) delay(5);   // (setting up the engine can take a few seconds)
+  if (!voiceDone) {
+    voiceOrphan = true;                         // still inside the library: it frees the engine when it's done
+    sendLog("Voice commands: still starting; they stop as soon as the speech engine is ready");
+  } else {
+    voiceReap();
+    if (mnData) { esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr; }
+  }
   voiceRun = false;
   if (voiceMicOn) { micRelease(); voiceMicOn = false; }
-  if (mnData) { esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr; }
   voiceState = 0;
   voiceStep = 0; voiceGuard = 0;
   cpuUpdate();
@@ -336,6 +360,7 @@ void voiceLoop() {
     if (secured) sendStatus();
   }
   if (voiceRun && voiceGuard && voiceMicOn && millis() - voiceStartedAt > 20000) voiceGuard = 0;   // it's running fine
+  if (voiceTaskH && voiceDone && !voiceRun) voiceReap();   // a task that finished after voiceStop gave up on it
   if (modelBusy && voiceRun) { voiceStop(); if (secured) sendStatus(); }
   if (modelRestartAt && (int32_t)(millis() - modelRestartAt) >= 0) { delay(200); ESP.restart(); }
   if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && voiceState != 5 && !otaActive && !modelBusy &&
