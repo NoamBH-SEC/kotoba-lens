@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.31
+
+- New voice commands: **"Kotoba privacy on"** pauses taking photos and **"Kotoba privacy off"** resumes, like holding the button for 2 seconds. A video that's recording keeps going. Both British and American "privacy" work.
+- A pause or resume made on the clip (button or voice) now wins over the location privacy pause: inside a private place, it doesn't undo your choice until you leave.
+
 ## 2.0.30
 
 - Voice commands are now only **"Kotoba start recording"** and **"Kotoba stop recording"**. The name in front keeps everyday talk from starting or stopping a video. Both ways of saying Kotoba (ko-TO-buh, ko-TO-bah) work.

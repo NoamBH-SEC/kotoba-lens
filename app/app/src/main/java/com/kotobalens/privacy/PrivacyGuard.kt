@@ -30,6 +30,14 @@ class PrivacyGuard(private val ctx: Context, private val scope: CoroutineScope, 
     private val settings = Settings.get(ctx)
     private var job: Job? = null
     private var autoPaused = false
+    /** You paused or resumed on the clip (button or voice) while in a private place: leave it be until you leave. */
+    private var userChoseHere = false
+
+    /** The clip was paused or resumed from the clip itself. That choice wins over the automatic pause. */
+    fun userChanged() {
+        autoPaused = false
+        userChoseHere = true
+    }
 
     companion object {
         fun places(s: Settings): List<Place> = runCatching {
@@ -91,6 +99,8 @@ class PrivacyGuard(private val ctx: Context, private val scope: CoroutineScope, 
             Location.distanceBetween(here.latitude, here.longitude, p.lat, p.lon, r)
             r[0] <= p.radius + here.accuracy.coerceAtMost(100f)
         }
+        if (inside == null) userChoseHere = false
+        if (inside != null && userChoseHere) return
         if (inside != null && !AppState.paused.value) {
             autoPaused = true
             AppState.log("Private place \"${inside.name}\": paused")

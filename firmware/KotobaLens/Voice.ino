@@ -1,8 +1,10 @@
 // =====================================================================
 //  Voice commands, on the clip itself (no phone, no internet)
 //
-//  Say "Kotoba start recording" and "Kotoba stop recording" (only these:
-//  the name in front keeps everyday talk from setting it off). Uses Espressif's MultiNet 7 English command recogniser,
+//  Say "Kotoba start recording" and "Kotoba stop recording" (video), or
+//  "Kotoba privacy on" and "Kotoba privacy off" (pause and resume taking
+//  photos, like holding the button for 2 s; a video keeps recording). Only
+//  these phrases: the name in front keeps everyday talk from setting it off. Uses Espressif's MultiNet 7 English command recogniser,
 //  which runs on the ESP32-S3 and needs its model in the flash "model"
 //  partition. That partition comes with the one-time USB install of
 //  firmware-full.bin (guide: Voice commands); without it the clip says so
@@ -18,7 +20,7 @@ volatile bool voiceRun = false;           // the recogniser is loaded and listen
 static bool voiceWanted = false;          // switched on in the app (kept on the clip)
 static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB install, 3 not enough memory
 static volatile bool voiceQuit = false, voiceDone = true;
-static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop)
+static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off)
 static volatile float voiceHeardProb = 0;
 static StreamBufferHandle_t voiceStream = nullptr;   // sound from the video recording, while it has the microphone
 static srmodel_list_t *srModels = nullptr;
@@ -36,6 +38,18 @@ static const VoiceCommand VOICE_COMMANDS[] = {
   {1, "kotoba start recording", "KbTbBn STnRT RcKeRDgl"},
   {2, "kotoba stop recording", "KbTbBc STnP RcKeRDgl"},
   {2, "kotoba stop recording", "KbTbBn STnP RcKeRDgl"},
+  // "privacy": PRY-vuh-see (P R AY1 V AH0 S IY0) and the British PRIV-uh-see (P R IH1 ...);
+  // "on" as AA1 N or AO1 N
+  {3, "kotoba privacy on", "KbTbBc PRiVcSm nN"},
+  {3, "kotoba privacy on", "KbTbBn PRiVcSm nN"},
+  {3, "kotoba privacy on", "KbTbBc PRgVcSm nN"},
+  {3, "kotoba privacy on", "KbTbBn PRgVcSm nN"},
+  {3, "kotoba privacy on", "KbTbBc PRiVcSm eN"},
+  {3, "kotoba privacy on", "KbTbBn PRiVcSm eN"},
+  {4, "kotoba privacy off", "KbTbBc PRiVcSm eF"},
+  {4, "kotoba privacy off", "KbTbBn PRiVcSm eF"},
+  {4, "kotoba privacy off", "KbTbBc PRgVcSm eF"},
+  {4, "kotoba privacy off", "KbTbBn PRgVcSm eF"},
 };
 static const float VOICE_MIN_PROB = 0.25f;   // MultiNet's own threshold applies first; this filters weak matches
 
@@ -128,7 +142,7 @@ static bool voiceStart() {
   cpuUpdate();
   xTaskCreatePinnedToCore(voiceTask, "voice", 8192, nullptr, 3, nullptr, 1);
   voiceState = 1;
-  sendLog("Voice commands on: say \"Kotoba start recording\" or \"Kotoba stop recording\"");
+  sendLog("Voice commands on: \"Kotoba start/stop recording\", \"Kotoba privacy on/off\"");
   return true;
 }
 
@@ -166,9 +180,11 @@ void voiceLoop() {
   int cmd = voiceHeard;
   if (!cmd) return;
   voiceHeard = 0;
+  static const char *SAID[] = {"", "start recording", "stop recording", "privacy on", "privacy off"};
   char msg[60];
-  snprintf(msg, sizeof msg, "Heard \"Kotoba %s recording\" (%.0f%%)", cmd == 1 ? "start" : "stop", voiceHeardProb * 100);
+  snprintf(msg, sizeof msg, "Heard \"Kotoba %s\" (%.0f%%)", SAID[cmd <= 4 ? cmd : 0], voiceHeardProb * 100);
   sendLog(msg);
+  if (cmd == 3 || cmd == 4) { setPausedFromClip(cmd == 3); return; }
   if (cmd == 1 && !vidRec) videoStartRecording(true);
   else if (cmd == 2 && vidRec) videoStopRecording("stopped by voice");
   else beepKind(cmd == 1 ? 5 : 6);                  // already in that state: just confirm

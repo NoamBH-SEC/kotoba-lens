@@ -15,8 +15,8 @@
 //
 //    4 presses  = start / stop recording video to the microSD card
 //
-//  Voice commands (switched on in the app): say "Kotoba start recording" /
-//  "Kotoba stop recording".
+//  Voice commands (switched on in the app): "Kotoba start recording" /
+//  "Kotoba stop recording" and "Kotoba privacy on" / "Kotoba privacy off".
 //  Recognised on the clip itself (Voice.ino).
 //
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full
@@ -1199,6 +1199,17 @@ ButtonEvent readButton() {
   return BTN_NONE;
 }
 
+// Pause or resume taking photos from the clip itself (button hold, voice). Video isn't affected.
+// The app hears about it (EV_PAUSE), so its screens, the watch and the location privacy pause follow.
+void setPausedFromClip(bool p) {
+  if (paused == p) { beepKind(p ? 2 : 1); sendEvent(EV_PAUSE, p ? 1 : 0); return; }   // already so: just confirm
+  paused = p;
+  if (paused) cameraStop();
+  sendEvent(EV_PAUSE, paused ? 1 : 0);
+  beepKind(paused ? 2 : 1);
+  if (secured) sendStatus();
+}
+
 void handleButton(ButtonEvent e) {
   if (e == BTN_NONE) return;
   if (e == BTN_HOLD_LONG) { openPairing(); return; }
@@ -1219,10 +1230,7 @@ void handleButton(ButtonEvent e) {
       else beepKind(3);
       break;
     case BTN_HOLD_SHORT:
-      paused = !paused;
-      if (paused) cameraStop();
-      sendEvent(EV_PAUSE, paused ? 1 : 0);
-      beepKind(paused ? 2 : 1);
+      setPausedFromClip(!paused);
       break;
     default: break;
   }

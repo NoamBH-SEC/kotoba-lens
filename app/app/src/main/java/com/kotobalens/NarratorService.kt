@@ -346,7 +346,12 @@ class NarratorService : Service(), BleClient.Listener {
         when (ev) {
             Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)" }
-            Protocol.EV_PAUSE -> { AppState.paused.value = arg == 1; if (arg == 1) speech.stop() }
+            Protocol.EV_PAUSE -> {
+                val changed = AppState.paused.value != (arg == 1)
+                AppState.paused.value = arg == 1
+                if (arg == 1) speech.stop()
+                if (changed) { privacy.userChanged(); AppState.log(if (arg == 1) "Paused on the clip" else "Resumed on the clip") }
+            }
             Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
             Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")
             Protocol.EV_VIDEO -> {
