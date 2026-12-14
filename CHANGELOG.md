@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Voice commands crash fixed (we hope):** the clip's own report showed it crashed while creating the speech engine, before it had heard any sound. The engine is now set up inside the voice task, with a 32 KB stack in PSRAM, instead of on the main loop's 8 KB stack, which it most likely overflowed. If it still crashes, the report now includes the crash details (task and reason).
+
 ## 2.0.62
 
 - **Resting when it's put down:** if the picture hasn't changed for 5 minutes (the clip is lying on a table or in a bag), the clip stops sending "nothing new" photos and looks only once every 10 minutes. As soon as the picture changes, or you press its button, it goes back to normal. Home and the notification show "resting". Both times are in Settings → Camera (0 turns resting off).

@@ -52,6 +52,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
+#include "freertos/idf_additions.h"
 #include "esp_http_server.h"
 
 #include "config.h"
@@ -745,7 +746,7 @@ void tellResetReason() {
   if (!w) return;
   char m[360];
   snprintf(m, sizeof m, "The clip restarted after %s", w);
-#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
   esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
   if (sum && esp_core_dump_get_summary(sum) == ESP_OK)
     snprintf(m + strlen(m), sizeof m - strlen(m), " in task %s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);

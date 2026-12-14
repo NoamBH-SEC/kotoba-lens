@@ -37,7 +37,12 @@ static volatile bool voiceQuit = false, voiceDone = true;
 static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off,
                                           // 5 start capturing Japanese)
 static volatile float voiceHeardProb = 0;
-static StreamBufferHandle_t voiceStream = nullptr;   // sound from the video recording, while it has the microphone
+static StreamBufferHandle_t voiceStream = nullptr;
+static const char *voiceName = nullptr;
+static TaskHandle_t voiceTaskH = nullptr;
+static bool voiceTaskCaps = false;
+static volatile bool voiceCreated = false, voiceFailed = false, voiceMicOn = false;
+static void voiceFinish();   // sound from the video recording, while it has the microphone
 static srmodel_list_t *srModels = nullptr;
 static esp_mn_iface_t *mnIface = nullptr;
 static model_iface_data_t *mnData = nullptr;
@@ -96,6 +101,18 @@ static void voiceLevel(int16_t *s, int n) {
 }
 
 static void voiceTask(void *) {
+  vstep(30);
+  mnData = mnIface->create(voiceName, 6000);
+  if (!mnData) { voiceFailed = true; voiceFinish(); return; }
+  vstep(40);
+  esp_mn_commands_alloc(mnIface, mnData);
+  vstep(41);
+  for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
+  vstep(42);
+  esp_mn_commands_update();
+  vstep(50);
+  voiceCreated = true;
+  while (!voiceMicOn && !voiceQuit) vTaskDelay(pdMS_TO_TICKS(20));   // voiceLoop starts the microphone
   vstep(60);
   int chunk = mnIface->get_samp_chunksize(mnData);   // samples per detect() call (32 ms)
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -134,8 +151,16 @@ static void voiceTask(void *) {
     }
   }
   free(buf);
+  voiceFinish();
+}
+
+// The end of the voice task: a task with its stack in PSRAM is deleted by the main loop (it can't delete
+// itself), so it just waits; an ordinary one deletes itself.
+static void voiceFinish() {
+  bool caps = voiceTaskCaps;
   voiceDone = true;
-  vTaskDelete(nullptr);
+  if (caps) vTaskSuspend(nullptr);
+  else vTaskDelete(nullptr);
 }
 
 static bool voiceStart() {
@@ -181,37 +206,35 @@ static bool voiceStart() {
   voiceChunks = 0;
   voiceFreeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   voiceFreePs = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-  vstep(30);
+  voiceName = name;
   mnIface = esp_mn_handle_from_name(name);
-  mnData = mnIface->create(name, 6000);
-  if (!mnData) { voiceGuard = 0; voiceState = 3; sendLog("Voice commands couldn't start (memory)"); return false; }
-  vstep(40);
-  esp_mn_commands_alloc(mnIface, mnData);
-  vstep(41);
-  for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
-  vstep(42);
-  esp_mn_commands_update();
-  vstep(50);
   if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
   xStreamBufferReset(voiceStream);
-  micAcquire();
   voiceGain = 4.0f;
-  voiceQuit = false; voiceDone = false;
+  voiceQuit = false; voiceDone = false; voiceCreated = false; voiceFailed = false; voiceMicOn = false;
   voiceRun = true;
   cpuUpdate();
-  // Priority 1, like the main loop, so a slow detect() can never starve the loop (Bluetooth, Wi-Fi)
-  xTaskCreatePinnedToCore(voiceTask, "voice", 12288, nullptr, 1, nullptr, 1);
-  voiceState = 1;
-  sendLog("Voice commands on: \"Kotoba start/stop recording\", \"Kotoba privacy on/off\"");
-  return true;
+  // The speech engine is set up inside its own task with a big stack: setting it up on the main loop's
+  // 8 KB stack crashed the clip. The stack goes in PSRAM (plenty of it) so internal memory stays free for
+  // Wi-Fi and Bluetooth; priority 1, like the main loop, so it can never starve it.
+  voiceTaskH = nullptr; voiceTaskCaps = false;
+  if (xTaskCreatePinnedToCoreWithCaps(voiceTask, "voice", 32768, nullptr, 1, &voiceTaskH, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) voiceTaskCaps = true;
+  else if (xTaskCreatePinnedToCore(voiceTask, "voice", 20480, nullptr, 1, &voiceTaskH, 1) != pdPASS) {
+    voiceRun = false; voiceDone = true; voiceGuard = 0; voiceState = 3; cpuUpdate();
+    sendLog("Voice commands couldn't start (no memory for their task)");
+    return false;
+  }
+  return true;                                 // voiceLoop turns the microphone on once the engine is ready
 }
 
 static void voiceStop() {
   if (!voiceRun) { if (voiceState != 2) voiceState = 0; return; }
   voiceQuit = true;
-  for (int i = 0; i < 300 && !voiceDone; i++) delay(5);
+  for (int i = 0; i < 2000 && !voiceDone; i++) delay(5);   // (setting up the engine can take a few seconds)
+  voiceReap();
   voiceRun = false;
-  micRelease();
+  if (voiceMicOn) { micRelease(); voiceMicOn = false; }
   if (mnData) { esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr; }
   voiceState = 0;
   voiceStep = 0; voiceGuard = 0;
@@ -230,6 +253,11 @@ const char *voiceCrashNote() {
            where, (unsigned long)lastStep, (unsigned long)lastChunks, (unsigned long)(lastFreeInt / 1024),
            (unsigned long)(lastFreePs / 1024));
   return n;
+}
+
+static void voiceReap() {
+  if (voiceDone && voiceTaskH && voiceTaskCaps) vTaskDeleteWithCaps(voiceTaskH);
+  if (voiceDone) voiceTaskH = nullptr;
 }
 
 void voiceLoadPrefs() {
@@ -264,7 +292,21 @@ void voiceLoop() {
     told = true;
     sendLog("The clip restarted while voice commands were on, so they're off for now. Turn Voice commands off and on to try again.");
   }
-  if (voiceRun && voiceGuard && millis() - voiceStartedAt > 15000) voiceGuard = 0;   // it's running fine
+  if (voiceRun && voiceFailed && voiceDone) {    // the engine couldn't be set up
+    voiceReap();
+    voiceRun = false; voiceGuard = 0; voiceStep = 0; voiceState = 3; mnData = nullptr;
+    cpuUpdate();
+    sendLog("Voice commands couldn't start (memory); trying again in 30 s");
+    if (secured) sendStatus();
+  }
+  if (voiceRun && voiceCreated && !voiceMicOn && !voiceQuit) {   // engine ready: microphone on, listening
+    micAcquire();
+    voiceMicOn = true;
+    voiceState = 1;
+    sendLog("Voice commands on: \"Kotoba start/stop recording\", \"Kotoba privacy on/off\"");
+    if (secured) sendStatus();
+  }
+  if (voiceRun && voiceGuard && voiceMicOn && millis() - voiceStartedAt > 20000) voiceGuard = 0;   // it's running fine
   if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && !otaActive &&
       (lastTry == 0 ? millis() > 8000 : millis() - lastTry > 30000)) {
     lastTry = millis();
