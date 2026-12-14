@@ -61,6 +61,7 @@ static uint64_t recFreeStart = 0;
 static uint32_t recStartMs = 0, lastVidStatus = 0;
 static int32_t cardFreeMb = -1;
 static bool wasLive = false;
+static bool vidRolling = false;        // starting the next file of the same recording (no beep)
 
 static int64_t tsUs(const camera_fb_t *fb) { return (int64_t)fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec; }
 
@@ -444,6 +445,7 @@ void videoStartRecording(bool fromButton) {
   vidRec = true;
   recStartMs = millis();
   lastVidStatus = 0;
+  if (vidRolling) return;
   beepKind(5);
   sendEvent(EV_VIDEO, 1);
   char msg[80];
@@ -512,7 +514,9 @@ void videoLoop() {
   // A new file every few minutes keeps files a handy size (and well under the card's 4 GB limit)
   if (millis() - recStartMs > vidSegMin * 60000UL || idxCount > IDX_MAX - 3000 || recFileBytes > 3600UL * 1048576UL) {
     videoStopRecording(nullptr);
+    vidRolling = true;
     videoStartRecording(false);
+    vidRolling = false;
     return;
   }
   if (secured && millis() - lastVidStatus > 10000) { lastVidStatus = millis(); sendStatus(); }
@@ -667,7 +671,7 @@ static esp_err_t hStream(httpd_req_t *r) {
   httpd_resp_set_hdr(r, "Access-Control-Allow-Origin", "*");
   char vs[24];
   snprintf(vs, sizeof vs, "%ux%u", vidW, vidH);
-  vidStreamers++;
+  vidStreamers = vidStreamers + 1;
   uint32_t seq = latestSeq, waited = 0;
   while (true) {
     int64_t ts = 0;
@@ -684,7 +688,7 @@ static esp_err_t hStream(httpd_req_t *r) {
     if (httpd_resp_send_chunk(r, part, pl) != ESP_OK || httpd_resp_send_chunk(r, (const char *)buf, n) != ESP_OK ||
         httpd_resp_send_chunk(r, "\r\n", 2) != ESP_OK) break;
   }
-  vidStreamers--;
+  vidStreamers = vidStreamers - 1;
   free(buf);
   httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
   return ESP_OK;
@@ -694,11 +698,11 @@ static esp_err_t hSnap(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   uint8_t *buf = (uint8_t *)ps_malloc(LATEST_MAX);
   if (!buf) { httpd_resp_send_500(r); return ESP_OK; }
-  vidStreamers++;
+  vidStreamers = vidStreamers + 1;
   uint32_t seq = latestSeq;
   size_t n = 0;
   for (int i = 0; i < 1500 && !n; i++) { n = latestMux ? copyLatest(buf, &seq, nullptr) : 0; if (!n) vTaskDelay(pdMS_TO_TICKS(4)); }
-  vidStreamers--;
+  vidStreamers = vidStreamers - 1;
   esp_err_t e;
   if (n) { httpd_resp_set_type(r, "image/jpeg"); e = httpd_resp_send(r, (const char *)buf, n); }
   else { httpd_resp_send_500(r); e = ESP_OK; }

@@ -102,6 +102,7 @@ jobs:
           [ -z "$KEY_PASSWORD" ] && unset KEY_PASSWORD
           gradle assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
+          unzip -l ../out/KotobaLens.apk | grep -E "\.so$|rife" || true   # frame generation is inside
           cp wear/build/outputs/apk/release/wear-release.apk ../out/KotobaLens-watch.apk
 
       # ---------------------------------------------------------------- publish
