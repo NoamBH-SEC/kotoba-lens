@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.72
 
 - **A much more useful activity log** (Settings → Advanced):
   - Kept in a file on the phone (two files of up to 1 MB), so it survives restarts and crashes; **Share log** sends it, **Clear** empties it. Shows the last 250 lines with dates; crashes and warnings in amber.
