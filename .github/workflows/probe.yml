@@ -13,8 +13,14 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli core list
-          F=$(find ~/.arduino15 -path "*esp32s3*" -name srmodels.bin | head -1); echo "MODELS=$F"; ls -la "$F"
-          python3 - "$F" <<'PY'
+          L=$(find ~/.arduino15/packages/esp32/tools -maxdepth 2 -type d -name "esp32s3-libs*" -o -maxdepth 3 -type d -path "*esp32s3-libs/*" | head -3); echo "LIBS=$L"
+          find ~/.arduino15 -iname "*srmodel*" | head; find ~/.arduino15 -type d -iname "*esp_sr*" | head; find ~/.arduino15 -type d -path "*libraries/ESP_SR*" | head -3
+          S=$(find ~/.arduino15/packages/esp32/tools -maxdepth 3 -type d -path "*esp32s3-libs/*" | head -1); echo SDK=$S; ls $S
+          find "$S" -name "esp_mn_iface.h" -o -name "flite_g2p.h" -o -name "esp_afe_config.h" -o -name "model_path.h" | head
+          ls $S/lib 2>/dev/null | grep -i "multinet\|wakenet\|afe\|front\|flite\|sr\b\|fst\|dl_\|esp-sr\|vadnet\|nsnet\|hufzip" | head -20
+          grep -rh "CONFIG_SR_\|CONFIG_MODEL_IN\|CONFIG_AFE" $S/*/include/sdkconfig.h $S/include/sdkconfig.h 2>/dev/null | sort -u | head -40
+          H=$(find "$S" -name "esp_afe_config.h" | head -1); grep -n "wakenet_init\|vad_init\|afe_config_t \*afe_config_init\|bool .*_init;" "$H" | head -20
+          F=$(find ~/.arduino15 -iname "srmodels.bin" | head -1); [ -n "$F" ] && ls -la "$F" && python3 - "$F" <<'PY'
           import struct,sys
           d=open(sys.argv[1],'rb').read()
           n=struct.unpack_from('<I',d,0)[0]; print('models',n); o=4
@@ -23,11 +29,7 @@ jobs:
               fn=struct.unpack_from('<I',d,o)[0]; o+=4
               tot=0
               for j in range(fn):
-                  f=d[o:o+32].split(b'\0')[0].decode(); s,l=struct.unpack_from('<II',d,o+32); o+=40; tot+=l
+                  s,l=struct.unpack_from('<II',d,o+32); o+=40; tot+=l
               print(' ',name,fn,'files',tot,'bytes')
           PY
-          S=$(dirname $(dirname "$F")); echo SDK=$S
-          find "$S" -name "esp_mn_iface.h" -o -name "flite_g2p.h" -o -name "esp_afe_config.h" | head
-          grep -o -- "-l[a-z_0-9]*" "$S"/flags/ld_libs | tr '\n' ' ' | grep -o -- "-l\(multinet\|wakenet\|esp_audio_front_end\|flite_g2p\|esp-sr\|esp_audio_processor\|hufzip\|dl_lib\|c_speech_features\|fst\|nsnet\|vadnet\)[a-z_0-9]*" 
-          grep -h "CONFIG_SR_\|CONFIG_MODEL_IN\|CONFIG_AFE" "$S"/*/include/sdkconfig.h 2>/dev/null | sort -u | head -40
-          grep -rn "wakenet_init\|vad_init\|afe_config_init" $(find "$S" -name "esp_afe_config.h") | head
+          true
