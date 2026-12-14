@@ -129,7 +129,11 @@ fun VideoScreen(onBack: () -> Unit) {
         Hint("The clip films 960×540 at about 35 frames a second with sound (its sensor's fast mode, full wide view). " +
             "The phone turns that into a sharp 720p MP4, and can smooth it to 60 fps with AI frames.")
         val joining by AppState.clipWifiNetwork.collectAsState()
-        SwitchRow("Clip Wi-Fi", if (s.clipWifi) wifiLine(wifi, ip, s, joining) else "Off: the clip stays off Wi-Fi (saves battery). " +
+        val vpn = remember(wifi) { ClipHttp.vpnOn(ctx) }
+        SwitchRow("Clip Wi-Fi", if (s.clipWifi) (if (wifi == "unreachable" && vpn) "The clip joined \"$joining\" ($ip), " +
+            "but a VPN is on on this phone (the key icon at the top) and it blocks the phone from reaching the clip. Turn " +
+            "the VPN off, or in the VPN app allow local network (LAN) traffic or leave Kotoba Lens out. Samsung's Secure " +
+            "Wi-Fi and ad blockers that work as a VPN count too." else wifiLine(wifi, ip, s, joining)) else "Off: the clip stays off Wi-Fi (saves battery). " +
             "Recording still works; the list, downloads and live view need Wi-Fi.", s.clipWifi) {
             s.clipWifi = it
             if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()

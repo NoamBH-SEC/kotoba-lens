@@ -22,6 +22,12 @@ object ClipHttp {
         override fun close() { runCatching { socket.close() } }
     }
 
+    /** True if a VPN is on: it carries all traffic, so the phone can't reach the clip on your own network. */
+    fun vpnOn(ctx: Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    }.getOrDefault(false)
+
     /** The phone network the clip's address belongs to (null: let Android route it, e.g. the phone's hotspot). */
     fun networkFor(ctx: Context, ip: String): Network? = runCatching {
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return null

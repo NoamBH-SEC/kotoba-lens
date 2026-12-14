@@ -111,8 +111,10 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
             verifiedToken = t
             AppState.log("Wi-Fi photos on (clip at $ip)")
         } else {
-            AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\" (some routers " +
-                "keep devices apart, a guest network, or a VPN on the phone). Photos keep going over Bluetooth.")
+            AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\"" +
+                (if (com.kotobalens.video.ClipHttp.vpnOn(ctx)) ": a VPN is on on this phone and blocks it."
+                else " (some routers keep devices apart, a guest network, or a VPN on the phone).") +
+                " Photos keep going over Bluetooth.")
             retryAfter = System.currentTimeMillis() + backoff()
             ble()?.command(Protocol.CMD_WIFI, 0)
             sentWanted = false
