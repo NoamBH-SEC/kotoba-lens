@@ -54,7 +54,8 @@ object ClipHttp {
 
     /** Sends a request and reads the status line and headers. The caller reads the body and closes. */
     fun request(ctx: Context, ip: String, port: Int, method: String, path: String, extraHeaders: Map<String, String> = emptyMap(),
-                connectMs: Int = 4000, readMs: Int = 15000): Response {
+                connectMs: Int = 4000, readMs: Int = 15000, payload: ByteArray? = null,
+                sent: ((Long, Long) -> Unit)? = null): Response {
         val so = Socket()
         try {
             networkFor(ctx, ip)?.bindSocket(so)
@@ -63,9 +64,20 @@ object ClipHttp {
             so.receiveBufferSize = 512 * 1024
             val sb = StringBuilder("$method $path HTTP/1.1\r\nHost: $ip:$port\r\nConnection: close\r\n")
             for ((k, v) in extraHeaders) sb.append(k).append(": ").append(v).append("\r\n")
-            if (method == "POST") sb.append("Content-Length: 0\r\n")
+            if (method == "POST") sb.append("Content-Length: ${payload?.size ?: 0}\r\n")
             sb.append("\r\n")
-            so.getOutputStream().apply { write(sb.toString().toByteArray()); flush() }
+            so.getOutputStream().apply {
+                write(sb.toString().toByteArray())
+                if (payload != null) {                    // in pieces, so progress can be shown
+                    var o = 0
+                    while (o < payload.size) {
+                        val n = minOf(16384, payload.size - o)
+                        write(payload, o, n); o += n
+                        sent?.invoke(o.toLong(), payload.size.toLong())
+                    }
+                }
+                flush()
+            }
             val inp = BufferedInputStream(so.getInputStream(), 256 * 1024)
             val status = readLine(inp) ?: throw java.io.IOException("No answer from the clip")
             val code = status.split(' ').getOrNull(1)?.toIntOrNull() ?: 0

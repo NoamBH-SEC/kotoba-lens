@@ -64,15 +64,19 @@ jobs:
           git clone -q --filter=blob:none --sparse https://github.com/espressif/esp-sr.git /tmp/esp-sr
           cd /tmp/esp-sr
           if [ -n "$V" ]; then git checkout -q "v$V" 2>/dev/null || git checkout -q "$V" 2>/dev/null || echo "using esp-sr master"; fi
-          git sparse-checkout set --no-cone '/model/multinet_model/mn7_en/' '/model/pack_model.py'
-          mkdir -p /tmp/srm/mn7_en
+          git sparse-checkout set --no-cone '/model/multinet_model/mn7_en/' '/model/multinet_model/fst/' '/model/pack_model.py'
+          # MultiNet 7 needs the "fst" part too (its word list and phrase builder), as Espressif's movemodel.py adds
+          mkdir -p /tmp/srm/mn7_en /tmp/srm/fst
           cp model/multinet_model/mn7_en/* /tmp/srm/mn7_en/
+          cp model/multinet_model/fst/* /tmp/srm/fst/
           python3 model/pack_model.py -m /tmp/srm -o srmodels.bin
           cd -
           M=/tmp/srm/srmodels.bin
           ls -la $M
           [ $(stat -c%s $M) -le $((0x320000)) ] || { echo "model too big for its partition"; exit 1; }
           dd if=$M of=out/firmware-full.bin bs=1 seek=$((0x4D0000)) conv=notrunc status=none
+          cp $M out/srmodels.bin                                   # the app installs it over Wi-Fi
+          sha256sum $M | cut -d' ' -f1 > out/srmodels.bin.sha256
           ls -la out/firmware-full.bin
 
       # ---------------------------------------------------------------- phone app

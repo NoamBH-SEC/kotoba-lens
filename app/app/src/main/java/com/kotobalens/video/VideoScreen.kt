@@ -173,12 +173,31 @@ fun VideoScreen(onBack: () -> Unit) {
         SwitchRow("Listen for voice commands", when {
             !s.voiceCommands -> "The clip hears these itself, no phone or internet needed (uses more battery):\n$phrases"
             voice == 1 -> phrases
-            voice == 2 -> "Needs the one-time USB install first (guide: Voice commands)."
+            voice == 2 -> "The clip needs the speech model: install it below."
+            voice == 5 -> "The speech model on the clip is incomplete: install it again below."
             voice == 3 -> "Not enough memory on the clip right now; trying again shortly."
-            voice == 4 -> "Held back: the clip restarted. Turn off and on to retry (details in the activity log)."
+            voice == 4 -> "Held back: the clip restarted. Install the speech model below, then turn this off and on."
             !ready -> "Starts when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
+        // The speech model goes onto the clip over Wi-Fi (about 2.8 MB, under a minute)
+        if (s.voiceCommands && voice in setOf(2, 4, 5)) {
+            var modelMsg by remember { mutableStateOf("") }
+            var modelBusy by remember { mutableStateOf(false) }
+            val modelScope = rememberCoroutineScope()
+            Button(onClick = {
+                val svc = service() ?: return@Button
+                modelBusy = true; modelMsg = "Starting…"
+                modelScope.launch {
+                    modelMsg = svc.updater.installSpeechModel { modelMsg = it }
+                    modelBusy = false
+                }
+            }, enabled = !modelBusy && ClipVideos.ready(), loading = modelBusy, modifier = Modifier.padding(top = K.s8)) {
+                Text("Install the speech model")
+            }
+            Hint(if (modelMsg.isNotEmpty()) modelMsg else if (!ClipVideos.ready()) "Needs the clip on Wi-Fi (Clip Wi-Fi above)."
+                else "About 2.8 MB over Wi-Fi; the clip restarts when it's done.", Modifier.padding(top = K.s4))
+        }
 
         // ---- Live
         Title("Watch live")

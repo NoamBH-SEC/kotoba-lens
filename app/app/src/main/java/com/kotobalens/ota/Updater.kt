@@ -180,6 +180,37 @@ class Updater(private val ctx: Context) {
         return withTimeoutOrNull(ms) { d.await() }
     }
 
+    /**
+     * Installs the voice commands speech model on the clip over Wi-Fi (no USB): downloads srmodels.bin from
+     * the newest release, checks it, and sends it to the clip, which writes it, checks it again and restarts.
+     */
+    suspend fun installSpeechModel(progress: (String) -> Unit): String {
+        if (!com.kotobalens.video.ClipVideos.ready()) return "The clip needs to be on Wi-Fi for this (see Clip Wi-Fi above)."
+        val r = latest().getOrElse { return it.message ?: "Couldn't check GitHub" }
+        val a = r.asset("srmodels.bin") ?: return "The newest release (${r.version}) has no speech model file."
+        val bin = runCatching { download(a) { progress("Downloading the speech model… $it") } }.getOrElse { return it.message ?: "Download failed" }
+        val sha = hex(sha256(bin))
+        r.asset("srmodels.bin.sha256")?.let { sa ->
+            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrDefault("")
+            if (published.length == 64 && published != sha) return "The download was damaged (fingerprint didn't match). Try again."
+        }
+        AppState.log("Speech model: sending ${bin.size / 1024} KB from ${r.version} to the clip over Wi-Fi")
+        val ip = com.kotobalens.video.ClipVideos.ip(); val key = com.kotobalens.video.ClipVideos.key()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                com.kotobalens.video.ClipHttp.request(ctx, ip, 81, "POST", "/model?k=$key", mapOf("X-Sha256" to sha),
+                    connectMs = 6000, readMs = 120_000, payload = bin) { sent, total ->
+                    progress("Sending to the clip: ${sent * 100 / total}%")
+                }.use { resp ->
+                    progress("The clip is checking it…")
+                    val text = resp.body.readBytes().toString(Charsets.UTF_8).trim()
+                    if (resp.code == 200) "Installed. The clip restarts to use it; voice commands start when it reconnects."
+                    else "The clip said: $text"
+                }
+            }.getOrElse { "Sending failed: ${it.message}" }
+        }.also { AppState.log("Speech model: $it") }
+    }
+
     /** Sends new firmware to the clip. Returns a message for the screen. */
     suspend fun updateClip(ble: BleClient, r: Release, progress: (String) -> Unit): String {
         if (!ble.ready) return "Connect the clip first."

@@ -17,8 +17,8 @@ object ClipVideos {
     }
     data class Listing(val recording: Boolean, val freeMb: Long, val files: List<Item>, val card: Boolean)
 
-    private fun ip() = AppState.clipIp.value
-    private fun key() = AppState.clipPageKey.value
+    fun ip() = AppState.clipIp.value
+    fun key() = AppState.clipPageKey.value
     fun ready() = AppState.clipWifi.value == "ready" && ip().isNotEmpty() && key().isNotEmpty()
 
     fun streamPath() = "/stream?k=${key()}"

@@ -1,3 +1,4 @@
+#include "mbedtls/sha256.h"
 // =====================================================================
 //  Video: records to the microSD card, streams live over Wi-Fi to the app,
 //  and lets the app list, download and delete the recordings.
@@ -683,6 +684,74 @@ static esp_err_t hDelete(httpd_req_t *r) {
   return httpd_resp_sendstr(r, ok ? "deleted" : "not found");
 }
 
+// The voice commands speech model, sent by the app over Wi-Fi into the "model" flash partition (so it
+// needs no USB install). Body: the srmodels.bin file; header X-Sha256: its SHA-256. Written block by
+// block, read back and checked, then the clip restarts to use it.
+volatile bool modelBusy = false;
+volatile uint32_t modelRestartAt = 0;
+static esp_err_t hModel(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
+  char want[65] = "";
+  httpd_req_get_hdr_value_str(r, "X-Sha256", want, sizeof want);
+  size_t len = r->content_len;
+  auto fail = [&](const char *status, const char *msg) {
+    modelBusy = false;
+    httpd_resp_set_status(r, status);
+    sendLog(msg);
+    return httpd_resp_sendstr(r, msg);
+  };
+  if (!p) return fail("500 Internal Server Error", "Speech model: this clip has no model partition (needs the USB install once)");
+  if (len < 1024 || len > p->size || strlen(want) != 64) return fail("400 Bad Request", "Speech model: wrong size or no checksum");
+  if (vidRec || otaActive) return fail("409 Conflict", "Speech model: busy (recording or updating), try again later");
+  modelBusy = true;                              // voiceLoop stops voice commands (they read the old model)
+  for (int i = 0; i < 300 && voiceRun; i++) delay(50);
+  if (voiceRun) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
+  sendLog("Speech model: receiving from the phone");
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!buf) return fail("500 Internal Server Error", "Speech model: out of memory");
+  size_t got = 0, erased = 0;
+  while (got < len) {
+    int n = httpd_req_recv(r, (char *)buf, len - got < 4096 ? len - got : 4096);
+    if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+    if (n <= 0) { free(buf); return fail("400 Bad Request", "Speech model: the transfer broke off; nothing used"); }
+    while (erased < got + n) {                  // erase 64 KB ahead of the writing
+      size_t e = p->size - erased < 65536 ? p->size - erased : 65536;
+      if (esp_partition_erase_range(p, erased, e) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash erase failed"); }
+      erased += e;
+    }
+    if (esp_partition_write(p, got, buf, n) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash write failed"); }
+    got += n;
+  }
+  // Read it back and check it is exactly what the phone sent
+  mbedtls_sha256_context c;
+  mbedtls_sha256_init(&c);
+  mbedtls_sha256_starts(&c, 0);
+  for (size_t o = 0; o < len; o += 4096) {
+    size_t n = len - o < 4096 ? len - o : 4096;
+    esp_partition_read(p, o, buf, n);
+    mbedtls_sha256_update(&c, buf, n);
+  }
+  uint8_t h[32];
+  mbedtls_sha256_finish(&c, h);
+  mbedtls_sha256_free(&c);
+  free(buf);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]);
+  if (strcasecmp(hex, want) != 0) {
+    uint32_t zero = 0;                           // spoil the header, so a half-good model is never loaded
+    esp_partition_erase_range(p, 0, 4096);
+    esp_partition_write(p, 0, &zero, 4);
+    return fail("422 Unprocessable Entity", "Speech model: the check failed; send it again");
+  }
+  char m[96];
+  snprintf(m, sizeof m, "Speech model: installed (%u KB) and checked; the clip restarts to use it", (unsigned)(len / 1024));
+  sendLog(m);
+  httpd_resp_sendstr(r, "ok");
+  modelRestartAt = millis() + 1500;              // the main loop restarts the clip
+  return ESP_OK;
+}
+
 // Live video: one JPEG after another (MJPEG), each with the time it was taken (X-Timestamp, µs).
 static esp_err_t hStream(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
@@ -746,6 +815,7 @@ void videoServersStart() {
       httpd_uri_t u[] = {
         {"/api/list", HTTP_GET, hList, nullptr},
         {"/v/*", HTTP_GET, hDownload, nullptr}, {"/del", HTTP_POST, hDelete, nullptr},
+        {"/model", HTTP_POST, hModel, nullptr},
       };
       for (auto &x : u) httpd_register_uri_handler(httpFiles, &x);
     } else httpFiles = nullptr;

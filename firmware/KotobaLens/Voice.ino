@@ -173,7 +173,25 @@ static bool voiceStart() {
     uint32_t count = 0xffffffff;
     if (!p || esp_partition_read(p, 0, &count, 4) != ESP_OK || count == 0 || count > 20) {
       voiceState = 2;
-      sendLog("Voice commands need a one-time install over USB (guide: Voice commands)");
+      sendLog("Voice commands need the speech model: install it from the Video screen (over Wi-Fi)");
+      return false;
+    }
+    // MultiNet 7 also needs the "fst" part (its word list and phrase builder). Without it Espressif's
+    // library crashes while creating the engine, so check first. (Models from before 2.0.76 lacked it.)
+    bool fst = false;
+    uint32_t off = 4;
+    for (uint32_t i = 0; i < count && off < p->size; i++) {
+      char nm[33] = "";
+      uint32_t files = 0;
+      esp_partition_read(p, off, nm, 32);
+      esp_partition_read(p, off + 32, &files, 4);
+      if (strncmp(nm, "fst", 32) == 0) fst = true;
+      if (files > 64) break;
+      off += 36 + files * 40;
+    }
+    if (!fst) {
+      voiceState = 5;
+      sendLog("The speech model on the clip is incomplete (no \"fst\" part): install it again from the Video screen");
       return false;
     }
     vstep(10);
@@ -307,14 +325,16 @@ void voiceLoop() {
     if (secured) sendStatus();
   }
   if (voiceRun && voiceGuard && voiceMicOn && millis() - voiceStartedAt > 20000) voiceGuard = 0;   // it's running fine
-  if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && !otaActive &&
+  if (modelBusy && voiceRun) { voiceStop(); if (secured) sendStatus(); }
+  if (modelRestartAt && (int32_t)(millis() - modelRestartAt) >= 0) { delay(200); ESP.restart(); }
+  if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && voiceState != 5 && !otaActive && !modelBusy &&
       (lastTry == 0 ? millis() > 8000 : millis() - lastTry > 30000)) {
     lastTry = millis();
     voiceStart();
     if (secured) sendStatus();
   }
   if (!voiceWanted && voiceRun) { voiceStop(); if (secured) sendStatus(); }
-  if (!voiceWanted && (voiceState == 2 || voiceState == 4)) voiceState = 0;
+  if (!voiceWanted && (voiceState == 2 || voiceState == 4 || voiceState == 5)) voiceState = 0;
   int cmd = voiceHeard;
   if (!cmd) return;
   voiceHeard = 0;
