@@ -1,0 +1,33 @@
+name: Probe speech models
+on:
+  push:
+    branches: ['test-voice']
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli core list
+          F=$(find ~/.arduino15 -path "*esp32s3*" -name srmodels.bin | head -1); echo "MODELS=$F"; ls -la "$F"
+          python3 - "$F" <<'PY'
+          import struct,sys
+          d=open(sys.argv[1],'rb').read()
+          n=struct.unpack_from('<I',d,0)[0]; print('models',n); o=4
+          for i in range(n):
+              name=d[o:o+32].split(b'\0')[0].decode(); o+=32
+              fn=struct.unpack_from('<I',d,o)[0]; o+=4
+              tot=0
+              for j in range(fn):
+                  f=d[o:o+32].split(b'\0')[0].decode(); s,l=struct.unpack_from('<II',d,o+32); o+=40; tot+=l
+              print(' ',name,fn,'files',tot,'bytes')
+          PY
+          S=$(dirname $(dirname "$F")); echo SDK=$S
+          find "$S" -name "esp_mn_iface.h" -o -name "flite_g2p.h" -o -name "esp_afe_config.h" | head
+          grep -o -- "-l[a-z_0-9]*" "$S"/flags/ld_libs | tr '\n' ' ' | grep -o -- "-l\(multinet\|wakenet\|esp_audio_front_end\|flite_g2p\|esp-sr\|esp_audio_processor\|hufzip\|dl_lib\|c_speech_features\|fst\|nsnet\|vadnet\)[a-z_0-9]*" 
+          grep -h "CONFIG_SR_\|CONFIG_MODEL_IN\|CONFIG_AFE" "$S"/*/include/sdkconfig.h 2>/dev/null | sort -u | head -40
+          grep -rn "wakenet_init\|vad_init\|afe_config_init" $(find "$S" -name "esp_afe_config.h") | head
