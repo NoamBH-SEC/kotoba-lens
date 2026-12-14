@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.83
 
 - **Photos while voice commands are on:** the camera now gets its memory before the speech engine takes its share, and stays set up while voice commands run. Before, with voice commands on, the camera often couldn't start, so capturing showed as on but no photos or sentences came.
 - **Voice recognition:** acts on less certain matches (15% instead of 25%), adds the ri-CORD-ing way of saying "recording", and logs near-misses ("Maybe heard … too unsure, ignored"), so the log shows what it almost understood.
