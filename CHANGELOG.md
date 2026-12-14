@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Photos while voice commands are on:** the camera now gets its memory before the speech engine takes its share, and stays set up while voice commands run. Before, with voice commands on, the camera often couldn't start, so capturing showed as on but no photos or sentences came.
+- **Voice recognition:** acts on less certain matches (15% instead of 25%), adds the ri-CORD-ing way of saying "recording", and logs near-misses ("Maybe heard … too unsure, ignored"), so the log shows what it almost understood.
+
 ## 2.0.81
 
 - **Wi-Fi no longer goes off and on when you open the Video screen.** Opening it (or "Try again") sent the clip its Wi-Fi name and password again, and the clip treated that as a new network: it disconnected and joined again. The clip now stays connected when the network is the same.

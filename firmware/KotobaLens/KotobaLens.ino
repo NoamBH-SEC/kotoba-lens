@@ -754,7 +754,7 @@ void captureNow(uint8_t reason) {
     }
     cameraFull(false);
   }
-  if (cfg.camSleep) cameraStop();
+  if (cfg.camSleep && !voiceRun) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
 }
 
 void autoCheck() {
@@ -799,7 +799,7 @@ void autoCheck() {
     }
     if (fb) esp_camera_fb_return(fb);
   }
-  if (cfg.camSleep) cameraStop();
+  if (cfg.camSleep && !voiceRun) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
 }
 
 

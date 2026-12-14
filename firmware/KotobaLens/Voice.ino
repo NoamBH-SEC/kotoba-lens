@@ -37,6 +37,8 @@ static volatile bool voiceQuit = false, voiceDone = true;
 static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off,
                                           // 5 start capturing Japanese)
 static volatile float voiceHeardProb = 0;
+static volatile int voiceWeakId = 0;           // a match too weak to act on (logged, to tune recognition)
+static volatile float voiceWeakProb = 0;
 static StreamBufferHandle_t voiceStream = nullptr;
 static const char *voiceName = nullptr;
 static TaskHandle_t voiceTaskH = nullptr;
@@ -56,6 +58,11 @@ struct VoiceCommand { int id; const char *words; const char *phonemes; };
 static const VoiceCommand VOICE_COMMANDS[] = {
   {1, "kotoba start recording", "KbTbBc STnRT RcKeRDgl"},
   {1, "kotoba start recording", "KbTbBn STnRT RcKeRDgl"},
+  // "recording" is also said ri-CORD-ing (R IH0 K AO1 R D IH0 NG)
+  {1, "kotoba start recording", "KbTbBc STnRT RgKeRDgl"},
+  {1, "kotoba start recording", "KbTbBn STnRT RgKeRDgl"},
+  {2, "kotoba stop recording", "KbTbBc STnP RgKeRDgl"},
+  {2, "kotoba stop recording", "KbTbBn STnP RgKeRDgl"},
   {2, "kotoba stop recording", "KbTbBc STnP RcKeRDgl"},
   {2, "kotoba stop recording", "KbTbBn STnP RcKeRDgl"},
   // "privacy": PRY-vuh-see (P R AY1 V AH0 S IY0) and the British PRIV-uh-see (P R IH1 ...);
@@ -74,7 +81,7 @@ static const VoiceCommand VOICE_COMMANDS[] = {
   {5, "kotoba start capturing japanese", "KbTbBc STnRT KaPpkgl qaPcNmZ"},
   {5, "kotoba start capturing japanese", "KbTbBn STnRT KaPpkgl qaPcNmZ"},
 };
-static const float VOICE_MIN_PROB = 0.25f;   // MultiNet's own threshold applies first; this filters weak matches
+static const float VOICE_MIN_PROB = 0.15f;   // MultiNet's own threshold applies first; this filters weak matches
 
 // The video sound task hands its samples here while it owns the microphone.
 void voiceFeed(const int16_t *pcm, size_t samples) {
@@ -140,6 +147,7 @@ static void voiceTask(void *) {
     }
     if (st == ESP_MN_STATE_DETECTED) {
       esp_mn_results_t *r = mnIface->get_results(mnData);
+      if (r && r->num > 0 && r->prob[0] < VOICE_MIN_PROB) { voiceWeakId = r->command_id[0]; voiceWeakProb = r->prob[0]; }
       if (r && r->num > 0 && r->prob[0] >= VOICE_MIN_PROB && (int32_t)(millis() - voiceCooldownUntil) >= 0) {
         voiceHeardProb = r->prob[0];
         voiceHeard = r->command_id[0];
@@ -225,6 +233,9 @@ static bool voiceStart() {
   voiceFreeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   voiceFreePs = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   voiceName = name;
+  // The camera needs a block of ordinary memory for its transfers; set it up before the speech engine
+  // takes its share, and keep it set up while voice commands run (see autoCheck).
+  if (!vidRun) cameraStart();
   mnIface = esp_mn_handle_from_name(name);
   if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
   xStreamBufferReset(voiceStream);
@@ -335,6 +346,14 @@ void voiceLoop() {
   }
   if (!voiceWanted && voiceRun) { voiceStop(); if (secured) sendStatus(); }
   if (!voiceWanted && (voiceState == 2 || voiceState == 4 || voiceState == 5)) voiceState = 0;
+  if (voiceWeakId) {
+    static const char *W[] = {"", "start recording", "stop recording", "privacy on", "privacy off", "start capturing Japanese"};
+    char m[90];
+    snprintf(m, sizeof m, "Maybe heard \"Kotoba %s\" (%.0f%%): too unsure, ignored", W[voiceWeakId <= 5 ? voiceWeakId : 0],
+             voiceWeakProb * 100);
+    sendLog(m);
+    voiceWeakId = 0;
+  }
   int cmd = voiceHeard;
   if (!cmd) return;
   voiceHeard = 0;
