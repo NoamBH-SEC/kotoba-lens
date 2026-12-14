@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.77
 
 - **Voice commands crash found and fixed.** The crash call chain showed Espressif's speech library looking for its "fst" part (the word list and phrase builder MultiNet 7 uses) and, not finding it, building a file path from nothing, which crashed. Our speech model package only had the MultiNet 7 part; Espressif's own tool adds "fst" too. The release's speech model now includes it.
 - **Install the speech model over Wi-Fi:** Video → Voice commands shows **Install the speech model** when the clip needs it (missing, incomplete, or after a voice crash). The app downloads it from the release, sends it to the clip over Wi-Fi (about 2.8 MB), the clip writes it, reads it back and checks it, then restarts. No USB install needed any more.
