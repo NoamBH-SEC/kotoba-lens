@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## 2.0.22
+## 2.0.25
 
 - **Video.** A new Video screen (Clip tab → Open Video):
   - **Record on the clip's microSD card:** 960×540 at about 35 frames a second with sound, as AVI files, a new file every 10 minutes. Start and stop from the app or with **4 presses** of the clip's button (works without the phone too). The OV3660 camera's normal 1280×720 mode reads the whole 1080p area of the sensor and manages only about 17 fps; the clip instead uses the sensor's binned mode, which keeps the full wide view at about twice the frame rate. An OV5640 camera records true 1280×720 at about 25 fps.
