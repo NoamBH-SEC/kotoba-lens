@@ -186,6 +186,7 @@ private fun RowGroup(content: @Composable () -> Unit) {
 
 @Composable
 private fun PageRow(p: Page, s: Settings, onClick: () -> Unit) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = p.title) { onClick() }
         .padding(vertical = K.s8), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -204,6 +205,7 @@ private fun Sub(text: String) = Text(text, style = MaterialTheme.typography.labe
 
 @Composable
 private fun SettingsPage(id: String, s: Settings) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     when (id) {
@@ -375,6 +377,7 @@ private fun SettingsPage(id: String, s: Settings) {
 
 @Composable
 private fun AboutPage(s: Settings) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val progress by AppState.update.collectAsState()

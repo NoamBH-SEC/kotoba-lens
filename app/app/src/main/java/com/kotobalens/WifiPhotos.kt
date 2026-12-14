@@ -122,8 +122,11 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
 
     /** Which network the clip should join: your home Wi-Fi when the phone is on it, else the phone's hotspot for video. */
     private fun network(): Pair<String, String>? {
-        val home = s.homeSsid.isNotBlank() && (s.wifiPhotos || videoWanted) && onHomeWifi()
+        // Video on the hotspot setting: always the phone's hotspot, even if the phone is also on a Wi-Fi network
+        val hotspotFirst = videoWanted && s.hotspotSsid.isNotBlank() && s.videoNetwork == "hotspot"
+        val home = !hotspotFirst && s.homeSsid.isNotBlank() && (s.wifiPhotos || videoWanted) && onHomeWifi()
         return when {
+            hotspotFirst -> s.hotspotSsid to s.hotspotPass
             home -> s.homeSsid to s.homeWifiPass
             videoWanted && s.hotspotSsid.isNotBlank() -> s.hotspotSsid to s.hotspotPass
             s.homeSsid.isNotBlank() -> s.homeSsid to s.homeWifiPass

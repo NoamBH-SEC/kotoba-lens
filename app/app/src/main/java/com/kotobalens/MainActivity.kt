@@ -197,6 +197,7 @@ fun TabBar(tab: Int, assistantMode: Boolean = false, onTab: (Int) -> Unit) {
 }
 
 // ====================================================================== Home
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen() {
     val ctx = LocalContext.current
@@ -210,6 +211,7 @@ fun HomeScreen() {
     val last by AppState.last.collectAsState()
     val quiz by AppState.quizQuestion.collectAsState()
     val running by AppState.running.collectAsState()
+    val capturing by AppState.capturing.collectAsState()
     var question by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -223,7 +225,7 @@ fun HomeScreen() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                 StatusDot(when (conn) { Conn.READY -> if (paused) K.Amber else K.Green; Conn.OFF -> K.Solid; else -> K.Amber })
                 Text(when (conn) {
-                    Conn.READY -> if (paused) "Clip connected, paused" else "Clip connected"
+                    Conn.READY -> if (!capturing) "Clip connected, not capturing" else if (paused) "Clip connected, paused" else "Clip connected, capturing"
                     Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
                     Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> if (running) "Bluetooth is off" else "Stopped"
                 }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -235,14 +237,29 @@ fun HomeScreen() {
             if (detail.isNotEmpty() && conn != Conn.READY) Hint(detail, Modifier.padding(top = K.s4))
             Hint(if (s.mode == "assistant") "Assistant mode" else "Japanese mode", Modifier.padding(top = K.s4))
             BusyLine(busy)
-            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-                if (running) {
-                    OutlinedButton(onClick = { service()?.setPaused(!paused) }, icon = if (paused) KIcons.Play else KIcons.Pause) {
-                        Text(if (paused) "Resume" else "Pause")
+            // Connecting and capturing are separate: connect only for updates, video or settings
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(K.s8),
+                verticalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
+                if (!running) {
+                    Button(onClick = { NarratorService.start(ctx, capture = false) }) { Text("Connect") }
+                    OutlinedButton(onClick = { NarratorService.start(ctx, capture = true) }, icon = KIcons.Play) { Text("Connect and capture") }
+                } else {
+                    if (!capturing) Button(onClick = { service()?.setCapturing(true) }, icon = KIcons.Play) { Text("Start capturing") }
+                    else {
+                        OutlinedButton(onClick = { service()?.setPaused(!paused) }, icon = if (paused) KIcons.Play else KIcons.Pause) {
+                            Text(if (paused) "Resume" else "Pause")
+                        }
+                        OutlinedButton(onClick = { service()?.setCapturing(false) }) { Text("Stop capturing") }
                     }
-                    TextButton(onClick = { NarratorService.stop(ctx) }) { Text("Stop") }
-                } else Button(onClick = { NarratorService.start(ctx) }, icon = KIcons.Play) { Text("Start") }
+                    TextButton(onClick = { NarratorService.stop(ctx) }) { Text("Disconnect") }
+                }
             }
+            val how = when {
+                !running -> "Connect only links the clip (for updates, video and settings). Capturing makes the automatic sentences."
+                !capturing -> "Connected only: no automatic photos or sentences. A press of the clip's button still gets an answer."
+                else -> ""
+            }
+            if (how.isNotEmpty()) Hint(how, Modifier.padding(top = K.s4))
         }
 
         Spacer(Modifier.height(K.s12))
@@ -364,6 +381,7 @@ fun HistoryScreen() {
     }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
+    s.changes.collectAsState().value
     val store = remember { Store(ctx) }
     val days = remember { store.days() }
     var day by remember { mutableStateOf(days.firstOrNull() ?: store.today()) }   // journal and summary
@@ -811,6 +829,7 @@ fun JournalSection(day: String, store: Store) {
 /** Settings > Privacy: places where the clip pauses itself, and face blurring. */
 @Composable
 fun PrivacySettings(s: Settings) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var places by remember { mutableStateOf(com.kotobalens.privacy.PrivacyGuard.places(s)) }
@@ -855,6 +874,7 @@ fun PrivacySettings(s: Settings) {
 /** Today's numbers, the last 7 days as bars, and (if switched on) streaks. */
 @Composable
 fun ProgressSection(store: Store, s: Settings) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     val last by AppState.last.collectAsState()
     var stats by remember { mutableStateOf<com.kotobalens.data.Stats?>(null) }
     LaunchedEffect(last, s.dailyGoal) {

@@ -43,13 +43,16 @@ class NarratorService : Service(), BleClient.Listener {
         const val ACTION_PAUSE = "pause"
         /** Run a named action (extra "what"), from the widget or the watch. */
         const val ACTION_DO = "do"
+        const val EXTRA_CAPTURE = "capture"
         private const val CHANNEL = "narrator"
 
         @Volatile var instance: NarratorService? = null
             private set
 
-        fun start(ctx: Context) {
+        /** Starts the app's service: connects to the clip. capture = true/false also starts or stops capturing. */
+        fun start(ctx: Context, capture: Boolean? = null) {
             val i = Intent(ctx, NarratorService::class.java)
+            if (capture != null) i.putExtra(EXTRA_CAPTURE, capture)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
@@ -93,6 +96,7 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onCreate() {
         super.onCreate()
         settings = Settings.get(this)
+        AppState.capturing.value = settings.capturing
         store = Store(this)
         gemini = Gemini(this)
         offline = OfflineAi()
@@ -157,6 +161,7 @@ class NarratorService : Service(), BleClient.Listener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.hasExtra(EXTRA_CAPTURE) == true) setCapturing(intent.getBooleanExtra(EXTRA_CAPTURE, false))
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_PAUSE -> setPaused(!AppState.paused.value)
@@ -246,13 +251,29 @@ class NarratorService : Service(), BleClient.Listener {
 
     fun setPaused(p: Boolean) {
         AppState.paused.value = p
-        scope.launch { ble?.command(Protocol.CMD_PAUSE, if (p) 1 else 0) }
+        sendPause()
         speech.stop()
         post(statusText(AppState.conn.value))
     }
 
+    /** Capturing on or off. Off keeps the clip connected (updates, video, settings) but takes no automatic photos. */
+    fun setCapturing(c: Boolean) {
+        settings.capturing = c
+        AppState.capturing.value = c
+        if (c && AppState.paused.value) AppState.paused.value = false
+        sendPause()
+        if (!c) speech.stop()
+        post(statusText(AppState.conn.value))
+    }
+
+    /** The clip takes automatic photos only while capturing and not paused. */
+    private fun sendPause() {
+        val off = AppState.paused.value || !AppState.capturing.value
+        scope.launch { ble?.command(Protocol.CMD_PAUSE, if (off) 1 else 0) }
+    }
+
     private fun statusText(c: Conn): String = when (c) {
-        Conn.READY -> "Connected" + (if (AppState.paused.value) " (paused)" else "") +
+        Conn.READY -> "Connected" + (if (!AppState.capturing.value) " (not capturing)" else if (AppState.paused.value) " (paused)" else "") +
             (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
         Conn.PAIRING -> "Pairing…"
         Conn.CONNECTING -> "Connecting to the clip…"
@@ -307,7 +328,7 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onReady() {
         scope.launch {
             sendConfig()
-            ble?.command(Protocol.CMD_PAUSE, if (AppState.paused.value) 1 else 0)
+            ble?.command(Protocol.CMD_PAUSE, if (AppState.paused.value || !AppState.capturing.value) 1 else 0)
             ble?.command(Protocol.CMD_GET_STATUS)
             ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_READY.toByte())
         }
@@ -346,6 +367,9 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)" }
             Protocol.EV_PAUSE -> {
+                // Resuming on the clip (hold 2 s, "Kotoba privacy off") while not capturing starts capturing
+                if (arg == 0 && !AppState.capturing.value) { setCapturing(true); return }
+                if (arg == 1 && !AppState.capturing.value) return
                 val changed = AppState.paused.value != (arg == 1)
                 AppState.paused.value = arg == 1
                 if (arg == 1) speech.stop()

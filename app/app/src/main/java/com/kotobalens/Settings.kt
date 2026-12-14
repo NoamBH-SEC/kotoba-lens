@@ -128,6 +128,9 @@ class Settings private constructor(ctx: Context) {
     /** The phone's hotspot, so the clip can stream away from home. */
     var hotspotSsid: String get() = s("hotspotSsid", ""); set(v) = edit { putString("hotspotSsid", v.trim()) }
     var hotspotPass: String get() = s("hotspotPass", ""); set(v) = edit { putString("hotspotPass", v) }
+    /** Which network the clip joins for video: "hotspot" (always the phone's hotspot) or "home" (your home
+     *  Wi-Fi when the phone is on it, the hotspot otherwise). */
+    var videoNetwork: String get() = s("videoNetwork", "hotspot"); set(v) = edit { putString("videoNetwork", v) }
 
     // ---- Clip hardware (sent to the clip; it restarts when these change) ----
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
@@ -177,6 +180,8 @@ class Settings private constructor(ctx: Context) {
 
     // ---- The paired clip ----
     var deviceAddress: String get() = s("deviceAddress", ""); set(v) = edit { putString("deviceAddress", v) }
+    /** Capturing: automatic photos and sentences. Off = connected only (for updates, video, settings). */
+    var capturing: Boolean get() = b("capturing", false); set(v) = edit { putBoolean("capturing", v) }
     var keepScreenOn: Boolean get() = b("keepScreenOn", false); set(v) = edit { putBoolean("keepScreenOn", v) }
 
     fun visionModelList() = visionModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }

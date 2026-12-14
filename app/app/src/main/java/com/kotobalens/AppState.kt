@@ -37,6 +37,8 @@ object AppState {
     /** Voice commands on the clip: 0 off, 1 listening, 2 needs the one-time USB install, 3 not enough memory, -1 unknown. */
     val clipVoice = MutableStateFlow(-1)
     val paused = MutableStateFlow(false)
+    /** Making automatic sentences. Off = only connected to the clip (updates, video, settings, presses). */
+    val capturing = MutableStateFlow(false)
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)
     val quizQuestion = MutableStateFlow("")

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import com.kotobalens.ui.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.core.content.ContextCompat
 /** Settings → Wi-Fi photos at home. */
 @Composable
 fun WifiSettings(s: Settings) {
+    s.changes.collectAsState().value          // redraw when any setting changes (switches update at once)
     val ctx = LocalContext.current
     var ssid by remember { mutableStateOf(s.homeSsid) }
     var msg by remember { mutableStateOf("") }

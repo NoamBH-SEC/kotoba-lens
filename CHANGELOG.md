@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Connect and capture are separate.** Home has **Connect** (links the clip for updates, video and settings, with no automatic photos or sentences) and **Start capturing**. While capturing: Pause/Resume, **Stop capturing**, and **Disconnect**. A press of the clip's button still gets an answer when only connected, and resuming on the clip (hold 2 s, or "Kotoba privacy off") starts capturing. Opening the app connects and remembers whether you were capturing.
+- **Video: "The clip joins, for video": the phone's hotspot (default) or home Wi-Fi.** On the hotspot setting the clip always joins the hotspot, even when the phone is also on a Wi-Fi network. Before, a phone on home Wi-Fi sent the clip there, where some routers keep devices apart.
+- **Fixed: switches didn't change until you left the page and came back** (Settings pages, History and others).
+
 ## 2.0.44
 
 - **History: the play button now plays and stops.** Press once to play; it shows a spinner while the voice is made, then a pause icon and "Playing…". Press again to stop, and the next press starts from the beginning. Pressing quickly no longer plays the sentence several times. If your media volume is all the way down, it tells you.

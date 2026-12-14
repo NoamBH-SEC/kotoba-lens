@@ -81,6 +81,8 @@ class Pipeline(
         lastPhotoAt = System.currentTimeMillis()
         if (AppState.paused.value) return
         val pressed = reason != Protocol.REASON_AUTO
+        // Not capturing (connected only): a press still gets an answer, automatic photos don't
+        if (!pressed && !AppState.capturing.value) return
         // An automatic photo while still busy with the last one is skipped (the clip sends another later).
         if (!pressed && busy.isLocked) return
         // Pacing: automatic sentences are spaced out so the free calls last the day. Presses always go through.
