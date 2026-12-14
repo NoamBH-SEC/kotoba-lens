@@ -318,7 +318,39 @@ fun HomeScreen() {
         if (answer.isNotEmpty() && answer != "…") Text(answer, modifier = Modifier.padding(vertical = K.s8))
         if (!running) Hint("Start the app above to ask questions.")
 
+        LastHour(last)
+
         Spacer(Modifier.height(K.s24))
+    }
+}
+
+/**
+ * Home: what it said in the last hour, newest first, in a box with its own scroll, so you can glance at
+ * what just happened (and scroll down to the start of the hour) without making the page long.
+ * The full list, with any time range, is on the History tab.
+ */
+@Composable
+fun LastHour(last: Entry?) {
+    val ctx = LocalContext.current
+    val store = remember { Store(ctx) }
+    var entries by remember { mutableStateOf(emptyList<Entry>()) }
+    // Fresh when something new is said, and every minute so older lines drop off
+    LaunchedEffect(last) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                store.entriesIn(now - 3_600_000L, now + 1, HistoryKinds.TALK + HistoryKinds.SENTENCES)
+            }.sortedByDescending { it.time }
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+    Title("Last hour")
+    if (entries.isEmpty()) { Hint("Nothing in the last hour yet. Everything is on the History tab."); return }
+    Hint("${entries.size} in the last hour, newest first. Scroll inside the box; older ones are on the History tab.")
+    Panel(Modifier.padding(top = K.s8)) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+            items(entries.size, key = { entries[it].time }) { i -> HistoryRow(entries[i]) }
+        }
     }
 }
 
