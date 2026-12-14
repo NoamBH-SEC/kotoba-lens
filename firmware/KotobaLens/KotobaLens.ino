@@ -499,12 +499,20 @@ bool cameraStart() {
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
   esp_err_t camErr = esp_camera_init(&c);
+  if (camErr != ESP_OK && wantHi) {             // full size didn't fit: try the normal size before giving up
+    c.frame_size = FRAMESIZE_VGA; c.jpeg_quality = 12;
+    camErr = esp_camera_init(&c);
+    if (camErr == ESP_OK) wantHi = false;
+  }
   if (camErr != ESP_OK) {
     static uint32_t told = 0;
     if (!told || millis() - told > 600000) {
       told = millis();
-      char m[96];
-      snprintf(m, sizeof m, "Camera didn't start (error 0x%x): is the camera board clicked on?", camErr);
+      char m[160];
+      snprintf(m, sizeof m, "Camera didn't start (error 0x%x; memory %u KB, largest %u KB, PSRAM %u KB free%s)", camErr,
+               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+               (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), voiceRun ? ", voice commands on" : "");
       sendLog(m);
     }
     return false;
@@ -1335,11 +1343,12 @@ void handleCommand(const uint8_t *d, size_t n) {
         if (2 + sl < n) {
           size_t pl = d[2 + sl];
           if (3 + sl + pl <= n && sl <= 32 && pl <= 64) {
-            wifiSsid = String((const char *)(d + 2), sl);
-            wifiPass = String((const char *)(d + 3 + sl), pl);
+            String ns = String((const char *)(d + 2), sl), np = String((const char *)(d + 3 + sl), pl);
+            if (ns == wifiSsid && np == wifiPass) { sendStatus(); break; }   // the same network: stay connected
+            wifiSsid = ns; wifiPass = np;
             prefs.putString("wssid", wifiSsid);
             prefs.putString("wpass", wifiPass);
-            if (wifiState != WS_OFF) wifiOff(WS_OFF);   // join the new network next time
+            if (wifiState != WS_OFF) wifiOff(WS_OFF);   // a different network: join it instead
             if (wifiWanted) wifiOn();
             sendStatus();
           }

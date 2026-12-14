@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Wi-Fi no longer goes off and on when you open the Video screen.** Opening it (or "Try again") sent the clip its Wi-Fi name and password again, and the clip treated that as a new network: it disconnected and joined again. The clip now stays connected when the network is the same.
+- **Camera after voice commands:** if the full-size camera doesn't fit in memory, the clip falls back to the normal size instead of failing, and a camera failure now logs how much memory was free and whether voice commands were on.
+
 ## 2.0.79
 
 - **Switching voice commands on no longer drops the clip off Wi-Fi.** Voice commands now start fine (your log shows "Voice commands on"), but starting them raised the processor speed, and changing the speed while Wi-Fi is connected knocked Wi-Fi off for about 20 seconds. The clip now runs at full speed the whole time Wi-Fi is on and only changes speed while Wi-Fi is off.
