@@ -2,9 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.70
 
 - **Same voice every time:** each Japanese sentence's Gemini voice is now kept on the phone (up to 60 MB, the least recently played dropped first), so playing it again from Home or History sounds exactly the same and uses no free voice calls. Before, every replay asked Gemini again, and when its free limit ran out the phone's own voice stood in, which sounds higher and quicker. The activity log now says when the phone's voice is used.
+
+## 2.0.68
+
 - **Clip updates start more reliably:** the app waits for the clip to reconnect if Bluetooth dropped during the download, turns the clip's Wi-Fi off for the update (Wi-Fi joining a network leaves Bluetooth little radio time) and back on after, and tries to start up to 4 times. The message says what went wrong if it still can't.
 
 ## 2.0.66
