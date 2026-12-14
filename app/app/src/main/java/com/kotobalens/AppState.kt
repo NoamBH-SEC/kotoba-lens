@@ -38,6 +38,8 @@ object AppState {
     val clipVoice = MutableStateFlow(-1)
     /** The clip is resting: nothing has changed for a while, so it only looks now and then. */
     val clipResting = MutableStateFlow(false)
+    /** New firmware is being sent to the clip (its Wi-Fi stays off meanwhile). */
+    val clipUpdating = MutableStateFlow(false)
     val paused = MutableStateFlow(false)
     /** Making automatic sentences. Off = only connected to the clip (updates, video, settings, presses). */
     val capturing = MutableStateFlow(false)

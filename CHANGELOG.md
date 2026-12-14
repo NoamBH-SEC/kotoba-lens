@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Clip updates start more reliably:** the app waits for the clip to reconnect if Bluetooth dropped during the download, turns the clip's Wi-Fi off for the update (Wi-Fi joining a network leaves Bluetooth little radio time) and back on after, and tries to start up to 4 times. The message says what went wrong if it still can't.
+
 ## 2.0.66
 
 - **Voice commands text tidied:** a short description when off, and only the phrases and what they do while listening.

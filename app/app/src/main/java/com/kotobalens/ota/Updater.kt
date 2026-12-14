@@ -183,6 +183,15 @@ class Updater(private val ctx: Context) {
     /** Sends new firmware to the clip. Returns a message for the screen. */
     suspend fun updateClip(ble: BleClient, r: Release, progress: (String) -> Unit): String {
         if (!ble.ready) return "Connect the clip first."
+        AppState.clipUpdating.value = true
+        try { return updateClipInner(ble, r, progress) }
+        finally {
+            AppState.clipUpdating.value = false
+            com.kotobalens.NarratorService.instance?.wifi?.retryNow()   // the clip's Wi-Fi back on
+        }
+    }
+
+    private suspend fun updateClipInner(ble: BleClient, r: Release, progress: (String) -> Unit): String {
         val a = r.asset(FIRMWARE_ASSET) ?: return "This release has no firmware file."
         val bin = runCatching { download(a, progress) }.getOrElse { return it.message ?: "Download failed" }
         // Check the download against the fingerprint published with it
@@ -201,8 +210,26 @@ class Updater(private val ctx: Context) {
         System.arraycopy(sha, 0, begin, 5, 32)
         val wait = CompletableDeferred<Pair<Long, Int>>()
         ack = wait
-        if (!ble.write(begin)) return "Couldn't start the update."
-        val first = withTimeoutOrNull(5000) { wait.await() } ?: return "The clip didn't answer."
+        // The clip may have dropped Bluetooth during the download (or be restarting): wait for it.
+        // Its Wi-Fi goes off for the update: Wi-Fi and Bluetooth share one radio, and Wi-Fi trying to join
+        // a network leaves Bluetooth little time. Then a few tries to start.
+        var first: Pair<Long, Int>? = null
+        for (attempt in 1..4) {
+            var waited = 0
+            while (!ble.ready && waited < 30_000) {
+                progress("Waiting for the clip to reconnect…"); delay(500); waited += 500
+            }
+            if (!ble.ready) return "The clip isn't connected (it may be restarting or out of range). Try again when Home says connected."
+            if (attempt == 1) { progress("Getting the clip ready…"); ble.command(Protocol.CMD_WIFI, 0); delay(1500) }
+            progress("Starting the update" + (if (attempt > 1) " (try $attempt)…" else "…"))
+            if (ble.write(begin)) {
+                first = withTimeoutOrNull(6000) { wait.await() }
+                if (first != null) break
+            }
+            delay(2000)
+        }
+        if (first == null) return "Couldn't start the update: the clip didn't answer over Bluetooth. Keep the phone " +
+            "next to the clip and try again; if it keeps failing, turn Voice commands off first."
         if (first.second == Protocol.OTA_TOO_BIG) return "The clip says the firmware is too big or it's out of memory."
 
         val size = ble.chunkSize
