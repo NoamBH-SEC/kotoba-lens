@@ -168,20 +168,15 @@ fun VideoScreen(onBack: () -> Unit) {
 
         // ---- Voice
         Title("Voice commands")
+        val phrases = "\"Kotoba start recording\": start video\n\"Kotoba stop recording\": stop video\n" +
+            "\"Kotoba privacy on / off\": pause / resume photos\n\"Kotoba start capturing Japanese\": start capturing"
         SwitchRow("Listen for voice commands", when {
-            !s.voiceCommands -> "Off. When on, the clip itself recognises these phrases (no phone or internet needed) " +
-                "and keeps listening after the phone leaves. Only the full phrases work:\n" +
-                "\"Kotoba start recording\" / \"Kotoba stop recording\": video.\n" +
-                "\"Kotoba privacy on\" / \"Kotoba privacy off\": pause and resume taking photos (a video keeps going).\n" +
-                "\"Kotoba start capturing Japanese\": Start capturing, in Japanese mode (with the phone connected)."
-            voice == 1 -> "Listening. The clip stays awake at full speed while this is on, so the battery runs down " +
-                "noticeably faster."
-            voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +
-                "Voice commands. Video and everything else work meanwhile."
-            voice == 3 -> "Not enough memory on the clip right now; it tries again by itself in a moment."
-            voice == 4 -> "Held back: the clip restarted while voice commands were on. Turn this off and on to try " +
-                "again. The activity log (Settings → Advanced) says why, in a line starting \"Clip: The clip restarted after\"."
-            !ready -> "Turns on when the clip connects."
+            !s.voiceCommands -> "The clip hears these itself, no phone or internet needed (uses more battery):\n$phrases"
+            voice == 1 -> phrases
+            voice == 2 -> "Needs the one-time USB install first (guide: Voice commands)."
+            voice == 3 -> "Not enough memory on the clip right now; trying again shortly."
+            voice == 4 -> "Held back: the clip restarted. Turn off and on to retry (details in the activity log)."
+            !ready -> "Starts when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
 
