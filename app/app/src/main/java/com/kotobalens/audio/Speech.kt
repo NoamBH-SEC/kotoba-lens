@@ -68,6 +68,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         val t = androidTts() ?: return null
         t.language = if (s.english) Locale.US else Locale.JAPAN
         t.setSpeechRate(settings.androidRate)
+        t.setPitch(1.0f)
         val file = File(ctx.cacheDir, "tts.wav")
         file.delete()
         val done = CompletableDeferred<Boolean>()
@@ -83,11 +84,48 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         Codec.fromWav(file.readBytes())
     }
 
-    /** One piece of speech: Gemini voice first, then the phone's voice. */
+    /**
+     * One piece of speech: Gemini's voice first (kept on the phone, so playing it again sounds exactly the
+     * same and uses no free calls), then the phone's own voice. The phone's voice sounds different (often
+     * higher and quicker), so the log says when it stands in.
+     */
     suspend fun synth(s: Say, online: Boolean = true, style: String = Gemini.STYLE_NORMAL): Pcm? {
         if (s.text.isBlank()) return null
-        if (online) gemini.tts(s.text, style)?.let { return it }
+        val key = cacheFile(s.text, style)
+        if (settings.useGeminiVoice) cached(key)?.let { return it }
+        if (online) gemini.tts(s.text, style)?.let { p -> save(key, p); return p }
+        if (online && settings.useGeminiVoice && settings.apiKey.isNotBlank() &&
+            System.currentTimeMillis() - lastFallbackNote > 3_600_000L) {
+            lastFallbackNote = System.currentTimeMillis()
+            AppState.log("Gemini's voice isn't available right now (free limit or no connection): using the phone's voice")
+        }
         return synthAndroid(s)
+    }
+
+    // ------------------------------------------------------------ Gemini voice kept on the phone
+    private var lastFallbackNote = 0L
+    private val voiceDir by lazy { File(ctx.filesDir, "voice").apply { mkdirs() } }
+
+    private fun cacheFile(text: String, style: String): File {
+        val h = java.security.MessageDigest.getInstance("SHA-1")
+            .digest((settings.voiceName + "|" + style + "|" + text).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(voiceDir, "$h.wav")
+    }
+
+    private fun cached(f: File): Pcm? = if (!f.exists()) null else runCatching {
+        f.setLastModified(System.currentTimeMillis())        // recently played ones are kept longest
+        Codec.fromWav(f.readBytes())
+    }.getOrNull()
+
+    private fun save(f: File, p: Pcm) {
+        runCatching {
+            f.writeBytes(Codec.toWav(p))
+            // At most 60 MB (several hundred sentences); the least recently played go first
+            val all = voiceDir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+            var total = 0L
+            for (x in all) { total += x.length(); if (total > 60_000_000L) x.delete() }
+        }
     }
 
     // ------------------------------------------------------------ where to play
