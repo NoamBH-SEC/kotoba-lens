@@ -1,4 +1,3 @@
-#include "mbedtls/sha256.h"
 // =====================================================================
 //  Video: records to the microSD card, streams live over Wi-Fi to the app,
 //  and lets the app list, download and delete the recordings.
@@ -724,17 +723,14 @@ static esp_err_t hModel(httpd_req_t *r) {
     got += n;
   }
   // Read it back and check it is exactly what the phone sent
-  mbedtls_sha256_context c;
-  mbedtls_sha256_init(&c);
-  mbedtls_sha256_starts(&c, 0);
+  Sha256Run c;
+  sha256Begin(&c);
+  uint8_t h[32];
   for (size_t o = 0; o < len; o += 4096) {
     size_t n = len - o < 4096 ? len - o : 4096;
     esp_partition_read(p, o, buf, n);
-    mbedtls_sha256_update(&c, buf, n);
+    sha256Part(&c, buf, n, o + n >= len, h);
   }
-  uint8_t h[32];
-  mbedtls_sha256_finish(&c, h);
-  mbedtls_sha256_free(&c);
   free(buf);
   char hex[65];
   for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]);

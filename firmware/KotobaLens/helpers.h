@@ -153,6 +153,31 @@ static void sha256Block(uint32_t h[8], const uint8_t *p) {
   h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
 }
 
+// SHA-256 in pieces (for data too big to hold at once): every piece but the last a multiple of 64 bytes.
+struct Sha256Run { uint32_t h[8]; uint64_t len; };
+static void sha256Begin(Sha256Run *s) {
+  static const uint32_t iv[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+  memcpy(s->h, iv, sizeof iv); s->len = 0;
+}
+static void sha256Part(Sha256Run *s, const uint8_t *data, size_t len, bool last, uint8_t out[32]) {
+  size_t full = len / 64;
+  for (size_t i = 0; i < full; i++) sha256Block(s->h, data + i * 64);
+  s->len += len;
+  if (!last) return;
+  uint8_t tail[128] = {0};
+  size_t rest = len - full * 64;
+  memcpy(tail, data + full * 64, rest);
+  tail[rest] = 0x80;
+  size_t tailLen = (rest < 56) ? 64 : 128;
+  uint64_t bits = s->len * 8;
+  for (int i = 0; i < 8; i++) tail[tailLen - 1 - i] = (uint8_t)(bits >> (8 * i));
+  sha256Block(s->h, tail);
+  if (tailLen == 128) sha256Block(s->h, tail + 64);
+  for (int i = 0; i < 8; i++) {
+    out[i*4] = s->h[i] >> 24; out[i*4+1] = s->h[i] >> 16; out[i*4+2] = s->h[i] >> 8; out[i*4+3] = s->h[i];
+  }
+}
+
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
   uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
   size_t full = len / 64;
