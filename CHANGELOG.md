@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.56
 
 - **Notification buttons match the Home screen:** Start capturing when connected but not capturing; Pause (or Resume) and Stop capturing while capturing; Disconnect (was Stop) always.
 
