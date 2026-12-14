@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun ClipScreen() {
+    if (Nav.clipView.value == "video") { com.kotobalens.video.VideoScreen(onBack = { Nav.clipView.value = "main" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
     val conn by AppState.conn.collectAsState()
@@ -98,10 +99,18 @@ fun ClipScreen() {
         }
         if (sdMsg.isNotEmpty() && sdMsg != "Checking…") Hint(sdMsg, Modifier.padding(top = K.s4))
 
+        // ---- Video
+        Title("Video")
+        val vmode by AppState.clipVideo.collectAsState()
+        Hint(if (vmode.startsWith("rec")) "Recording on the clip's card now." else
+            "Record 960×540 video with sound on the clip's card, watch live, and make 720p MP4s (optionally smoothed to 60 fps).")
+        Button(onClick = { Nav.clipView.value = "video" }, modifier = Modifier.padding(top = K.s8)) { Text("Open Video") }
+
         // ---- Button guide
         Title("The clip's button")
         for ((press, what) in listOf("1 press" to "Describe now", "2 presses" to "Repeat, or hear the quiz answer",
-            "3 presses" to "Talk to it", "Hold 2 s" to "Pause or resume", "Hold 6 s" to "Let a new phone pair")) {
+            "3 presses" to "Talk to it", "4 presses" to "Start or stop video (needs a card)", "Hold 2 s" to "Pause or resume",
+            "Hold 6 s" to "Let a new phone pair")) {
             Row(Modifier.padding(vertical = 3.dp)) {
                 Text(press, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.width(88.dp))
                 Text(what, style = MaterialTheme.typography.bodySmall)

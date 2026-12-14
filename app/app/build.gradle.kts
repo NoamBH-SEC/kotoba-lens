@@ -16,7 +16,19 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "2.0.$buildNumber"
+        // Frame generation is built for 64-bit ARM phones (all recent phones, including the Galaxy S25)
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
+
+    // AI frame generation (RIFE on ncnn), built when the GitHub build has downloaded ncnn into src/main/cpp/ncnn.
+    // Without it the app still builds; the Video screen then offers no smoothing.
+    if (file("src/main/cpp/ncnn").exists()) {
+        externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
+        (System.getenv("ANDROID_NDK_LATEST_HOME") ?: System.getenv("ANDROID_NDK_HOME"))?.let { ndkPath = it }
+        defaultConfig { externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } } }
+    }
+    // The model files are read as they are; compressing them in the APK gains nothing
+    androidResources { noCompress += listOf("bin", "param") }
 
     signingConfigs {
         create("release") {

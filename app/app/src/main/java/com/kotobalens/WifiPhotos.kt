@@ -34,6 +34,9 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private var sentCreds = ""
     private var retryAfter = 0L          // after a failure, wait before trying again
     private var verifiedToken = ""
+    /** The Video screen is open (or live view is on): keep the clip on Wi-Fi, at home or on the phone's hotspot. */
+    @Volatile var videoWanted = false
+        set(v) { if (field != v) { field = v; retryAfter = 0; scope.launch { sendCredentials(); evaluate() } } }
 
     fun start() {
         scope.launch {
@@ -99,13 +102,25 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         }
     }
 
+    /** Which network the clip should join: your home Wi-Fi when the phone is on it, else the phone's hotspot for video. */
+    private fun network(): Pair<String, String>? {
+        val home = s.homeSsid.isNotBlank() && (s.wifiPhotos || videoWanted) && onHomeWifi()
+        return when {
+            home -> s.homeSsid to s.homeWifiPass
+            videoWanted && s.hotspotSsid.isNotBlank() -> s.hotspotSsid to s.hotspotPass
+            s.homeSsid.isNotBlank() -> s.homeSsid to s.homeWifiPass
+            else -> null
+        }
+    }
+
     private suspend fun sendCredentials() {
         val b = ble() ?: return
-        if (!b.ready || s.homeSsid.isBlank()) return
-        val key = s.homeSsid + "\u0000" + s.homeWifiPass
+        if (!b.ready) return
+        val (name, password) = network() ?: return
+        val key = name + "\u0000" + password
         if (key == sentCreds) return
-        val ssid = s.homeSsid.toByteArray()
-        val pass = s.homeWifiPass.toByteArray()
+        val ssid = name.toByteArray()
+        val pass = password.toByteArray()
         if (ssid.size > 32 || pass.size > 64) { AppState.log("Wi-Fi name or password too long for the clip"); return }
         val m = byteArrayOf(Protocol.CMD_WIFI_SET.toByte(), ssid.size.toByte()) + ssid + byteArrayOf(pass.size.toByte()) + pass
         if (b.write(m)) sentCreds = key
@@ -114,7 +129,10 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private suspend fun evaluate() {
         val b = ble() ?: return
         if (!b.ready) return
-        val wanted = s.wifiPhotos && s.homeSsid.isNotBlank() && System.currentTimeMillis() >= retryAfter && onHomeWifi()
+        val photos = s.wifiPhotos && s.homeSsid.isNotBlank() && onHomeWifi()
+        val video = videoWanted && (s.homeSsid.isNotBlank() && onHomeWifi() || s.hotspotSsid.isNotBlank())
+        val wanted = (photos || video) && System.currentTimeMillis() >= retryAfter
+        if (wanted) sendCredentials()
         if (wanted == sentWanted) return
         if (wanted) sendCredentials()
         if (b.command(Protocol.CMD_WIFI, if (wanted) 1 else 0)) sentWanted = wanted
@@ -153,7 +171,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private fun get(path: String, timeoutMs: Int): ByteArray? = runCatching {
         val host = ip
         Socket().use { so ->
-            wifiNetwork()?.bindSocket(so)
+            com.kotobalens.video.ClipHttp.networkFor(ctx, host)?.bindSocket(so)
             so.connect(InetSocketAddress(host, 80), 3000)
             so.soTimeout = timeoutMs
             so.getOutputStream().apply {

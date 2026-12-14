@@ -13,8 +13,14 @@
 //    hold 2 s   = pause / resume
 //    hold 6 s   = pairing mode (forget the old phone, pair a new one)
 //
+//    4 presses  = start / stop recording video to the microSD card
+//
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full
 //  size; the phone switches it on and off. Bluetooth is still used for the rest.
+//
+//  Video (needs a microSD card): 960x540 at about 35 frames a second with sound,
+//  saved as AVI files. The phone turns them into 720p MP4s. Over Wi-Fi the clip
+//  also streams live video and serves a page for downloading the recordings.
 //
 //  Hardware settings: config.h. Everything else: the phone app.
 //  Libraries: NimBLE-Arduino (by h2zero), version 2.
@@ -26,6 +32,7 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <SD.h>
+#include <SD_MMC.h>
 #include <sys/time.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -36,10 +43,14 @@
 #include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "esp_http_server.h"
 
 #include "config.h"
 #include "protocol.h"
 #include "helpers.h"
+#include "avi.h"
+#include "videopage.h"
 
 #ifndef FW_VERSION
 #define FW_VERSION "2.0.0"   // the GitHub build replaces this with 2.0.<build number>
@@ -48,7 +59,7 @@
 // ---------------------------------------------------------------------
 //  Types (declared first so the Arduino IDE's automatic prototypes compile)
 // ---------------------------------------------------------------------
-enum ButtonEvent { BTN_NONE, BTN_SINGLE, BTN_DOUBLE, BTN_TRIPLE, BTN_HOLD_SHORT, BTN_HOLD_LONG };
+enum ButtonEvent { BTN_NONE, BTN_SINGLE, BTN_DOUBLE, BTN_TRIPLE, BTN_QUAD, BTN_HOLD_SHORT, BTN_HOLD_LONG };
 struct RxMsg { uint8_t *data; uint16_t len; };
 enum WifiState { WS_OFF, WS_CONNECTING, WS_READY, WS_FAILED };
 struct ClipConfig {
@@ -120,6 +131,13 @@ bool pendingVerify = false, markedValid = false;
 //  Small utilities
 // ---------------------------------------------------------------------
 bool sdMounted = false;
+bool sdIsMmc = false;              // fast 1-bit SD_MMC mode (else SPI)
+fs::FS &card() { return sdIsMmc ? (fs::FS &)SD_MMC : (fs::FS &)SD; }
+uint8_t cardType() { return sdIsMmc ? SD_MMC.cardType() : SD.cardType(); }
+uint64_t cardFreeBytes() {
+  if (!sdMounted) return 0;
+  return sdIsMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
+}
 uint32_t sdRetryAt = 0;
 uint16_t sdQueued = 0;
 const uint32_t SD_RETRY_MS = 3UL * 60 * 60 * 1000;   // look for a card every 3 hours (or when asked)
@@ -139,6 +157,21 @@ String readySdPath;               // set if it came from the microSD card (delet
 uint8_t wifiMisses = 0;           // photos the phone didn't fetch in time
 
 bool wifiReady() { return wifiState == WS_READY && web != nullptr; }
+
+// Video (Video.ino)
+extern volatile bool vidRun, vidRec;
+extern volatile int vidStreamers;
+void videoLoop();
+void videoStartRecording(bool fromButton);
+void videoStopRecording(const char *why);
+void videoStopAll();
+bool videoLatestPhoto(uint8_t **buf, size_t *len);
+void videoServersStart();
+void videoServersStop();
+void videoStatusJson(char *out, size_t n);
+void videoLoadPrefs();
+void videoApplyConfig(const char *js);
+void videoNewPageKey();
 const char *wifiStateText() {
   switch (wifiState) {
     case WS_CONNECTING: return "connecting";
@@ -212,7 +245,7 @@ void sendLog(const char *text) {
 }
 
 void sendStatus() {
-  char js[420];
+  char js[700];
   String ip = wifiReady() ? WiFi.localIP().toString() : String("");
   snprintf(js, sizeof js,
            "{\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
@@ -223,7 +256,10 @@ void sendStatus() {
            dividerFitted ? "true" : "false", otaActive ? "true" : "false",
            cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued,
            wifiStateText(), ip.c_str(), wifiReady() ? wifiToken : "");
-  uint8_t buf[430];
+  size_t used = strlen(js) - 1;                // drop the closing brace and add the video fields
+  js[used] = 0;
+  videoStatusJson(js + used, sizeof(js) - used);
+  uint8_t buf[710];
   size_t n = strlen(js);
   buf[0] = MSG_STATUS;
   memcpy(buf + 1, js, n);
@@ -344,6 +380,7 @@ bool camHi = false;                  // started for full-size photos (Wi-Fi mode
 framesize_t camMax = FRAMESIZE_VGA;  // the biggest size this camera gives
 
 bool cameraStart() {
+  if (vidRun) return false;          // the camera is busy with video
   bool wantHi = wifiReady();
   if (camOn && camHi == wantHi) return true;
   if (camOn) { esp_camera_deinit(); camOn = false; }
@@ -379,7 +416,7 @@ bool cameraStart() {
 }
 
 void cameraStop() {
-  if (!camOn) return;
+  if (!camOn || vidRun) return;
   esp_camera_deinit();
   camOn = false;
   camHi = false;
@@ -474,7 +511,8 @@ camera_fb_t *grabPhoto() {
 //  so a card can be added or removed at any time.
 // ---------------------------------------------------------------------
 void sdUnmount() {
-  SD.end();
+  if (sdIsMmc) SD_MMC.end(); else SD.end();
+  sdIsMmc = false;
   sdMounted = false;
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, HIGH);       // LED off
@@ -482,22 +520,39 @@ void sdUnmount() {
 
 bool sdReady() {
   if (sdMounted) {
-    if (SD.cardType() != CARD_NONE) return true;
+    if (cardType() != CARD_NONE) return true;
+    if (vidRec) return false;        // a write error during a recording is handled there
     sdUnmount();                     // card was taken out
   }
   if ((int32_t)(millis() - sdRetryAt) < 0) return false;
   sdRetryAt = millis() + SD_RETRY_MS;
-  SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
-  if (SD.begin(PIN_SD_CS, SPI, 10000000) && SD.cardType() != CARD_NONE) {
+  // Fast 1-bit SD_MMC mode first (about twice SPI's speed, needed for video). The card's
+  // DAT3 line is the LED pin, which must stay high (LED off) for the card to choose this mode.
+  pinMode(PIN_LED, OUTPUT);
+  digitalWrite(PIN_LED, HIGH);
+  bool ok = false;
+  SD_MMC.setPins(PIN_SD_SCK, PIN_SD_MOSI, PIN_SD_MISO);    // CLK, CMD, D0
+  for (int freq : {SDMMC_FREQ_HIGHSPEED, SDMMC_FREQ_DEFAULT}) {
+    if (SD_MMC.begin("/sdcard", true, false, freq) && SD_MMC.cardType() != CARD_NONE) { ok = true; sdIsMmc = true; break; }
+    SD_MMC.end();
+  }
+  if (!ok) {                         // some cards only work in SPI mode
+    SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+    ok = SD.begin(PIN_SD_CS, SPI, 20000000) && SD.cardType() != CARD_NONE;
+    if (!ok) { SD.end(); ok = SD.begin(PIN_SD_CS, SPI, 10000000) && SD.cardType() != CARD_NONE; }
+    sdIsMmc = false;
+  }
+  if (ok) {
     sdMounted = true;
-    if (!SD.exists("/kotoba")) SD.mkdir("/kotoba");
+    if (!card().exists("/kotoba")) card().mkdir("/kotoba");
+    if (!card().exists("/video")) card().mkdir("/video");
     sdQueued = 0;                    // count photos left from before
-    File dir = SD.open("/kotoba");
+    File dir = card().open("/kotoba");
     if (dir) {
       for (File f = dir.openNextFile(); f; f = dir.openNextFile()) { if (!f.isDirectory()) sdQueued++; f.close(); }
       dir.close();
     }
-    Serial.println("microSD card found");
+    Serial.printf("microSD card found (%s mode)\n", sdIsMmc ? "SD_MMC 1-bit" : "SPI");
     return true;
   }
   sdUnmount();
@@ -508,11 +563,11 @@ void sdSave(camera_fb_t *fb) {
   if (!sdReady() || sdQueued >= 400) return;
   char path[48];
   snprintf(path, sizeof path, "/kotoba/%010lu_%08lu.jpg", (unsigned long)nowEpoch(), (unsigned long)millis());
-  File f = SD.open(path, FILE_WRITE);
+  File f = card().open(path, FILE_WRITE);
   if (!f) { sdUnmount(); return; }
   size_t w = f.write(fb->buf, fb->len);
   f.close();
-  if (w != fb->len) { SD.remove(path); sdUnmount(); return; }
+  if (w != fb->len) { card().remove(path); sdUnmount(); return; }
   sdQueued++;
   lastSentMs = millis();
   haveSent = true;
@@ -521,12 +576,12 @@ void sdSave(camera_fb_t *fb) {
 // Sends one waiting photo from the card (called from the loop while connected).
 void sdSendOne() {
   static uint32_t lastTry = 0;
-  if (!secured || otaActive || recording || millis() - lastTry < 300) return;
+  if (!secured || otaActive || recording || vidRec || millis() - lastTry < 300) return;
   lastTry = millis();
   if (!sdMounted && sdQueued == 0) return;
   if (wifiReady() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
-  File dir = SD.open("/kotoba");
+  File dir = card().open("/kotoba");
   if (!dir) { sdQueued = 0; return; }
   File f = dir.openNextFile();
   while (f && f.isDirectory()) { f.close(); f = dir.openNextFile(); }
@@ -551,12 +606,21 @@ void sdSendOne() {
   }
   free(buf);
   if (ok || len == 0 || len >= 400000) {
-    SD.remove(name);
+    card().remove(name);
     if (sdQueued) sdQueued--;
   }
 }
 
 void captureNow(uint8_t reason) {
+  if (vidRun) {                                // video is running: send its newest frame
+    uint8_t *buf; size_t len;
+    if (!videoLatestPhoto(&buf, &len)) { sendLog("No video frame yet"); return; }
+    camera_fb_t f = {};
+    f.buf = buf; f.len = len; f.format = PIXFORMAT_JPEG;
+    sendPhoto(&f, reason, 255);
+    free(buf);
+    return;
+  }
   if (!cameraStart()) { sendLog("Camera failed to start"); return; }
   camera_fb_t *fb = esp_camera_fb_get();       // drop one frame so the photo is fresh
   if (fb) esp_camera_fb_return(fb);
@@ -582,7 +646,7 @@ void autoCheck() {
   // Without the phone, keep looking only if photos can wait on a microSD card.
   bool away = !secured;
   if (away && !(cfg.sdQueue && sdReady())) return;
-  if (paused || !cfg.autoMode || otaActive || recording) return;
+  if (paused || !cfg.autoMode || otaActive || recording || vidRun) return;
   if (millis() - lastCheckMs < cfg.checkSec * 1000UL) return;
   lastCheckMs = millis();
   if (!cameraStart()) return;
@@ -617,6 +681,7 @@ void autoCheck() {
 //  password sent over the encrypted Bluetooth link can fetch them.
 // ---------------------------------------------------------------------
 void wifiOff(WifiState to) {
+  videoServersStop();
   if (web) { web->stop(); delete web; web = nullptr; }
   if (wifiState != WS_OFF || WiFi.getMode() != WIFI_OFF) {
     WiFi.disconnect(true);
@@ -666,6 +731,7 @@ void wifiStep() {
       web->on("/ping", webPing);
       web->begin();
       wifiState = WS_READY;
+      videoServersStart();
       if (camOn) cameraStop();                 // restart the camera ready for full-size photos
       sendLog((String("Wi-Fi photos on: ") + WiFi.localIP().toString()).c_str());
       sendStatus();
@@ -698,7 +764,7 @@ void wifiStep() {
 void photoDone(uint8_t id) {
   if (!readyBuf || id != readyId) return;
   if (readySdPath.length() && sdMounted) {
-    SD.remove(readySdPath);
+    card().remove(readySdPath);
     if (sdQueued) sdQueued--;
   }
   wifiMisses = 0;
@@ -708,7 +774,7 @@ void photoDone(uint8_t id) {
 // "Check microSD card now" in the app.
 void sdCheckNow() {
   sdRetryAt = millis();
-  if (sdMounted && SD.cardType() == CARD_NONE) sdUnmount();
+  if (sdMounted && !vidRec && cardType() == CARD_NONE) sdUnmount();
   bool ok = sdReady();
   char msg[80];
   if (ok) snprintf(msg, sizeof msg, "microSD card found, %u photos waiting", (unsigned)sdQueued);
@@ -728,6 +794,7 @@ bool micBegin() {
 
 void startRecording(uint16_t maxMs, uint8_t purpose) {
   if (!micOk || !micBuf || recording) return;
+  if (vidRec) { sendLog("The microphone is recording video sound: stop the video to talk"); beepKind(3); return; }
   if (!micBegin()) { sendLog("Microphone failed to start"); return; }
   int16_t junk[400];                           // the first ~25 ms are noise
   mic.readBytes((char *)junk, sizeof(junk));
@@ -811,6 +878,8 @@ void beepKind(uint8_t kind) {
     case 2: beep(880, 90); delay(50); beep(440, 150); break;    // paused
     case 3: beep(330, 250); break;                              // error
     case 4: beep(990, 80); break;                               // your turn (quiz)
+    case 5: beep(660, 70); delay(40); beep(990, 70); delay(40); beep(990, 70); break;   // video started
+    case 6: beep(990, 70); delay(40); beep(660, 70); delay(40); beep(440, 120); break;  // video stopped
     default: beep(880, 60); break;
   }
 }
@@ -893,6 +962,7 @@ void readBattery() {
 //  Deep sleep: when no phone is connected for a while. Button wakes it.
 // ---------------------------------------------------------------------
 void goToSleep() {
+  videoStopAll();
   sendEvent(EV_SLEEPING, 0);
   delay(150);
   wifiOff(WS_OFF);
@@ -925,6 +995,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
+  videoApplyConfig(js);
   bool burst = jsonBool(js, "burst", cfg.burst), sdq = jsonBool(js, "sdQueue", cfg.sdQueue);
   uint16_t away = (uint16_t)jsonNum(js, "awayMin", cfg.awayMin);
   if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
@@ -1001,6 +1072,7 @@ void handleCommand(const uint8_t *d, size_t n) {
         otaSize = get32(d + 1);
         memcpy(otaSha, d + 5, 32);
         if (otaSize == 0 || otaSize > 0x300000) { sendOtaAck(0, OTA_TOO_BIG); break; }
+        videoStopAll();                          // frees the video memory for the update
         otaBuf = (uint8_t *)ps_malloc(otaSize);
         if (!otaBuf) { sendOtaAck(0, OTA_TOO_BIG); break; }
         otaActive = true;
@@ -1037,6 +1109,14 @@ void handleCommand(const uint8_t *d, size_t n) {
       else if (wifiState != WS_OFF) { wifiOff(WS_OFF); sendStatus(); }
       break;
     case CMD_PHOTO_DONE: if (n > 1) photoDone(d[1]); break;
+    case CMD_VIDEO:
+      if (n > 1) {
+        if (d[1] == VIDEO_START) videoStartRecording(false);
+        else if (d[1] == VIDEO_STOP) videoStopRecording("stopped from the app");
+        else if (d[1] == VIDEO_NEW_KEY) videoNewPageKey();
+        sendStatus();
+      }
+      break;
     default: break;
   }
 }
@@ -1076,7 +1156,7 @@ ButtonEvent readButton() {
   if (!down && clicks > 0 && now - lastUp > 450) {
     int c = clicks;
     clicks = 0;
-    return c >= 3 ? BTN_TRIPLE : (c == 2 ? BTN_DOUBLE : BTN_SINGLE);
+    return c >= 4 ? BTN_QUAD : (c == 3 ? BTN_TRIPLE : (c == 2 ? BTN_DOUBLE : BTN_SINGLE));
   }
   return BTN_NONE;
 }
@@ -1084,6 +1164,10 @@ ButtonEvent readButton() {
 void handleButton(ButtonEvent e) {
   if (e == BTN_NONE) return;
   if (e == BTN_HOLD_LONG) { openPairing(); return; }
+  if (e == BTN_QUAD) {                         // video works without the phone too
+    if (vidRec) videoStopRecording("stopped with the button"); else videoStartRecording(true);
+    return;
+  }
   if (!secured) { beepKind(3); return; }
   switch (e) {
     case BTN_SINGLE:
@@ -1093,7 +1177,7 @@ void handleButton(ButtonEvent e) {
       break;
     case BTN_DOUBLE: sendEvent(EV_PRESS_2, 0); break;
     case BTN_TRIPLE:
-      if (micOk) { sendEvent(EV_TALK_START, 1); startRecording(8000, 1); }
+      if (micOk && !vidRec) { sendEvent(EV_TALK_START, 1); startRecording(8000, 1); }
       else beepKind(3);
       break;
     case BTN_HOLD_SHORT:
@@ -1124,6 +1208,7 @@ void setup() {
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
+  videoLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it
   if (dividerFitted) {
     analogReadResolution(12);
@@ -1170,6 +1255,7 @@ void loop() {
 
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }
+  videoLoop();
   autoCheck();
   sdSendOne();
 
@@ -1196,7 +1282,7 @@ void loop() {
   // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
   uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
                       ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
-  if (!connected && !otaActive && (int32_t)(millis() - pairingUntil) >= 0 &&
+  if (!connected && !otaActive && !vidRun && (int32_t)(millis() - pairingUntil) >= 0 &&
       millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 

@@ -15,6 +15,7 @@ object Nav {
     val historyView = mutableStateOf("days")    // "days" or "photos"
     val settingsPage = mutableStateOf("")       // "" = the overview
     val learnView = mutableStateOf("main")      // "main" or "cards" (the flashcard manager)
+    val clipView = mutableStateOf("main")       // "main" or "video"
     val tipsStep = mutableIntStateOf(0)         // where you are in Settings > Tips
 
     // Scroll positions, kept here so opening a screen and coming Back lands where you were

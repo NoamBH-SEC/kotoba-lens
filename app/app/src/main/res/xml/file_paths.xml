@@ -3,4 +3,5 @@
     <files-path name="photos" path="photos/" />
     <files-path name="audio" path="audio/" />
     <cache-path name="cache" path="." />
+    <external-files-path name="external" path="." />
 </paths>

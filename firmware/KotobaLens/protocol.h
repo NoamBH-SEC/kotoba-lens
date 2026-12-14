@@ -40,6 +40,12 @@
 #define CMD_WIFI_SET     0x20  // [ssid length u8][ssid][password length u8][password]
 #define CMD_WIFI         0x21  // [on u8] use Wi-Fi for photos (only while the phone is connected)
 #define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
+#define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START or VIDEO_NEW_KEY
+
+// CMD_VIDEO actions
+#define VIDEO_STOP       0
+#define VIDEO_START      1     // record to the microSD card
+#define VIDEO_NEW_KEY    2     // new password for the clip's video page (old links stop working)
 
 // Events (MSG_EVENT)
 #define EV_PRESS_1       1   // one press
@@ -49,6 +55,8 @@
 #define EV_PAIRING       5   // pairing mode opened
 #define EV_TALK_END      6   // recording finished, audio follows
 #define EV_SLEEPING      7   // going to deep sleep
+#define EV_VIDEO         8   // arg: 1 recording started, 0 stopped, 2 stopped because the card is full,
+                             //      3 couldn't start (no card / camera), 4 card error while recording
 
 // Photo reasons
 #define REASON_AUTO      0

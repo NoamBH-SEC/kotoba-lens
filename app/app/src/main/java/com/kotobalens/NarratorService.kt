@@ -272,6 +272,9 @@ class NarratorService : Service(), BleClient.Listener {
     fun captureNow() = scope.launch { ble?.command(Protocol.CMD_CAPTURE) }
     /** "Check microSD card now" on the Clip tab. The answer comes back in the clip's status. */
     fun checkSdCard() = scope.launch { ble?.command(Protocol.CMD_SD_CHECK) }
+    /** Start or stop recording video on the clip's card, or make a new password for its video page. */
+    fun videoCommand(action: Int) = scope.launch { ble?.command(Protocol.CMD_VIDEO, action.toByte()) }
+    fun pushClipConfig() = scope.launch { sendConfig() }
     fun repeatLast() = work { pipeline.onDoublePress() }
     fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
     fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
@@ -346,6 +349,18 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_PAUSE -> { AppState.paused.value = arg == 1; if (arg == 1) speech.stop() }
             Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
             Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")
+            Protocol.EV_VIDEO -> {
+                AppState.clipVideo.value = when (arg) {
+                    1 -> if (AppState.clipVideo.value.contains("live")) "rec+live" else "rec"
+                    else -> if (AppState.clipVideo.value.contains("live")) "live" else "off"
+                }
+                when (arg) {
+                    2 -> AppState.log("Video stopped: the clip's microSD card is full")
+                    3 -> AppState.log("Video couldn't start (is there a microSD card in the clip?)")
+                    4 -> AppState.log("Video stopped: the microSD card had an error")
+                }
+                scope.launch { ble?.command(Protocol.CMD_GET_STATUS) }
+            }
         }
     }
 
@@ -362,6 +377,17 @@ class NarratorService : Service(), BleClient.Listener {
             AppState.paused.value = o.optBoolean("paused")
             AppState.clipSdCard.value = o.optBoolean("sd")
             AppState.clipQueued.value = o.optInt("queued")
+            if (o.has("vid")) {
+                AppState.clipVideo.value = o.optString("vid", "off")
+                AppState.clipVideoSec.value = o.optInt("vs")
+                AppState.clipVideoFps.value = o.optInt("vf") / 10f
+                AppState.clipVideoDrops.value = o.optInt("vd")
+                AppState.clipVideoSize.value = "${o.optInt("vw")}x${o.optInt("vh")}"
+                o.optString("vcam").takeIf { it.isNotEmpty() }?.let { AppState.clipCamera.value = it }
+                AppState.clipVideoFreeMb.value = o.optLong("vfree", -1)
+                AppState.clipSdFast.value = o.optBoolean("vmmc")
+                AppState.clipPageKey.value = o.optString("pk")
+            }
             wifi.onStatus(o)
         }
     }

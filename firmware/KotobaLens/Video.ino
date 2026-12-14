@@ -1,0 +1,746 @@
+// =====================================================================
+//  Video: records to the microSD card, streams live over Wi-Fi, and serves
+//  a page for downloading the recordings.
+//
+//  The OV3660 camera's normal 1280x720 mode reads the whole 1080p area of the
+//  sensor and shrinks it, which limits it to about 17 frames a second. Instead
+//  the clip uses the sensor's "binning" mode: it combines pixels in pairs and
+//  reads half as many lines, giving 960x540 at about 35 frames a second with
+//  the same wide view. The phone scales it up to 720p.
+//  (An OV5640 camera gives true 1280x720 at about 25 frames a second.)
+//
+//  Recording: three tasks share the work so the camera never waits for the card:
+//    capture task (core 0) - takes each frame and copies it into a 2.5 MB buffer
+//    sound task   (core 0) - reads the microphone into the same buffer
+//    writer task  (core 1) - writes the buffer to the card in 32 KB pieces
+//  If the card falls behind for more than a second or two, frames are skipped and
+//  marked in the file, so the video keeps the right timing.
+// =====================================================================
+
+volatile bool vidRun = false;          // the camera is running in video mode
+volatile bool vidRec = false;          // recording to the card
+volatile int vidStreamers = 0;         // live viewers over Wi-Fi
+
+static uint8_t vidQuality = 12;        // JPEG quality: lower = sharper, bigger files
+static bool vidDim = true;             // keep the frame rate in dim light (shorter exposure)
+static uint16_t vidSegMin = 10;        // start a new file every this many minutes
+static char pageKey[17] = "";          // password for the clip's video page
+static uint16_t vidW = 960, vidH = 540;
+static char vidSensor[8] = "";
+
+// ---- Capture task and newest frame (for live view and photos)
+static volatile bool vidTaskQuit = false, vidTaskDone = true;
+static const size_t LATEST_MAX = 256 * 1024;
+static uint8_t *latestBuf = nullptr;
+static size_t latestLen = 0;
+static int64_t latestTs = 0;
+static volatile uint32_t latestSeq = 0;
+static SemaphoreHandle_t latestMux = nullptr;
+static volatile float vidFps = 0;
+static int64_t vidPrevTs = 0;
+static uint32_t vidIdleAt = 0;
+
+// ---- Recording
+static const uint32_t RING_SIZE = 2560 * 1024;
+static const uint32_t IDX_MAX = 60000;   // about 25 minutes of chunks
+static const uint32_t WRITE_PIECE = 32768;
+static uint8_t *ring = nullptr, *recIdx = nullptr;
+static volatile uint32_t rHead = 0, rTail = 0;
+static SemaphoreHandle_t ringMux = nullptr;
+static uint32_t idxCount = 0, moviPos = 0, recSlots = 0, recAudioBytes = 0, recMaxChunk = 0, recDrops = 0;
+static volatile bool vidRecOpen = false, recVideoStarted = false;
+static int64_t recT0 = 0, recLastTs = 0, recCalSum = 0;
+static float recPeriod = 0;
+static uint32_t recCal = 0;
+static File recFile;
+static char recPath[40] = "";
+static volatile bool recWriterQuit = false, recWriterDone = true, recWriteError = false;
+static volatile bool recAudioQuit = false, recAudioDone = true;
+static volatile uint32_t recFileBytes = 0;
+static uint64_t recFreeStart = 0;
+static uint32_t recStartMs = 0, lastVidStatus = 0;
+static int32_t cardFreeMb = -1;
+static bool wasLive = false;
+
+static int64_t tsUs(const camera_fb_t *fb) { return (int64_t)fb->timestamp.tv_sec * 1000000LL + fb->timestamp.tv_usec; }
+
+// ---------------------------------------------------------------------
+//  Settings
+// ---------------------------------------------------------------------
+void videoNewPageKey() {
+  snprintf(pageKey, sizeof pageKey, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+  prefs.putString("pkey", pageKey);
+}
+
+void videoLoadPrefs() {
+  vidQuality = prefs.getUChar("vq", vidQuality);
+  vidDim = prefs.getBool("vdim", vidDim);
+  vidSegMin = prefs.getUShort("vseg", vidSegMin);
+  String k = prefs.getString("pkey", "");
+  if (k.length() == 16) strcpy(pageKey, k.c_str()); else videoNewPageKey();
+}
+
+void videoApplyConfig(const char *js) {
+  int q = (int)jsonNum(js, "vq", vidQuality);
+  bool dim = jsonBool(js, "vdim", vidDim);
+  int seg = (int)jsonNum(js, "vseg", vidSegMin);
+  if (q < 6) q = 6;
+  if (q > 30) q = 30;
+  if (seg < 1) seg = 1;
+  if (seg > 20) seg = 20;
+  if (q != vidQuality) { vidQuality = q; prefs.putUChar("vq", q); if (vidRun) { sensor_t *s = esp_camera_sensor_get(); if (s) s->set_quality(s, q); } }
+  if (dim != vidDim) { vidDim = dim; prefs.putBool("vdim", dim); }
+  if (seg != vidSegMin) { vidSegMin = seg; prefs.putUShort("vseg", seg); }
+}
+
+void videoStatusJson(char *out, size_t n) {
+  const char *mode = vidRec ? (vidStreamers > 0 ? "rec+live" : "rec") : (vidStreamers > 0 ? "live" : "off");
+  int32_t freeMb = vidRec ? (int32_t)((recFreeStart - recFileBytes) / 1048576ULL) : cardFreeMb;
+  snprintf(out, n, ",\"vid\":\"%s\",\"vs\":%lu,\"vf\":%d,\"vd\":%lu,\"vw\":%u,\"vh\":%u,\"vq\":%u,\"vdim\":%s,"
+           "\"vseg\":%u,\"vfree\":%ld,\"vcam\":\"%s\",\"vmmc\":%s,\"pk\":\"%s\"}",
+           mode, vidRec ? (unsigned long)((millis() - recStartMs) / 1000) : 0UL, (int)(vidFps * 10),
+           (unsigned long)recDrops, vidW, vidH, vidQuality, vidDim ? "true" : "false", vidSegMin, (long)freeMb,
+           vidSensor, sdIsMmc ? "true" : "false", pageKey);
+}
+
+// ---------------------------------------------------------------------
+//  Camera in video mode
+// ---------------------------------------------------------------------
+static bool vidCameraInit() {
+  camera_config_t c = {};
+  c.ledc_channel = LEDC_CHANNEL_0;
+  c.ledc_timer = LEDC_TIMER_0;
+  c.pin_d0 = 15; c.pin_d1 = 17; c.pin_d2 = 18; c.pin_d3 = 16;
+  c.pin_d4 = 14; c.pin_d5 = 12; c.pin_d6 = 11; c.pin_d7 = 48;
+  c.pin_xclk = 10; c.pin_pclk = 13; c.pin_vsync = 38; c.pin_href = 47;
+  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
+  c.pin_pwdn = -1; c.pin_reset = -1;
+  c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.frame_size = FRAMESIZE_HD;         // also sizes the frame buffers (about 184 KB each)
+  c.jpeg_quality = vidQuality;
+  c.fb_count = 3;                      // a little slack while a frame is being copied
+  c.fb_location = CAMERA_FB_IN_PSRAM;
+  c.grab_mode = CAMERA_GRAB_WHEN_EMPTY; // every frame, in order
+  if (esp_camera_init(&c) != ESP_OK) return false;
+  sensor_t *s = esp_camera_sensor_get();
+  if (!s) return false;
+  if (CAMERA_UPSIDE_DOWN) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  vidW = 1280; vidH = 720;
+  if (s->id.PID == OV3660_PID) {
+    strcpy(vidSensor, "OV3660");
+    // Binned 960x540 from the sensor's full 16:9 area (the values the driver itself
+    // would use for a binned 16:9 size): about 35 frames a second at a 20 MHz clock.
+    s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, 960, 540, false, true);
+    vidW = 960; vidH = 540;
+    if (vidDim) {
+      // Exposure may not run past one frame (656 lines), so dim light makes the picture
+      // darker and grainier instead of halving the frame rate. Banding steps to match.
+      s->set_reg(s, 0x3a02, 0xff, 0x02); s->set_reg(s, 0x3a03, 0xff, 0x90);
+      s->set_reg(s, 0x3a14, 0xff, 0x02); s->set_reg(s, 0x3a15, 0xff, 0x90);
+      s->set_reg(s, 0x3a0d, 0xff, 0x08); s->set_reg(s, 0x3a0e, 0xff, 0x06);
+    }
+  } else if (s->id.PID == OV5640_PID) {
+    strcpy(vidSensor, "OV5640");     // its 1280x720 mode is already binned: about 25 fps
+  } else {
+    strcpy(vidSensor, s->id.PID == OV2640_PID ? "OV2640" : "other");
+  }
+  return true;
+}
+
+static void publishLatest(const uint8_t *buf, size_t len, int64_t ts) {
+  if (len > LATEST_MAX) return;
+  xSemaphoreTake(latestMux, portMAX_DELAY);
+  memcpy(latestBuf, buf, len);
+  latestLen = len;
+  latestTs = ts;
+  latestSeq++;
+  xSemaphoreGive(latestMux);
+}
+
+// Copies the newest frame (if newer than `seq`). Returns its length, 0 if none.
+static size_t copyLatest(uint8_t *dst, uint32_t *seq, int64_t *ts) {
+  size_t n = 0;
+  xSemaphoreTake(latestMux, portMAX_DELAY);
+  if (latestLen && latestSeq != *seq) {
+    memcpy(dst, latestBuf, latestLen);
+    n = latestLen;
+    *seq = latestSeq;
+    if (ts) *ts = latestTs;
+  }
+  xSemaphoreGive(latestMux);
+  return n;
+}
+
+bool videoLatestPhoto(uint8_t **buf, size_t *len) {
+  if (!vidRun || !latestBuf) return false;
+  uint8_t *b = (uint8_t *)ps_malloc(LATEST_MAX);
+  if (!b) return false;
+  uint32_t seq = 0xFFFFFFFF;
+  size_t n = copyLatest(b, &seq, nullptr);
+  if (!n) { free(b); return false; }
+  *buf = b; *len = n;
+  return true;
+}
+
+// ---------------------------------------------------------------------
+//  Recording buffer
+// ---------------------------------------------------------------------
+static void ringCopy(uint32_t pos, const uint8_t *src, uint32_t n) {
+  uint32_t off = pos % RING_SIZE;
+  uint32_t first = n < RING_SIZE - off ? n : RING_SIZE - off;
+  if (src) { memcpy(ring + off, src, first); if (n > first) memcpy(ring, src + first, n - first); }
+  else { memset(ring + off, 0, first); if (n > first) memset(ring, 0, n - first); }
+}
+
+// Adds one chunk (video frame, empty "repeat" frame, or sound) to the buffer and the index.
+static bool ringPush(bool video, const uint8_t *data, uint32_t len) {
+  uint32_t pad = len & 1, total = 8 + len + pad;
+  bool ok = false;
+  xSemaphoreTake(ringMux, portMAX_DELAY);
+  if (vidRecOpen && RING_SIZE - (rHead - rTail) >= total && idxCount < IDX_MAX) {
+    uint8_t hdr[8];
+    memcpy(hdr, video ? "00dc" : "01wb", 4);
+    aviPut32(hdr + 4, len);
+    ringCopy(rHead, hdr, 8);
+    if (len) ringCopy(rHead + 8, data, len);
+    if (pad) ringCopy(rHead + 8 + len, nullptr, 1);
+    aviIndexEntry(recIdx + idxCount * 16, video, 4 + moviPos, len);
+    idxCount++;
+    moviPos += total;
+    if (video) recSlots++; else recAudioBytes += len;
+    if (len > recMaxChunk) recMaxChunk = len;
+    rHead += total;                     // last, so the writer only sees finished chunks
+    ok = true;
+  }
+  xSemaphoreGive(ringMux);
+  return ok;
+}
+
+// Keeps the video's timing right: a long gap between frames (a dropped frame, or the
+// camera slowing down in the dark) becomes empty "show the last frame again" entries.
+static void recPushFrame(const uint8_t *buf, size_t len, int64_t ts) {
+  if (!recVideoStarted) {
+    recT0 = recLastTs = ts;
+    recCal = 0; recCalSum = 0; recPeriod = 0;
+    recVideoStarted = true;
+  } else {
+    int64_t d = ts - recLastTs;
+    recLastTs = ts;
+    if (recCal < 10) {
+      recCalSum += d;
+      if (++recCal == 10) recPeriod = recCalSum / 10.0f;
+    } else if (d < recPeriod * 1.4f) {
+      recPeriod = recPeriod * 0.95f + d * 0.05f;
+    } else if (d > recPeriod * 1.6f) {
+      int gaps = (int)(d / recPeriod + 0.5f) - 1;
+      if (gaps > 120) gaps = 120;
+      for (int i = 0; i < gaps; i++) ringPush(true, nullptr, 0);
+    }
+  }
+  if (!ringPush(true, buf, len)) {      // the card is behind: keep the timing, skip the picture
+    ringPush(true, nullptr, 0);
+    recDrops++;
+  }
+}
+
+static void vidCaptureTask(void *) {
+  while (!vidTaskQuit) {
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (!fb) { vTaskDelay(2); continue; }
+    int64_t ts = tsUs(fb);
+    if (vidPrevTs && ts > vidPrevTs) {
+      float inst = 1e6f / (float)(ts - vidPrevTs);
+      vidFps = vidFps == 0 ? inst : vidFps * 0.9f + inst * 0.1f;
+    }
+    vidPrevTs = ts;
+    publishLatest(fb->buf, fb->len, ts);
+    if (vidRecOpen) recPushFrame(fb->buf, fb->len, ts);
+    esp_camera_fb_return(fb);
+  }
+  vidTaskDone = true;
+  vTaskDelete(nullptr);
+}
+
+static void vidAudioTask(void *) {
+  static int16_t tmp[512];
+  static uint8_t chunk[4096];           // 128 ms of sound
+  size_t have = 0;
+  while (!recAudioQuit) {
+    size_t got = mic.readBytes((char *)tmp, sizeof tmp);
+    if (!recVideoStarted || got == 0) continue;   // the sound starts with the first frame
+    size_t off = 0;
+    while (off < got) {
+      size_t n = got - off < sizeof(chunk) - have ? got - off : sizeof(chunk) - have;
+      memcpy(chunk + have, (uint8_t *)tmp + off, n);
+      have += n; off += n;
+      if (have == sizeof(chunk)) { ringPush(false, chunk, have); have = 0; }
+    }
+  }
+  if (have >= 2) ringPush(false, chunk, have & ~1u);
+  recAudioDone = true;
+  vTaskDelete(nullptr);
+}
+
+static void recHeader(uint8_t *h, bool final, uint32_t entries, uint32_t moviBytes, uint32_t slots) {
+  AviInfo a = {};
+  a.width = vidW; a.height = vidH;
+  a.videoSlots = slots;
+  a.audioBytes = recAudioBytes;
+  a.moviBytes = moviBytes;
+  a.indexEntries = final ? entries : 0;
+  a.maxChunk = recMaxChunk;
+  uint32_t periodUs = recPeriod > 0 ? (uint32_t)recPeriod : 28700;
+  if (final && slots > 1 && recLastTs > recT0) {
+    uint64_t durMs = (uint64_t)(recLastTs - recT0 + periodUs) / 1000;   // exact average rate
+    a.rate = slots * 1000; a.scale = (uint32_t)(durMs ? durMs : 1);
+  } else {
+    a.rate = 1000000; a.scale = periodUs;
+  }
+  aviBuildHeader(h, a);
+}
+
+static void vidWriterTask(void *) {
+  uint8_t *wbuf = (uint8_t *)heap_caps_malloc(WRITE_PIECE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!wbuf) wbuf = (uint8_t *)ps_malloc(WRITE_PIECE);
+  uint32_t lastHeader = millis(), safeEntries = 0, safeSlots = 0;
+  while (wbuf) {
+    uint32_t avail = rHead - rTail;
+    bool finishing = recWriterQuit && recAudioDone && !vidRecOpen;
+    if (avail >= WRITE_PIECE || (finishing && avail > 0)) {
+      uint32_t n = avail < WRITE_PIECE ? avail : WRITE_PIECE;
+      uint32_t off = rTail % RING_SIZE, first = n < RING_SIZE - off ? n : RING_SIZE - off;
+      memcpy(wbuf, ring + off, first);
+      if (n > first) memcpy(wbuf + first, ring, n - first);
+      if (recFile.write(wbuf, n) != n) { recWriteError = true; break; }
+      rTail += n;
+      recFileBytes += n;
+    } else if (finishing) {
+      break;
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(4));
+    }
+    // Every 10 s, update the header so a sudden power cut still leaves a playable file
+    if (millis() - lastHeader > 10000 && !finishing) {
+      lastHeader = millis();
+      uint32_t written = recFileBytes;
+      while (safeEntries < idxCount) {
+        const uint8_t *e = recIdx + safeEntries * 16;
+        uint32_t end = get32(e + 8) - 4 + 8 + get32(e + 12);
+        if (end > written) break;
+        if (!memcmp(e, "00dc", 4)) safeSlots++;
+        safeEntries++;
+      }
+      uint8_t h[AVI_HDR_LEN];
+      recHeader(h, false, 0, written, safeSlots);
+      size_t pos = recFile.position();
+      recFile.seek(0);
+      recFile.write(h, AVI_HDR_LEN);
+      recFile.seek(pos);
+    }
+  }
+  if (wbuf && !recWriteError) {
+    // Index, then the final header
+    uint8_t tag[8];
+    memcpy(tag, "idx1", 4);
+    aviPut32(tag + 4, idxCount * 16);
+    bool ok = recFile.write(tag, 8) == 8;
+    for (uint32_t i = 0; ok && i < idxCount * 16; i += WRITE_PIECE) {
+      uint32_t n = idxCount * 16 - i < WRITE_PIECE ? idxCount * 16 - i : WRITE_PIECE;
+      memcpy(wbuf, recIdx + i, n);
+      ok = recFile.write(wbuf, n) == n;
+    }
+    uint8_t h[AVI_HDR_LEN];
+    recHeader(h, true, idxCount, moviPos, recSlots);
+    ok = ok && recFile.seek(0) && recFile.write(h, AVI_HDR_LEN) == AVI_HDR_LEN;
+    if (!ok) recWriteError = true;
+  }
+  recFile.close();
+  if (wbuf) free(wbuf); else recWriteError = true;
+  recWriterDone = true;
+  vTaskDelete(nullptr);
+}
+
+// ---------------------------------------------------------------------
+//  Starting and stopping
+// ---------------------------------------------------------------------
+static bool vidEngineStart() {
+  if (vidRun) return true;
+  if (camOn) { esp_camera_deinit(); camOn = false; camHi = false; }
+  if (!latestMux) latestMux = xSemaphoreCreateMutex();
+  if (!ringMux) ringMux = xSemaphoreCreateMutex();
+  if (!latestBuf) latestBuf = (uint8_t *)ps_malloc(LATEST_MAX);
+  if (!latestBuf) return false;
+  setCpuFrequencyMhz(240);
+  if (!vidCameraInit()) { esp_camera_deinit(); setCpuFrequencyMhz(CPU_MHZ); return false; }
+  latestLen = 0;
+  vidFps = 0; vidPrevTs = 0;
+  vidTaskQuit = false; vidTaskDone = false;
+  vidRun = true;
+  vidIdleAt = millis();
+  xTaskCreatePinnedToCore(vidCaptureTask, "vidcap", 4096, nullptr, 4, nullptr, 0);
+  return true;
+}
+
+static void vidEngineStop() {
+  if (!vidRun) return;
+  vidTaskQuit = true;
+  for (int i = 0; i < 200 && !vidTaskDone; i++) delay(5);
+  esp_camera_deinit();
+  vidRun = false;
+  vidFps = 0;
+  setCpuFrequencyMhz(CPU_MHZ);
+}
+
+void videoStartRecording(bool fromButton) {
+  if (vidRec || otaActive) return;
+  if (recording) stopRecording();               // a voice message in progress
+  sdRetryAt = millis();
+  if (!sdReady()) {
+    sendLog("Video needs a microSD card in the clip");
+    sendEvent(EV_VIDEO, 3); beepKind(3);
+    return;
+  }
+  recFreeStart = cardFreeBytes();
+  cardFreeMb = recFreeStart / 1048576ULL;
+  if (recFreeStart < 200ULL * 1048576ULL) {
+    sendLog("The microSD card is full: delete some videos first");
+    sendEvent(EV_VIDEO, 2); beepKind(3);
+    return;
+  }
+  if (!ring) ring = (uint8_t *)ps_malloc(RING_SIZE);
+  if (!recIdx) recIdx = (uint8_t *)ps_malloc(IDX_MAX * 16);
+  if (!ring || !recIdx) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); return; }
+  uint32_t epoch = nowEpoch();
+  if (epoch) snprintf(recPath, sizeof recPath, "/video/V_%010lu.avi", (unsigned long)epoch);
+  else {
+    uint16_t n = prefs.getUShort("vnum", 0) + 1;
+    prefs.putUShort("vnum", n);
+    snprintf(recPath, sizeof recPath, "/video/N_%05u.avi", (unsigned)n);
+  }
+  recFile = card().open(recPath, FILE_WRITE);
+  if (!recFile) { sendLog("Couldn't create a video file on the card"); sendEvent(EV_VIDEO, 4); beepKind(3); return; }
+  if (!vidEngineStart()) {
+    recFile.close(); card().remove(recPath);
+    sendLog("Camera failed to start for video"); sendEvent(EV_VIDEO, 3); beepKind(3);
+    return;
+  }
+  uint8_t h[AVI_HDR_LEN];
+  recHeader(h, false, 0, 0, 0);
+  recFile.write(h, AVI_HDR_LEN);
+  rHead = rTail = 0;
+  idxCount = moviPos = recSlots = recAudioBytes = recMaxChunk = recDrops = 0;
+  recFileBytes = 0;
+  recVideoStarted = false;
+  recWriteError = false;
+  recWriterQuit = false; recWriterDone = false;
+  recAudioQuit = false; recAudioDone = true;
+  vidRecOpen = true;
+  xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1);
+  if (micOk && micBegin()) {
+    recAudioDone = false;
+    xTaskCreatePinnedToCore(vidAudioTask, "vidsound", 4096, nullptr, 3, nullptr, 0);
+  }
+  vidRec = true;
+  recStartMs = millis();
+  lastVidStatus = 0;
+  beepKind(5);
+  sendEvent(EV_VIDEO, 1);
+  char msg[80];
+  snprintf(msg, sizeof msg, "Recording video %ux%u (%s card mode)", vidW, vidH, sdIsMmc ? "fast" : "SPI");
+  sendLog(msg);
+}
+
+// why: shown in the app's log; nullptr = starting the next file (no beep)
+void videoStopRecording(const char *why) {
+  if (!vidRec) return;
+  xSemaphoreTake(ringMux, portMAX_DELAY);
+  vidRecOpen = false;                           // nothing more goes into the buffer
+  xSemaphoreGive(ringMux);
+  recAudioQuit = true;
+  for (int i = 0; i < 300 && !recAudioDone; i++) delay(5);
+  if (recAudioDone) mic.end();
+  recWriterQuit = true;
+  uint32_t t0 = millis();
+  while (!recWriterDone && millis() - t0 < 20000) delay(10);   // the buffer is written out
+  vidRec = false;
+  bool err = recWriteError;
+  cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
+  if (why) {
+    char msg[150];
+    uint32_t secs = (millis() - recStartMs) / 1000;
+    snprintf(msg, sizeof msg, "Video %s: %s, %lu s, %lu frames%s%s", why, recPath + 7, (unsigned long)secs,
+             (unsigned long)recSlots, recDrops ? ", some frames skipped (slow card)" : "",
+             err ? ". The card had a write error" : "");
+    sendLog(msg);
+    beepKind(err ? 3 : 6);
+    sendEvent(EV_VIDEO, err ? 4 : 0);
+  }
+}
+
+void videoStopAll() {
+  videoStopRecording("stopped");
+  vidEngineStop();
+}
+
+void videoLoop() {
+  // Live viewers wake the camera; it goes back to sleep 3 s after the last one leaves
+  if (vidStreamers > 0 && !vidRun && !otaActive) {
+    if (!vidEngineStart()) sendLog("Camera failed to start for live view");
+  }
+  if (vidRun) {
+    if (vidRec || vidStreamers > 0) vidIdleAt = millis();
+    else if (millis() - vidIdleAt > 3000) vidEngineStop();
+  }
+  // Give Wi-Fi more of the radio while someone watches live (Bluetooth checks in less often)
+  bool live = vidStreamers > 0;
+  if (live != wasLive && secured && server && connHandle != 0xFFFF) {
+    server->updateConnParams(connHandle, live ? 80 : 24, live ? 160 : 40, 0, 400);
+    wasLive = live;
+  }
+  if (!vidRec) return;
+  if (recWriteError || (sdMounted && cardType() == CARD_NONE)) {
+    videoStopRecording("stopped: microSD card error");
+    sdUnmount();
+    return;
+  }
+  if (recFreeStart - recFileBytes < 100ULL * 1048576ULL) {
+    videoStopRecording("stopped: the microSD card is full");
+    sendEvent(EV_VIDEO, 2);
+    return;
+  }
+  // A new file every few minutes keeps files a handy size (and well under the card's 4 GB limit)
+  if (millis() - recStartMs > vidSegMin * 60000UL || idxCount > IDX_MAX - 3000 || recFileBytes > 3600UL * 1048576UL) {
+    videoStopRecording(nullptr);
+    videoStartRecording(false);
+    return;
+  }
+  if (secured && millis() - lastVidStatus > 10000) { lastVidStatus = millis(); sendStatus(); }
+}
+
+// ---------------------------------------------------------------------
+//  Web page and live view (only while the clip is on Wi-Fi)
+//    port 81: the page, the file list, downloads, delete
+//    port 82: live video (MJPEG) and single snapshots
+//  Every request needs ?k=<page key>; the app shows the link.
+// ---------------------------------------------------------------------
+static httpd_handle_t httpFiles = nullptr, httpLive = nullptr;
+
+static bool keyOk(httpd_req_t *r) {
+  char q[96], k[24];
+  if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK) return false;
+  if (httpd_query_key_value(q, "k", k, sizeof k) != ESP_OK) return false;
+  return pageKey[0] && strcmp(k, pageKey) == 0;
+}
+
+static esp_err_t deny(httpd_req_t *r) {
+  httpd_resp_set_status(r, "403 Forbidden");
+  httpd_resp_set_type(r, "text/plain");
+  return httpd_resp_sendstr(r, "Open this page from the Kotoba Lens app (Video, Open the clip's page).");
+}
+
+static bool goodName(const char *n) {
+  size_t len = strlen(n);
+  if (len < 5 || len > 30 || strcmp(n + len - 4, ".avi")) return false;
+  for (size_t i = 0; i < len; i++) if (!(isalnum((int)n[i]) || n[i] == '_' || n[i] == '.' || n[i] == '-')) return false;
+  return n[0] != '.';
+}
+
+// The page itself is in videopage.h (PAGE)
+
+static esp_err_t hPage(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  httpd_resp_set_type(r, "text/html");
+  return httpd_resp_send(r, PAGE, sizeof(PAGE) - 1);
+}
+
+static esp_err_t hList(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  httpd_resp_set_type(r, "application/json");
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
+  if (!vidRec) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
+  String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +
+              (vidRec ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (long)cardFreeMb) + ",\"files\":[";
+  File dir = card().open("/video");
+  int count = 0;
+  uint8_t h[AVI_HDR_LEN];
+  for (File f = dir ? dir.openNextFile() : File(); f && count < 300; f = dir.openNextFile()) {
+    String n = f.name();
+    if (!f.isDirectory() && goodName(n.c_str())) {
+      bool busy = vidRec && strcmp(recPath + 7, n.c_str()) == 0;
+      uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
+      size_t got = f.read(h, sizeof h);
+      aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
+      float fps = scale ? (float)rate / scale : 0;
+      float secs = fps > 0 ? slots / fps : 0;
+      char e[160];
+      snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"b\":%lu,\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s}", count ? "," : "",
+               n.c_str(), (unsigned long)f.size(), secs, fps, w, hh, busy ? "true" : "false");
+      js += e;
+      count++;
+    }
+    f.close();
+  }
+  if (dir) dir.close();
+  js += "],\"card\":true}";
+  return httpd_resp_send(r, js.c_str(), js.length());
+}
+
+static bool sendAll(httpd_req_t *r, const uint8_t *d, size_t n) {
+  while (n) {
+    int s = httpd_send(r, (const char *)d, n);
+    if (s <= 0) return false;
+    d += s; n -= s;
+  }
+  return true;
+}
+
+static esp_err_t hDownload(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  char name[40];
+  const char *p = r->uri + 3;                  // after "/v/"
+  size_t i = 0;
+  while (p[i] && p[i] != '?' && i < sizeof(name) - 1) { name[i] = p[i]; i++; }
+  name[i] = 0;
+  if (!goodName(name) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  String path = String("/video/") + name;
+  if (vidRec && path == recPath) {
+    httpd_resp_set_status(r, "409 Conflict");
+    return httpd_resp_sendstr(r, "Still recording: stop the video first");
+  }
+  File f = card().open(path);
+  if (!f) { httpd_resp_send_404(r); return ESP_OK; }
+  uint32_t size = f.size(), start = 0;
+  char range[48];
+  bool partial = false;
+  if (httpd_req_get_hdr_value_str(r, "Range", range, sizeof range) == ESP_OK) {
+    unsigned long s = 0;
+    if (sscanf(range, "bytes=%lu-", &s) == 1 && s < size) { start = s; partial = true; }
+  }
+  char hdr[400];
+  int hl;
+  if (partial)
+    hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/x-msvideo\r\nContent-Length: %lu\r\n"
+                  "Content-Range: bytes %lu-%lu/%lu\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
+                  "Connection: close\r\n\r\n", (unsigned long)(size - start), (unsigned long)start, (unsigned long)(size - 1),
+                  (unsigned long)size, name);
+  else
+    hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Type: video/x-msvideo\r\nContent-Length: %lu\r\n"
+                  "Accept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"%s\"\r\nConnection: close\r\n\r\n",
+                  (unsigned long)size, name);
+  const size_t B = 16384;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(B, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!buf) buf = (uint8_t *)ps_malloc(B);
+  bool ok = buf && sendAll(r, (const uint8_t *)hdr, hl) && f.seek(start);
+  uint32_t left = size - start;
+  while (ok && left) {
+    size_t n = f.read(buf, left < B ? left : B);
+    if (n == 0) break;
+    ok = sendAll(r, buf, n);
+    left -= n;
+  }
+  free(buf);
+  f.close();
+  httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
+  return ESP_OK;
+}
+
+static esp_err_t hDelete(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  char q[96], n[40];
+  if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK || httpd_query_key_value(q, "n", n, sizeof n) != ESP_OK ||
+      !goodName(n) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  String path = String("/video/") + n;
+  if (vidRec && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
+  bool ok = card().remove(path);
+  return httpd_resp_sendstr(r, ok ? "deleted" : "not found");
+}
+
+// Live video: one JPEG after another (MJPEG), each with the time it was taken (X-Timestamp, µs).
+static esp_err_t hStream(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  uint8_t *buf = (uint8_t *)ps_malloc(LATEST_MAX);
+  if (!buf) { httpd_resp_send_500(r); return ESP_OK; }
+  httpd_resp_set_type(r, "multipart/x-mixed-replace;boundary=kotobaframe");
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  httpd_resp_set_hdr(r, "Access-Control-Allow-Origin", "*");
+  char vs[24];
+  snprintf(vs, sizeof vs, "%ux%u", vidW, vidH);
+  vidStreamers++;
+  uint32_t seq = latestSeq, waited = 0;
+  while (true) {
+    int64_t ts = 0;
+    size_t n = latestMux ? copyLatest(buf, &seq, &ts) : 0;
+    if (!n) {
+      vTaskDelay(pdMS_TO_TICKS(4));
+      if ((waited += 4) > 8000) break;          // the camera stopped
+      continue;
+    }
+    waited = 0;
+    char part[160];
+    int pl = snprintf(part, sizeof part, "--kotobaframe\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\nX-Timestamp: %lld\r\n\r\n",
+                      (unsigned)n, (long long)ts);
+    if (httpd_resp_send_chunk(r, part, pl) != ESP_OK || httpd_resp_send_chunk(r, (const char *)buf, n) != ESP_OK ||
+        httpd_resp_send_chunk(r, "\r\n", 2) != ESP_OK) break;
+  }
+  vidStreamers--;
+  free(buf);
+  httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
+  return ESP_OK;
+}
+
+static esp_err_t hSnap(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  uint8_t *buf = (uint8_t *)ps_malloc(LATEST_MAX);
+  if (!buf) { httpd_resp_send_500(r); return ESP_OK; }
+  vidStreamers++;
+  uint32_t seq = latestSeq;
+  size_t n = 0;
+  for (int i = 0; i < 1500 && !n; i++) { n = latestMux ? copyLatest(buf, &seq, nullptr) : 0; if (!n) vTaskDelay(pdMS_TO_TICKS(4)); }
+  vidStreamers--;
+  esp_err_t e;
+  if (n) { httpd_resp_set_type(r, "image/jpeg"); e = httpd_resp_send(r, (const char *)buf, n); }
+  else { httpd_resp_send_500(r); e = ESP_OK; }
+  free(buf);
+  return e;
+}
+
+void videoServersStart() {
+  if (!httpFiles) {
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG();
+    c.server_port = 81;
+    c.ctrl_port = 32781;
+    c.stack_size = 8192;
+    c.max_open_sockets = 4;
+    c.lru_purge_enable = true;
+    c.uri_match_fn = httpd_uri_match_wildcard;
+    c.send_wait_timeout = 15;
+    if (httpd_start(&httpFiles, &c) == ESP_OK) {
+      httpd_uri_t u[] = {
+        {"/", HTTP_GET, hPage, nullptr}, {"/api/list", HTTP_GET, hList, nullptr},
+        {"/v/*", HTTP_GET, hDownload, nullptr}, {"/del", HTTP_POST, hDelete, nullptr},
+      };
+      for (auto &x : u) httpd_register_uri_handler(httpFiles, &x);
+    } else httpFiles = nullptr;
+  }
+  if (!httpLive) {
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG();
+    c.server_port = 82;
+    c.ctrl_port = 32782;
+    c.stack_size = 6144;
+    c.max_open_sockets = 3;
+    c.lru_purge_enable = true;
+    c.send_wait_timeout = 5;
+    if (httpd_start(&httpLive, &c) == ESP_OK) {
+      httpd_uri_t u[] = { {"/stream", HTTP_GET, hStream, nullptr}, {"/snap", HTTP_GET, hSnap, nullptr} };
+      for (auto &x : u) httpd_register_uri_handler(httpLive, &x);
+    } else httpLive = nullptr;
+  }
+}
+
+void videoServersStop() {
+  if (httpLive) { httpd_stop(httpLive); httpLive = nullptr; }
+  if (httpFiles) { httpd_stop(httpFiles); httpFiles = nullptr; }
+  vidStreamers = 0;
+}

@@ -5,7 +5,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'test-*']   # test-* branches build to check everything compiles, without publishing
     paths-ignore:        # changes to the README or changelog alone don't need a new build
       - '**.md'
   workflow_dispatch:
@@ -61,6 +61,21 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      # AI frame generation for the Video screen: ncnn (Tencent, BSD) and the RIFE 4.6 model (MIT, from
+      # rife-ncnn-vulkan). Fetched here rather than kept in the repository; pinned versions.
+      - name: Download ncnn and the frame generation model
+        run: |
+          curl -sSfL -o ncnn.zip https://github.com/Tencent/ncnn/releases/download/20250916/ncnn-20250916-android-vulkan.zip
+          unzip -q ncnn.zip -d ncnn-tmp
+          mkdir -p app/app/src/main/cpp/ncnn
+          mv ncnn-tmp/ncnn-20250916-android-vulkan/arm64-v8a app/app/src/main/cpp/ncnn/
+          M=app/app/src/main/assets/rife-v4.6
+          mkdir -p $M
+          for f in flownet.param flownet.bin; do
+            curl -sSfL -o $M/$f https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7/models/rife-v4.6/$f
+          done
+          ls -la $M app/app/src/main/cpp/ncnn/arm64-v8a/lib
+
       - name: Unpack the signing key kept in the repository
         run: base64 -d app/app/kotobalens.keystore.b64 > app/app/kotobalens.keystore
 
@@ -113,7 +128,16 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
+      - name: Keep the test build for a few days
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-build
+          path: out/*
+          retention-days: 5
+
       - name: Publish the release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}

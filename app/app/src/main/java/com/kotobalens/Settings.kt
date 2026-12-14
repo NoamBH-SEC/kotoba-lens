@@ -105,6 +105,21 @@ class Settings private constructor(ctx: Context) {
     var homeSsid: String get() = s("homeSsid", ""); set(v) = edit { putString("homeSsid", v.trim()) }
     var homeWifiPass: String get() = s("homeWifiPass", ""); set(v) = edit { putString("homeWifiPass", v) }
 
+    // ---- Video ----
+    /** JPEG quality on the clip: 9 best, 12 normal, 16 smaller files. */
+    var videoQuality: Int get() = i("videoQuality", 12); set(v) = edit { putInt("videoQuality", v.coerceIn(6, 30)) }
+    /** Keep the frame rate in dim light (darker, grainier picture instead of a slower one). */
+    var videoDim: Boolean get() = b("videoDim", true); set(v) = edit { putBoolean("videoDim", v) }
+    /** A new file on the clip every this many minutes. */
+    var videoSegMin: Int get() = i("videoSegMin", 10); set(v) = edit { putInt("videoSegMin", v.coerceIn(1, 20)) }
+    /** 0 = keep the clip's frame rate, 60 = smooth to 60 fps with AI frames. */
+    var videoSmooth: Int get() = i("videoSmooth", 0); set(v) = edit { putInt("videoSmooth", v) }
+    /** Keep the clip's original AVI on the phone after making the MP4. */
+    var videoKeepAvi: Boolean get() = b("videoKeepAvi", false); set(v) = edit { putBoolean("videoKeepAvi", v) }
+    /** The phone's hotspot, so the clip can stream away from home. */
+    var hotspotSsid: String get() = s("hotspotSsid", ""); set(v) = edit { putString("hotspotSsid", v.trim()) }
+    var hotspotPass: String get() = s("hotspotPass", ""); set(v) = edit { putString("hotspotPass", v) }
+
     // ---- Clip hardware (sent to the clip; it restarts when these change) ----
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
     var batteryFitted: Boolean get() = b("batteryFitted", false); set(v) = edit { putBoolean("batteryFitted", v) }
@@ -165,6 +180,7 @@ class Settings private constructor(ctx: Context) {
         put("volume", clipVolume.toDouble())
         put("speaker", speakerFitted); put("divider", batteryFitted)
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)
+        put("vq", videoQuality); put("vdim", videoDim); put("vseg", videoSegMin)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 

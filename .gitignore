@@ -7,3 +7,7 @@ local.properties
 firmware/KotobaLens/build/
 app/app/kotobalens.keystore
 __pycache__/
+# Downloaded by the GitHub build (see .github/workflows): ncnn for frame generation, and the RIFE model
+app/app/src/main/cpp/ncnn/
+app/app/src/main/assets/rife-v4.6/
+app/app/.cxx/

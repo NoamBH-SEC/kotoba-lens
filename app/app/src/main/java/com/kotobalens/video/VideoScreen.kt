@@ -1,0 +1,371 @@
+package com.kotobalens.video
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import com.kotobalens.AppState
+import com.kotobalens.Settings
+import com.kotobalens.ble.Protocol
+import com.kotobalens.service
+import com.kotobalens.ui.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Video: record on the clip's card, watch live, and turn recordings into 720p MP4s (optionally smoothed
+ * to 60 fps with AI frames). Opened from the Clip tab. While this screen is open the clip stays on Wi-Fi
+ * (your home Wi-Fi, or the phone's hotspot if you set it below), which the list and live view need.
+ */
+@Composable
+fun VideoScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val s = Settings.get(ctx)
+    val scope = rememberCoroutineScope()
+    val conn by AppState.conn.collectAsState()
+    val mode by AppState.clipVideo.collectAsState()
+    val recSec by AppState.clipVideoSec.collectAsState()
+    val vfps by AppState.clipVideoFps.collectAsState()
+    val drops by AppState.clipVideoDrops.collectAsState()
+    val vsize by AppState.clipVideoSize.collectAsState()
+    val camera by AppState.clipCamera.collectAsState()
+    val freeMb by AppState.clipVideoFreeMb.collectAsState()
+    val fast by AppState.clipSdFast.collectAsState()
+    val sd by AppState.clipSdCard.collectAsState()
+    val wifi by AppState.clipWifi.collectAsState()
+    val ip by AppState.clipIp.collectAsState()
+    val jobText by VideoJobs.progress.collectAsState()
+    val jobFrac by VideoJobs.fraction.collectAsState()
+    val current by VideoJobs.current.collectAsState()
+    val lastMsg by VideoJobs.lastMessage.collectAsState()
+    val changed by VideoJobs.changed.collectAsState()
+    @Suppress("UNUSED_VARIABLE") val settingsVer by s.changes.collectAsState()
+    val ready = conn == AppState.Conn.READY
+    val recording = mode.startsWith("rec")
+
+    var live by remember { mutableStateOf(false) }
+    var listing by remember { mutableStateOf<ClipVideos.Listing?>(null) }
+    var listMsg by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf<ClipVideos.Item?>(null) }
+    var tick by remember { mutableStateOf(0) }
+    val canSmooth = remember { FrameGen.available(ctx) }
+
+    BackHandler { if (live) live = false else onBack() }
+
+    // Keep the clip on Wi-Fi while this screen is open
+    DisposableEffect(Unit) {
+        service()?.wifi?.videoWanted = true
+        service()?.pushClipConfig()
+        onDispose { service()?.wifi?.videoWanted = false }
+    }
+    // Refresh the clip's file list now and then (and when Wi-Fi comes up)
+    LaunchedEffect(wifi, changed, tick) {
+        if (!ClipVideos.ready()) { listing = null; return@LaunchedEffect }
+        listMsg = "Loading…"
+        listing = withContext(Dispatchers.IO) { runCatching { ClipVideos.list(ctx) }.onFailure { listMsg = it.message ?: "Couldn't load" }.getOrNull() }
+        if (listing != null) listMsg = ""
+    }
+    // While recording, count the seconds between the clip's status updates
+    var shownSec by remember { mutableStateOf(0) }
+    LaunchedEffect(recSec, recording) {
+        shownSec = recSec
+        while (recording) { delay(1000); shownSec++ }
+    }
+
+    if (live) { LiveScreen(onClose = { live = false; tick++ }); return }
+
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Clip") }
+        Text("Video", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
+        Hint("The clip films 960×540 at about 35 frames a second with sound (its sensor's fast mode, full wide view). " +
+            "The phone turns that into a sharp 720p MP4, and can smooth it to 60 fps with AI frames.")
+
+        // ---- Record on the clip's card
+        Title("Record on the clip")
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                Box(Modifier.size(10.dp).background(if (recording) K.Red else K.Solid, CircleShape))
+                Text(if (recording) "Recording  ${clock(shownSec)}" else "Not recording", style = MaterialTheme.typography.titleSmall,
+                    fontFamily = if (recording) FontFamily.Monospace else null)
+            }
+            if (recording) Hint("${vsize.replace('x', '×')} at ${"%.1f".format(vfps)} fps" +
+                (if (drops > 0) " · $drops frames skipped (the card was slow)" else "") +
+                (if (freeMb >= 0) " · ${"%.1f".format(freeMb / 1024.0)} GB free" else ""),
+                Modifier.padding(top = K.s4))
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
+                if (!recording) Button(onClick = { service()?.videoCommand(Protocol.VIDEO_START) }, enabled = ready) { Text("Start recording") }
+                else OutlinedButton(onClick = { service()?.videoCommand(Protocol.VIDEO_STOP) }, danger = true) { Text("Stop") }
+            }
+            Hint(when {
+                !ready -> "Connect the clip first (Home tab)."
+                !sd -> "Needs a microSD card in the clip (up to 32 GB, FAT32)."
+                else -> "Or press the clip's button 4 times to start and stop, even without the phone. " +
+                    "A new file starts every ${s.videoSegMin} minutes." + if (!fast && camera.isNotEmpty()) " The card is in its slower " +
+                    "mode, so some frames may be skipped; a different card may help." else ""
+            }, Modifier.padding(top = K.s8))
+        }
+
+        // ---- Live
+        Title("Watch live")
+        Hint("Live video over Wi-Fi, scaled up to your screen. You can save it on the phone as it plays.")
+        Button(onClick = { live = true }, enabled = ClipVideos.ready(), modifier = Modifier.padding(top = K.s8)) { Text("Watch live") }
+        Hint(wifiLine(wifi, ip, s), Modifier.padding(top = K.s4))
+
+        // ---- Making MP4s
+        Title("Make 720p videos")
+        Choice("Smoothness", listOf("0" to "As filmed (~35 fps)", "60" to "Smooth 60 fps (AI frames)"),
+            if (canSmooth) s.videoSmooth.toString() else "0") { if (canSmooth) s.videoSmooth = it.toInt() }
+        Hint(if (canSmooth) "Smooth 60 fps makes the frames in between with AI (RIFE) on the phone's GPU. It looks much " +
+            "smoother when you walk or turn, but takes a few minutes per minute of video. Across a cut or a very fast " +
+            "turn it shows the real frames instead of guessing." else "AI smoothing isn't in this build of the app.")
+        if (current != null || jobText.isNotEmpty()) Panel(Modifier.padding(top = K.s8)) {
+            Text(current?.label ?: "", style = MaterialTheme.typography.titleSmall)
+            Text(jobText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = K.s4))
+            LinearProgressIndicator(progress = { jobFrac }, modifier = Modifier.fillMaxWidth(), color = K.Accent, trackColor = K.ElementBg)
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                OutlinedButton(onClick = { VideoJobs.cancelCurrent() }) { Text("Stop this one") }
+                if (VideoJobs.queue.isNotEmpty()) TextButton(onClick = { VideoJobs.cancelAll() }) { Text("Stop all (${VideoJobs.queue.size + 1})") }
+            }
+        }
+        if (lastMsg.isNotEmpty() && current == null) Hint(lastMsg, Modifier.padding(top = K.s8))
+
+        // ---- On the clip's card
+        Title("On the clip's card")
+        val l = listing
+        when {
+            !ClipVideos.ready() -> Hint("The list needs the clip on Wi-Fi. " + wifiLine(wifi, ip, s))
+            l == null -> Hint(listMsg.ifEmpty { "Loading…" })
+            !l.card -> Hint("No microSD card in the clip.")
+            l.files.isEmpty() -> Hint("No videos yet.")
+            else -> {
+                Hint("${l.files.size} videos" + (if (l.freeMb >= 0) " · ${"%.1f".format(l.freeMb / 1024.0)} GB free" else "") +
+                    ". Downloading runs at Wi-Fi speed (often 1 to 3 MB/s), so a 10-minute video takes a few minutes.")
+                for (v in l.files) Panel(Modifier.padding(vertical = K.s4)) {
+                    Text(if (v.takenAt > 0) dateFmt.format(Date(v.takenAt)) else v.name, style = MaterialTheme.typography.titleSmall)
+                    Text("${clock(v.seconds.toInt())} · ${mb(v.bytes)} · ${"%.0f".format(v.fps)} fps · ${v.width}×${v.height}",
+                        style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    if (v.busy) Hint("Recording now")
+                    else Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                        Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.FromClip(v, if (canSmooth) s.videoSmooth else 0)) }) { Text("Make 720p") }
+                        OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }) { Text("Download") }
+                        TextButton(onClick = { confirmDelete = v }) { Text("Delete") }
+                    }
+                }
+            }
+        }
+        if (ClipVideos.ready()) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            TextButton(onClick = { tick++ }) { Text("Refresh") }
+            TextButton(onClick = {
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ClipVideos.pageUrl()))) }
+            }) { Text("Open the clip's page") }
+            TextButton(onClick = {
+                ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Kotoba Lens clip page", ClipVideos.pageUrl()))
+            }) { Text("Copy link") }
+        }
+        if (ClipVideos.ready()) Hint("The page works in any browser on the same Wi-Fi (a computer too) while the clip is on " +
+            "Wi-Fi: watch live, download and delete. The link holds a password; \"New link\" below changes it.")
+
+        // ---- On this phone
+        val local = remember(changed, tick) { VideoJobs.phoneVideos(ctx) }
+        val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) scope.launch(Dispatchers.IO) {
+                val name = (uri.lastPathSegment?.substringAfterLast('/') ?: "imported").replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                    .let { if (it.endsWith(".avi", true)) it else "$it.avi" }
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)!!.use { i -> File(VideoJobs.folder(ctx), name).outputStream().use { i.copyTo(it) } }
+                    AviFile.open(File(VideoJobs.folder(ctx), name))
+                }.onFailure { File(VideoJobs.folder(ctx), name).delete(); VideoJobs.lastMessage.value = "That isn't a clip video (AVI)." }
+                VideoJobs.changed.value++
+            }
+        }
+        Title("On this phone")
+        if (local.isEmpty()) Hint("Videos downloaded from the clip (with Download) and live recordings appear here.")
+        for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
+            val info = remember(f.path, f.length()) { runCatching { AviFile.open(f) }.getOrNull() }
+            Text(f.name, style = MaterialTheme.typography.titleSmall)
+            Text((info?.let { "${clock(it.seconds.toInt())} · ${"%.0f".format(it.fps)} fps · ${it.width}×${it.height} · " } ?: "") + mb(f.length()),
+                style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Convert(f, if (canSmooth) s.videoSmooth else 0, f.lastModified())) },
+                    enabled = info != null) { Text("Make 720p") }
+                OutlinedButton(onClick = {
+                    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                    runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/x-msvideo")
+                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share video")) }
+                }) { Text("Share") }
+                TextButton(onClick = { f.delete(); VideoJobs.changed.value++ }) { Text("Delete") }
+            }
+        }
+        TextButton(onClick = { import.launch(arrayOf("video/*", "application/octet-stream")) }, modifier = Modifier.padding(top = K.s4)) {
+            Text("Add a clip video from the phone's files")
+        }
+
+        // ---- Finished MP4s
+        val made = remember(changed) { VideoJobs.made(ctx) }
+        Title("Finished videos")
+        if (made.isEmpty()) Hint("720p MP4s are saved to Movies/Kotoba Lens and listed here.")
+        for (m in made.take(30)) Panel(Modifier.padding(vertical = K.s4)) {
+            Text(m.name, style = MaterialTheme.typography.titleSmall)
+            Text("${clock(m.seconds.toInt())} · ${"%.0f".format(m.fps)} fps" + if (m.smoothed) " · AI smoothed" else "",
+                style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                OutlinedButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(m.uri), "video/mp4")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { VideoJobs.forget(ctx, m) }
+                }) { Text("Play") }
+                OutlinedButton(onClick = {
+                    runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/mp4")
+                        .putExtra(Intent.EXTRA_STREAM, Uri.parse(m.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share video")) }
+                }) { Text("Share") }
+                TextButton(onClick = { VideoJobs.forget(ctx, m) }) { Text("Remove from list") }
+            }
+        }
+
+        // ---- Settings
+        Title("Video settings")
+        Choice("Picture quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) {
+            s.videoQuality = it.toInt(); service()?.pushClipConfig()
+        }
+        Hint("Best makes files about half again as big; on a slow card that can mean skipped frames.")
+        SwitchRow("Keep the frame rate in dim light", "Indoors at night the picture gets darker and grainier instead of " +
+            "dropping to half the frame rate. Takes effect at the next recording.", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
+        Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) {
+            s.videoSegMin = it.toInt(); service()?.pushClipConfig()
+        }
+        SwitchRow("Keep the AVI after making the MP4", "Off: the downloaded AVI is deleted from the phone once the MP4 is " +
+            "saved (it stays on the clip's card until you delete it there).", s.videoKeepAvi) { s.videoKeepAvi = it }
+        TextSetting("Phone hotspot name", s.hotspotSsid, "For live view and the list away from home: turn on the phone's " +
+            "hotspot and set its band to 2.4 GHz (Settings → Connections → Mobile Hotspot → Band); the clip has no 5 GHz.") {
+            s.hotspotSsid = it; service()?.wifi?.settingsChanged()
+        }
+        TextSetting("Phone hotspot password", s.hotspotPass, secret = true) { s.hotspotPass = it; service()?.wifi?.settingsChanged() }
+        TextButton(onClick = { service()?.videoCommand(Protocol.VIDEO_NEW_KEY) }, enabled = ready) { Text("New link for the clip's page") }
+        Hint("Old links (and bookmarks) to the clip's page stop working.")
+        Spacer(Modifier.height(K.s32))
+    }
+
+    confirmDelete?.let { v ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete from the clip?") },
+            text = { Text("${v.name} (${mb(v.bytes)}) is deleted from the clip's card. A copy you made on the phone stays.") },
+            confirmButton = { OutlinedButton(onClick = {
+                confirmDelete = null
+                scope.launch(Dispatchers.IO) { ClipVideos.delete(ctx, v.name); tick++ }
+            }, danger = true) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Full-screen live view, with "Record on phone". */
+@Composable
+private fun LiveScreen(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val player = remember { LivePlayer(ctx).also { it.start() } }
+    DisposableEffect(Unit) { onDispose { player.close() } }
+    val status by player.status.collectAsState()
+    val fps by player.fps.collectAsState()
+    val size by player.size.collectAsState()
+    val rec by player.recording.collectAsState()
+    val recSec by player.recSeconds.collectAsState()
+    val saved by player.saved.collectAsState()
+    val s = Settings.get(ctx)
+
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Row(Modifier.fillMaxWidth().padding(K.s8), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onClose, icon = KIcons.Close) { Text("Close") }
+            Spacer(Modifier.weight(1f))
+            Text(if (fps > 0) "$size · ${"%.0f".format(fps)} fps → screen" else "", style = MaterialTheme.typography.labelMedium,
+                color = Color.White, fontFamily = FontFamily.Monospace)
+        }
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+            AndroidView(factory = { c -> TextureView(c).apply { surfaceTextureListener = player } }, modifier = Modifier.fillMaxSize())
+            if (status.isNotEmpty()) Text(status, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(K.s16))
+        }
+        Column(Modifier.padding(K.s16)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                if (!rec) Button(onClick = { player.startRecording() }, enabled = fps > 0) { Text("Record on phone") }
+                else OutlinedButton(onClick = { player.stopRecording() }, danger = true) { Text("Stop  ${clock(recSec)}") }
+            }
+            Text("The live picture is scaled up on the phone's GPU. A phone recording has no sound (the clip's own " +
+                "recordings do) and may skip frames when Wi-Fi is busy.", color = Color(0xFFB8C2D3),
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = K.s8))
+            saved?.let { f ->
+                Text("Saved ${f.name}.", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s12))
+                Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                    Button(onClick = {
+                        VideoJobs.add(ctx, VideoJobs.Job.Convert(f, if (FrameGen.available(ctx)) s.videoSmooth else 0, f.lastModified()))
+                        player.saved.value = null
+                    }) { Text("Make 720p") }
+                    TextButton(onClick = { player.saved.value = null }) { Text("Later") }
+                }
+            }
+        }
+    }
+}
+
+private val dateFmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
+
+private fun clock(sec: Int): String = if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
+    else "%d:%02d".format(sec / 60, sec % 60)
+
+private fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
+
+private fun wifiLine(state: String, ip: String, s: Settings): String = when (state) {
+    "ready" -> "The clip is on Wi-Fi ($ip)."
+    "connecting" -> "The clip is joining Wi-Fi…"
+    "failed" -> "The clip couldn't join the Wi-Fi: check the name and password (Settings → The clip, or the hotspot below)."
+    "unreachable" -> "The phone can't reach the clip on this network (some routers keep devices apart)."
+    else -> if (s.homeSsid.isBlank() && s.hotspotSsid.isBlank())
+        "Set your home Wi-Fi (Settings → The clip) or the phone's hotspot (below) so the clip can join Wi-Fi."
+    else "Waiting for the clip to join Wi-Fi (home Wi-Fi when the phone is on it, otherwise your hotspot)."
+}

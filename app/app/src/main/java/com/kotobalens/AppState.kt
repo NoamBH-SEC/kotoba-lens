@@ -22,6 +22,16 @@ object AppState {
     /** Wi-Fi photo mode: "off", "connecting", "ready", "failed", "unreachable" or "no network saved". */
     val clipWifi = MutableStateFlow("off")
     val clipIp = MutableStateFlow("")
+    /** Video on the clip: "off", "rec", "live" or "rec+live". */
+    val clipVideo = MutableStateFlow("off")
+    val clipVideoSec = MutableStateFlow(0)
+    val clipVideoFps = MutableStateFlow(0f)
+    val clipVideoDrops = MutableStateFlow(0)
+    val clipVideoSize = MutableStateFlow("")       // e.g. "960x540"
+    val clipCamera = MutableStateFlow("")          // e.g. "OV3660" (known once video has run)
+    val clipVideoFreeMb = MutableStateFlow(-1L)
+    val clipSdFast = MutableStateFlow(false)       // the card runs in the fast SD_MMC mode
+    val clipPageKey = MutableStateFlow("")         // password for the clip's video page
     val paused = MutableStateFlow(false)
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)
