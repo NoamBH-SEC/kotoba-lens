@@ -716,6 +716,33 @@ void autoCheck() {
 //  which is much faster than Bluetooth. Only a phone that knows the random
 //  password sent over the encrypted Bluetooth link can fetch them.
 // ---------------------------------------------------------------------
+uint32_t securedAt = 0;
+const char *voiceCrashNote();
+
+void tellResetReason() {
+  esp_reset_reason_t why = esp_reset_reason();
+  const char *w = why == ESP_RST_PANIC ? "a crash" : why == ESP_RST_INT_WDT ? "a freeze (interrupt watchdog)" :
+                  why == ESP_RST_TASK_WDT ? "a freeze (task watchdog)" : why == ESP_RST_WDT ? "a freeze (watchdog)" :
+                  why == ESP_RST_BROWNOUT ? "low battery voltage (brownout)" : nullptr;
+  if (!w) return;
+  char m[360];
+  snprintf(m, sizeof m, "The clip restarted after %s", w);
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+  esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
+  if (sum && esp_core_dump_get_summary(sum) == ESP_OK)
+    snprintf(m + strlen(m), sizeof m - strlen(m), " in task %s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
+  free(sum);
+  char reason[80];
+  if (esp_core_dump_get_panic_reason(reason, sizeof reason) == ESP_OK)
+    snprintf(m + strlen(m), sizeof m - strlen(m), ": %s", reason);
+#else
+  snprintf(m + strlen(m), sizeof m - strlen(m), " (no crash dump in this build)");
+#endif
+  const char *v = voiceCrashNote();
+  if (v[0]) snprintf(m + strlen(m), sizeof m - strlen(m), ". %s", v);
+  sendLog(m);
+}
+
 void wifiOff(WifiState to) {
   videoServersStop();
   if (web) { web->stop(); delete web; web = nullptr; }
@@ -1330,31 +1357,15 @@ void loop() {
 
   if (secured && !wasSecured) {               // phone just connected securely
     if (cfg.sdQueue) { sdRetryAt = millis(); sdReady(); }   // look for photos waiting on a card
-    static bool toldReset = false;              // why the clip last restarted, if it wasn't switched on or updated
-    if (!toldReset) {
-      toldReset = true;
-      esp_reset_reason_t why = esp_reset_reason();
-      const char *w = why == ESP_RST_PANIC ? "a crash" : why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT ||
-                      why == ESP_RST_WDT ? "a freeze (watchdog)" : why == ESP_RST_BROWNOUT ? "low battery voltage" : nullptr;
-      if (w) {
-        char m[200];
-        snprintf(m, sizeof m, "The clip restarted after %s", w);
-#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
-        esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
-        if (sum && esp_core_dump_get_summary(sum) == ESP_OK)
-          snprintf(m + strlen(m), sizeof m - strlen(m), " in task %s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
-        free(sum);
-        char reason[64];
-        if (esp_core_dump_get_panic_reason(reason, sizeof reason) == ESP_OK)
-          snprintf(m + strlen(m), sizeof m - strlen(m), ": %s", reason);
-#endif
-        sendLog(m);
-      }
-    }
+    securedAt = millis();
     readBattery();
     sendStatus();
   }
   wasSecured = secured;
+  // Why the clip last restarted (if it crashed or froze), a few seconds after the phone connects, once
+  // the app is surely listening (a message sent the moment it connects can be lost).
+  static bool toldReset = false;
+  if (secured && !toldReset && millis() - securedAt > 4000) { toldReset = true; tellResetReason(); }
 
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }

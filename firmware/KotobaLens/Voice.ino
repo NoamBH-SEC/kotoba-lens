@@ -28,6 +28,10 @@ static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB
 #define VOICE_GUARD_MAGIC 0x564F4943u
 RTC_NOINIT_ATTR static uint32_t voiceGuard;
 static bool voiceHeld = false;
+// Where voice commands were when the clip last restarted (kept through a crash, like voiceGuard)
+RTC_NOINIT_ATTR static uint32_t voiceStep, voiceChunks, voiceFreeInt, voiceFreePs;
+static uint32_t lastStep = 0, lastChunks = 0, lastFreeInt = 0, lastFreePs = 0;
+static inline void vstep(uint32_t s) { voiceStep = s; }
 static uint32_t voiceStartedAt = 0;
 static volatile bool voiceQuit = false, voiceDone = true;
 static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off,
@@ -92,12 +96,14 @@ static void voiceLevel(int16_t *s, int n) {
 }
 
 static void voiceTask(void *) {
+  vstep(60);
   int chunk = mnIface->get_samp_chunksize(mnData);   // samples per detect() call (32 ms)
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   int have = 0;
   while (buf && !voiceQuit) {
     if (recording) { have = 0; vTaskDelay(pdMS_TO_TICKS(30)); continue; }   // you're talking to the phone
     size_t got;
+    vstep(vidMicBusy ? 71 : 70);
     if (vidMicBusy) {
       got = xStreamBufferReceive(voiceStream, (uint8_t *)(buf + have), (chunk - have) * 2, pdMS_TO_TICKS(100)) / 2;
     } else {
@@ -107,7 +113,14 @@ static void voiceTask(void *) {
     if (have < chunk) continue;
     have = 0;
     voiceLevel(buf, chunk);
+    vstep(72);
     esp_mn_state_t st = mnIface->detect(mnData, buf);
+    vstep(73);
+    voiceChunks++;
+    if ((voiceChunks & 31) == 0) {
+      voiceFreeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+      voiceFreePs = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    }
     if (st == ESP_MN_STATE_DETECTED) {
       esp_mn_results_t *r = mnIface->get_results(mnData);
       if (r && r->num > 0 && r->prob[0] >= VOICE_MIN_PROB && (int32_t)(millis() - voiceCooldownUntil) >= 0) {
@@ -138,7 +151,9 @@ static bool voiceStart() {
       sendLog("Voice commands need a one-time install over USB (guide: Voice commands)");
       return false;
     }
+    vstep(10);
     srModels = esp_srmodel_init("model");
+    vstep(0);
   }
   if (!srModels) {
     voiceState = 2;
@@ -163,12 +178,20 @@ static bool voiceStart() {
   }
   voiceGuard = VOICE_GUARD_MAGIC;              // cleared after 15 s of listening
   voiceStartedAt = millis();
+  voiceChunks = 0;
+  voiceFreeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  voiceFreePs = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  vstep(30);
   mnIface = esp_mn_handle_from_name(name);
   mnData = mnIface->create(name, 6000);
   if (!mnData) { voiceGuard = 0; voiceState = 3; sendLog("Voice commands couldn't start (memory)"); return false; }
+  vstep(40);
   esp_mn_commands_alloc(mnIface, mnData);
+  vstep(41);
   for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
+  vstep(42);
   esp_mn_commands_update();
+  vstep(50);
   if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
   xStreamBufferReset(voiceStream);
   micAcquire();
@@ -176,7 +199,8 @@ static bool voiceStart() {
   voiceQuit = false; voiceDone = false;
   voiceRun = true;
   cpuUpdate();
-  xTaskCreatePinnedToCore(voiceTask, "voice", 8192, nullptr, 3, nullptr, 1);
+  // Priority 1, like the main loop, so a slow detect() can never starve the loop (Bluetooth, Wi-Fi)
+  xTaskCreatePinnedToCore(voiceTask, "voice", 12288, nullptr, 1, nullptr, 1);
   voiceState = 1;
   sendLog("Voice commands on: \"Kotoba start/stop recording\", \"Kotoba privacy on/off\"");
   return true;
@@ -190,14 +214,34 @@ static void voiceStop() {
   micRelease();
   if (mnData) { esp_mn_commands_free(); mnIface->destroy(mnData); mnData = nullptr; }
   voiceState = 0;
+  voiceStep = 0; voiceGuard = 0;
   cpuUpdate();
+}
+
+const char *voiceCrashNote() {
+  static char n[180];
+  n[0] = 0;
+  if (!lastStep) return n;
+  const char *where = lastStep == 10 ? "loading the speech model" : lastStep == 30 ? "creating the speech engine" :
+    lastStep >= 40 && lastStep <= 42 ? "adding the phrases" : lastStep == 50 ? "starting the microphone" :
+    lastStep == 60 ? "starting to listen" : lastStep == 70 ? "reading the microphone" :
+    lastStep == 71 ? "reading the video's sound" : lastStep == 72 ? "recognising speech" : "listening";
+  snprintf(n, sizeof n, "Voice commands were %s (step %lu, %lu sound chunks in; memory %lu KB + %lu KB PSRAM free)",
+           where, (unsigned long)lastStep, (unsigned long)lastChunks, (unsigned long)(lastFreeInt / 1024),
+           (unsigned long)(lastFreePs / 1024));
+  return n;
 }
 
 void voiceLoadPrefs() {
   voiceWanted = prefs.getBool("voice", false);
   esp_reset_reason_t why = esp_reset_reason();
   bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
-  if (voiceGuard == VOICE_GUARD_MAGIC && crashed && voiceWanted) { voiceHeld = true; voiceState = 4; }
+  bool wasRunning = voiceGuard == VOICE_GUARD_MAGIC || (voiceStep >= 10 && voiceStep < 100);
+  if (wasRunning && crashed) {
+    lastStep = voiceStep; lastChunks = voiceChunks; lastFreeInt = voiceFreeInt; lastFreePs = voiceFreePs;
+  }
+  voiceStep = 0;
+  if (wasRunning && crashed && voiceWanted) { voiceHeld = true; voiceState = 4; }   // crashed while listening
   voiceGuard = 0;
 }
 
@@ -216,9 +260,9 @@ void voiceStatusJson(char *out, size_t n) {
 void voiceLoop() {
   static uint32_t lastTry = 0;
   static bool told = false;
-  if (voiceHeld && secured && !told) {
+  if (voiceHeld && secured && !told && millis() - securedAt > 5000) {
     told = true;
-    sendLog("The clip restarted while starting voice commands, so they're off for now. Turn Voice commands off and on to try again.");
+    sendLog("The clip restarted while voice commands were on, so they're off for now. Turn Voice commands off and on to try again.");
   }
   if (voiceRun && voiceGuard && millis() - voiceStartedAt > 15000) voiceGuard = 0;   // it's running fine
   if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && !otaActive &&

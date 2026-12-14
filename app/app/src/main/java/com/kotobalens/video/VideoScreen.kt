@@ -179,8 +179,8 @@ fun VideoScreen(onBack: () -> Unit) {
             voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +
                 "Voice commands. Video and everything else work meanwhile."
             voice == 3 -> "Not enough memory on the clip right now; it tries again by itself in a moment."
-            voice == 4 -> "Held back: the clip restarted while starting voice commands. Turn this off and on to try " +
-                "again; the activity log (Settings → Advanced) says why it restarted."
+            voice == 4 -> "Held back: the clip restarted while voice commands were on. Turn this off and on to try " +
+                "again. The activity log (Settings → Advanced) says why, in a line starting \"Clip: The clip restarted after\"."
             !ready -> "Turns on when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }

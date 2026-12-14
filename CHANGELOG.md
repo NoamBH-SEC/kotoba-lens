@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Finding the voice commands crash:** the clip now notes how far voice commands got (loading the model, starting the engine, adding phrases, the microphone, recognising speech) and how much memory was free, and reports it with the restart reason a few seconds after the phone connects (before, the message was sent too early and lost). Voice commands are also held back after a crash at any point while listening, not only while starting.
+- The voice listener runs at the main loop's priority with a bigger stack, so it can't hold up Bluetooth and Wi-Fi.
+
 ## 2.0.58
 
 - **Voice commands restart loop fixed:** if the clip restarts while voice commands are starting, it no longer starts them again (and restarts again) on every boot. They stay held back until you turn the switch off and on, and the activity log says why the clip restarted (crash, freeze or low battery, with the crash details when the clip has them). Before starting, the clip now checks the speech model is really installed and that there's enough memory.
