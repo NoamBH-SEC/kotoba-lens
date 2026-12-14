@@ -61,6 +61,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -474,7 +475,7 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
                         .transformable(gestures)
                         // A tap on the photo keeps it open; a double-tap zooms
                         .pointerInput(Unit) {
-                            androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = {
+                            detectTapGestures(onDoubleTap = {
                                 if (scale > 1.01f || angle != 0f) { scale = 1f; angle = 0f; pan = androidx.compose.ui.geometry.Offset.Zero }
                                 else scale = 2.5f
                             })
