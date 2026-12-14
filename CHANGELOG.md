@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.64
 
 - **Voice commands crash fixed (we hope):** the clip's own report showed it crashed while creating the speech engine, before it had heard any sound. The engine is now set up inside the voice task, with a 32 KB stack in PSRAM, instead of on the main loop's 8 KB stack, which it most likely overflowed. If it still crashes, the report now includes the crash details (task and reason).
 
