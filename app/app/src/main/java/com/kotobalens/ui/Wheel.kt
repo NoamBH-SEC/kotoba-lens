@@ -112,7 +112,7 @@ fun WheelPicker(
                             scaleX = 1f - 0.12f * far; scaleY = scaleX
                             alpha = (1f - 0.32f * far).coerceAtLeast(0.08f)
                         }
-                        .semantics { selected = isCenter }
+                        .semantics { this.selected = isCenter }
                         .clickable(role = Role.RadioButton, onClickLabel = text) { scope.launch { state.animateScrollToItem(i) } },
                     contentAlignment = Alignment.Center,
                 ) {
