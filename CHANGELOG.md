@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.44
 
 - **History: the play button now plays and stops.** Press once to play; it shows a spinner while the voice is made, then a pause icon and "Playing…". Press again to stop, and the next press starts from the beginning. Pressing quickly no longer plays the sentence several times. If your media volume is all the way down, it tells you.
 - **Home: Last hour.** Under Ask, what it said in the last hour (sentence and photo, newest first) in a box with its own scroll, so the page stays short. History is unchanged.
