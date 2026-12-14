@@ -4,6 +4,10 @@ What changed in each version, newest first. Version numbers match the releases o
 
 ## NEXT
 
+- **History: tap a photo to see it big.** Tap anywhere outside the photo, or Back, to close it.
+
+## 2.0.38
+
 - **Fixed: the clip couldn't join the phone's hotspot (or a newly typed Wi-Fi).** The name and password were sent to the clip after every letter typed, so it tried half-typed networks, failed, and then waited 30 minutes. Now they're sent once you stop typing, and a new name or password is tried straight away.
 - Clip Wi-Fi shows which network the clip is joining, and says what to check when it fails. **Try again now** retries at once; on the Video screen it also retries by itself after 2 minutes instead of 30.
 - An old "the phone can't reach the clip" message no longer stays on screen.

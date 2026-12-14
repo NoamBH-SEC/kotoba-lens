@@ -427,6 +427,36 @@ fun HistoryScreen() {
     }
 }
 
+/** A photo shown large over the screen. Tapping anywhere outside the photo (or Back) closes it. */
+@Composable
+fun PhotoViewer(file: File, onClose: () -> Unit) {
+    // Big enough for the screen, without loading a full 3 MP photo at full size
+    val photo = remember(file.path) {
+        runCatching {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, o)
+            var sample = 1
+            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1800) sample *= 2
+            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+        }.getOrNull()
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val noRipple = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.85f))
+            .clickable(interactionSource = noRipple, indication = null, onClickLabel = "Close") { onClose() },
+            contentAlignment = Alignment.Center) {
+            if (photo != null) Image(bitmap = photo, contentDescription = "Photo",
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                // A tap on the photo itself keeps it open
+                modifier = Modifier.fillMaxWidth().padding(K.s12).clip(K.control)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null) {})
+            else Text("This photo isn't on the phone any more.", color = androidx.compose.ui.graphics.Color.White)
+        }
+    }
+}
+
 /** One word from a sentence's breakdown. */
 class Word(val w: String, val r: String, val m: String, val d: String)
 
@@ -444,6 +474,8 @@ fun HistoryRow(e: Entry) {
     var open by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<Word?>(null) }
     val words = remember(e.words) { parseWords(e.words) }
+    var bigPhoto by remember { mutableStateOf(false) }
+    if (bigPhoto) PhotoViewer(File(ctx.filesDir, "photos/" + e.photo)) { bigPhoto = false }
     // The photo the sentence was about (Settings → Save photos), shown small
     val thumb = remember(e.photo) {
         if (e.photo.isBlank()) null else runCatching {
@@ -454,8 +486,9 @@ fun HistoryRow(e: Entry) {
     Column(Modifier.fillMaxWidth().padding(top = K.s8)) {
         Row(verticalAlignment = Alignment.Top) {
             if (thumb != null) {
-                Image(bitmap = thumb, contentDescription = "Photo", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.width(88.dp).height(66.dp).clip(K.control).border(1.dp, K.BorderSubtle, K.control))
+                Image(bitmap = thumb, contentDescription = "Photo (tap to see it bigger)", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.width(88.dp).height(66.dp).clip(K.control).border(1.dp, K.BorderSubtle, K.control)
+                        .clickable(onClickLabel = "See the photo bigger") { bigPhoto = true })
                 Spacer(Modifier.width(K.s12))
             }
             Column(Modifier.weight(1f)) {
