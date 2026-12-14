@@ -255,7 +255,7 @@ class VideoService : Service() {
     }
 
     override fun onDestroy() {
-        VideoJobs.cancelAll()
+        if (running) VideoJobs.cancelCurrent()      // only if Android stops the service mid-job
         super.onDestroy()
     }
 
