@@ -48,12 +48,16 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         scope.launch { sendCredentials(); evaluate() }
     }
 
-    /** After a failure, how long before trying by itself again: short while you're on the Video screen. */
-    private fun backoff() = if (videoWanted) 2 * 60_000L else 30 * 60_000L
 
     fun start() {
         scope.launch {
-            while (true) { evaluate(); delay(60_000) }
+            while (true) {
+                evaluate()
+                // Not reached yet (a VPN, a router that keeps devices apart): try reaching the clip again
+                if (AppState.clipWifi.value == "unreachable" && token.isNotEmpty() && token != verifiedToken &&
+                    System.currentTimeMillis() >= retryAfter) verify()
+                delay(10_000)
+            }
         }
         runCatching {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -98,8 +102,8 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         AppState.clipIp.value = ip
         if (AppState.clipWifi.value != "unreachable" || state != "off") AppState.clipWifi.value = state
         when (state) {
-            "failed" -> { retryAfter = System.currentTimeMillis() + backoff(); sentWanted = null }
-            "ready" -> if (token.isNotEmpty() && token != verifiedToken) scope.launch { verify() }
+            // "failed": the clip keeps trying by itself every 10 seconds, so nothing to do here
+            "ready" -> if (token.isNotEmpty() && token != verifiedToken && System.currentTimeMillis() >= retryAfter) scope.launch { verify() }
         }
     }
 
@@ -109,15 +113,15 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         val ok = withContext(Dispatchers.IO) { get("/ping?t=$t", 4000)?.let { String(it) == "ok" } ?: false }
         if (ok) {
             verifiedToken = t
+            if (AppState.clipWifi.value == "unreachable") AppState.clipWifi.value = "ready"
             AppState.log("Wi-Fi photos on (clip at $ip)")
         } else {
             AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\"" +
                 (if (com.kotobalens.video.ClipHttp.vpnOn(ctx)) ": a VPN is on on this phone and blocks it."
                 else " (some routers keep devices apart, a guest network, or a VPN on the phone).") +
                 " Photos keep going over Bluetooth.")
-            retryAfter = System.currentTimeMillis() + backoff()
-            ble()?.command(Protocol.CMD_WIFI, 0)
-            sentWanted = false
+            // The clip stays on Wi-Fi (it sends photos over Bluetooth meanwhile); check again in 10 seconds
+            retryAfter = System.currentTimeMillis() + 10_000
             AppState.clipWifi.value = "unreachable"
         }
     }
@@ -155,7 +159,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (!b.ready) return
         val photos = s.wifiPhotos && s.homeSsid.isNotBlank() && onHomeWifi()
         val video = videoWanted && (s.homeSsid.isNotBlank() && onHomeWifi() || s.hotspotSsid.isNotBlank())
-        val wanted = s.clipWifi && (photos || video) && System.currentTimeMillis() >= retryAfter
+        val wanted = s.clipWifi && (photos || video)
         if (wanted) sendCredentials()
         if (wanted == sentWanted) return
         if (wanted) sendCredentials()

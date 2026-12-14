@@ -148,7 +148,8 @@ static bool vidCameraInit() {
     // 640x360 and 480x270 shrink the same binned picture further: same view and frame rate, smaller files.
     vidW = vidRes == 4 ? 640 : (vidRes == 5 ? 480 : 960);
     vidH = vidRes == 4 ? 360 : (vidRes == 5 ? 270 : 540);
-    s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, vidW, vidH, false, true);
+    // (the scaler on for the smaller sizes: without it they'd be cut from the middle instead of shrunk)
+    s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, vidW, vidH, vidRes != 0, true);
     if (vidDim) {
       // Exposure may not run past one frame (656 lines), so dim light makes the picture
       // darker and grainier instead of halving the frame rate. Banding steps to match.
@@ -582,6 +583,7 @@ static esp_err_t hList(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   httpd_resp_set_type(r, "application/json");
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  if (!sdMounted && !vidRec) { sdRetryAt = millis(); sdReady(); }   // look for the card now, not in 3 hours
   if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
   if (!vidRec) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +

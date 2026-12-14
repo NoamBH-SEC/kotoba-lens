@@ -20,7 +20,15 @@
 
 volatile bool voiceRun = false;           // the recogniser is loaded and listening
 static bool voiceWanted = false;          // switched on in the app (kept on the clip)
-static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB install, 3 not enough memory
+static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB install, 3 not enough memory,
+                                          // 4 held back: the clip restarted while voice commands were starting
+// Set just before voice commands start and cleared once they've run for 15 s. Kept through a crash
+// restart (not a power cut), so a clip that crashes while starting them doesn't start them again and
+// crash over and over; the switch in the app (off, then on) tries again.
+#define VOICE_GUARD_MAGIC 0x564F4943u
+RTC_NOINIT_ATTR static uint32_t voiceGuard;
+static bool voiceHeld = false;
+static uint32_t voiceStartedAt = 0;
 static volatile bool voiceQuit = false, voiceDone = true;
 static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off,
                                           // 5 start capturing Japanese)
@@ -120,7 +128,18 @@ static void voiceTask(void *) {
 static bool voiceStart() {
   if (voiceRun) return true;
   if (!micOk) { voiceState = 0; sendLog("Voice commands need the microphone, which isn't working"); return false; }
-  if (!srModels) srModels = esp_srmodel_init("model");
+  if (!srModels) {
+    // Check the speech model is really there before handing it to esp-sr: an empty or half-written
+    // partition (no USB install, or an interrupted one) would otherwise crash the clip.
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
+    uint32_t count = 0xffffffff;
+    if (!p || esp_partition_read(p, 0, &count, 4) != ESP_OK || count == 0 || count > 20) {
+      voiceState = 2;
+      sendLog("Voice commands need a one-time install over USB (guide: Voice commands)");
+      return false;
+    }
+    srModels = esp_srmodel_init("model");
+  }
   if (!srModels) {
     voiceState = 2;
     sendLog("Voice commands need a one-time install over USB (guide: Voice commands)");
@@ -133,9 +152,20 @@ static bool voiceStart() {
     sendLog("Not enough memory for voice commands right now (stop the video and try again)");
     return false;
   }
+  // The speech engine also needs ordinary (internal) memory, which Wi-Fi and Bluetooth use a lot of
+  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 60000 || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 24000) {
+    voiceState = 3;
+    char m[96];
+    snprintf(m, sizeof m, "Not enough memory for voice commands right now (%u KB free); trying again in 30 s",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    sendLog(m);
+    return false;
+  }
+  voiceGuard = VOICE_GUARD_MAGIC;              // cleared after 15 s of listening
+  voiceStartedAt = millis();
   mnIface = esp_mn_handle_from_name(name);
   mnData = mnIface->create(name, 6000);
-  if (!mnData) { voiceState = 3; sendLog("Voice commands couldn't start (memory)"); return false; }
+  if (!mnData) { voiceGuard = 0; voiceState = 3; sendLog("Voice commands couldn't start (memory)"); return false; }
   esp_mn_commands_alloc(mnIface, mnData);
   for (auto &c : VOICE_COMMANDS) esp_mn_commands_phoneme_add(c.id, c.words, c.phonemes);
   esp_mn_commands_update();
@@ -163,11 +193,20 @@ static void voiceStop() {
   cpuUpdate();
 }
 
-void voiceLoadPrefs() { voiceWanted = prefs.getBool("voice", false); }
+void voiceLoadPrefs() {
+  voiceWanted = prefs.getBool("voice", false);
+  esp_reset_reason_t why = esp_reset_reason();
+  bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  if (voiceGuard == VOICE_GUARD_MAGIC && crashed && voiceWanted) { voiceHeld = true; voiceState = 4; }
+  voiceGuard = 0;
+}
 
 void voiceApplyConfig(const char *js) {
   bool v = jsonBool(js, "voice", voiceWanted);
-  if (v != voiceWanted) { voiceWanted = v; prefs.putBool("voice", v); }
+  if (v != voiceWanted) {
+    voiceWanted = v; prefs.putBool("voice", v);
+    if (voiceHeld) { voiceHeld = false; voiceState = 0; }   // switched off (and on again): try again
+  }
 }
 
 void voiceStatusJson(char *out, size_t n) {
@@ -176,13 +215,20 @@ void voiceStatusJson(char *out, size_t n) {
 
 void voiceLoop() {
   static uint32_t lastTry = 0;
-  if (voiceWanted && !voiceRun && voiceState != 2 && !otaActive && millis() - lastTry > 30000) {
+  static bool told = false;
+  if (voiceHeld && secured && !told) {
+    told = true;
+    sendLog("The clip restarted while starting voice commands, so they're off for now. Turn Voice commands off and on to try again.");
+  }
+  if (voiceRun && voiceGuard && millis() - voiceStartedAt > 15000) voiceGuard = 0;   // it's running fine
+  if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && !otaActive &&
+      (lastTry == 0 ? millis() > 8000 : millis() - lastTry > 30000)) {
     lastTry = millis();
     voiceStart();
     if (secured) sendStatus();
   }
   if (!voiceWanted && voiceRun) { voiceStop(); if (secured) sendStatus(); }
-  if (!voiceWanted && voiceState == 2) voiceState = 0;
+  if (!voiceWanted && (voiceState == 2 || voiceState == 4)) voiceState = 0;
   int cmd = voiceHeard;
   if (!cmd) return;
   voiceHeard = 0;

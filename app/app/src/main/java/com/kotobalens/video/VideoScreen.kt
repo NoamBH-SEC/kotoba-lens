@@ -179,6 +179,8 @@ fun VideoScreen(onBack: () -> Unit) {
             voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +
                 "Voice commands. Video and everything else work meanwhile."
             voice == 3 -> "Not enough memory on the clip right now; it tries again by itself in a moment."
+            voice == 4 -> "Held back: the clip restarted while starting voice commands. Turn this off and on to try " +
+                "again; the activity log (Settings → Advanced) says why it restarted."
             !ready -> "Turns on when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
@@ -465,7 +467,8 @@ fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
         4 -> "Same view and smoothness as 960×540 with files about half the size; softer when enlarged. " +
             "Steadier over weak Wi-Fi."
         else -> "Same view and smoothness, about a quarter of the file size; soft, best for long recordings or weak Wi-Fi."
-    } + if (dark) "" else " Live view changes at once; a recording uses the new size from the next one.",
+    } + " Every 16:9 size shows the same full wide view as 1920×1080; the 4:3 sizes show the whole sensor " +
+        "(a bit more above and below)." + if (dark) "" else " Live view changes at once; a recording uses the new size from the next one.",
         style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
 }
 
@@ -479,7 +482,7 @@ private fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".form
 private fun wifiLine(state: String, ip: String, s: Settings, network: String = ""): String = when (state) {
     "ready" -> "The clip is on \"$network\" ($ip)."
     "connecting" -> "The clip is joining \"$network\"…"
-    "failed" -> "The clip couldn't join \"$network\". Check the name and password (capitals count). For the phone's " +
+    "failed" -> "The clip couldn't join \"$network\" yet and tries again every 10 seconds. Check the name and password (capitals count). For the phone's " +
         "hotspot: band 2.4 GHz, and if it still fails, set its security to WPA2-Personal (Mobile Hotspot → Configure)."
     "unreachable" -> "The clip joined \"$network\" ($ip) but the phone can't reach it. On home Wi-Fi: a guest network, " +
         "a router setting that keeps devices apart, or a VPN or Secure Wi-Fi on the phone. The phone's hotspot avoids this."

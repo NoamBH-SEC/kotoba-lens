@@ -33,6 +33,8 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <ESP_I2S.h>
+#include "esp_core_dump.h"
+#include "esp_partition.h"
 #include <Update.h>
 #include <Preferences.h>
 #include <SPI.h>
@@ -166,6 +168,12 @@ String readySdPath;               // set if it came from the microSD card (delet
 uint8_t wifiMisses = 0;           // photos the phone didn't fetch in time
 
 bool wifiReady() { return wifiState == WS_READY && web != nullptr; }
+// Photos go over Wi-Fi unless the phone missed three in a row (it can't reach the clip): then over
+// Bluetooth again, while Wi-Fi stays up for video. The phone reaching /ping turns them back on.
+bool wifiPhotos() { return wifiReady() && wifiMisses < 3; }
+uint32_t wifiRetryAt = 0;              // while Wi-Fi is wanted but not connected: when to try again
+uint16_t wifiTries = 0;
+#define WIFI_RETRY_MS 10000
 
 // Video (Video.ino)
 extern volatile bool vidRun, vidRec;
@@ -409,7 +417,7 @@ framesize_t camMax = FRAMESIZE_VGA;  // the biggest size this camera gives
 
 bool cameraStart() {
   if (vidRun) return false;          // the camera is busy with video
-  bool wantHi = wifiReady();
+  bool wantHi = wifiPhotos();
   if (camOn && camHi == wantHi) return true;
   if (camOn) { esp_camera_deinit(); camOn = false; }
   camera_config_t c = {};
@@ -503,7 +511,7 @@ void dropReady() {
 
 void sendPhoto(camera_fb_t *fb, uint8_t reason, uint8_t diff) {
   bool ok;
-  if (wifiReady()) {
+  if (wifiPhotos()) {
     if (readyBuf && reason == REASON_AUTO) return;   // the phone hasn't fetched the last one yet
     ok = offerPhoto(fb->buf, fb->len, reason, diff, nowEpoch(), String(""));
   } else {
@@ -607,7 +615,7 @@ void sdSendOne() {
   if (!secured || otaActive || recording || vidRec || millis() - lastTry < 300) return;
   lastTry = millis();
   if (!sdMounted && sdQueued == 0) return;
-  if (wifiReady() && readyBuf) return;         // one at a time over Wi-Fi
+  if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
   File dir = card().open("/kotoba");
   if (!dir) { sdQueued = 0; return; }
@@ -621,7 +629,7 @@ void sdSendOne() {
   f.close();
   dir.close();
   uint32_t taken = (uint32_t)strtoul(name.c_str() + 8, nullptr, 10);
-  if (ok && wifiReady()) {                     // the card's copy is deleted once the phone confirms
+  if (ok && wifiPhotos()) {                     // the card's copy is deleted once the phone confirms
     offerPhoto(buf, len, REASON_QUEUED, 0, taken, name);
     free(buf);
     return;
@@ -687,7 +695,7 @@ void autoCheck() {
     bool go = !haveSent || (diff >= cfg.threshold && since >= cfg.minGapSec) || since >= cfg.maxQuietSec;
     if (go) {
       if (ok) { memcpy(prevThumb, thumb, sizeof(thumb)); havePrevThumb = true; }
-      bool full = camHi && !away && !(readyBuf && wifiReady());
+      bool full = camHi && !away && !(readyBuf && wifiPhotos());
       if (full) { esp_camera_fb_return(fb); cameraFull(true); fb = grabPhoto(); }
       else if (cfg.burst) { esp_camera_fb_return(fb); fb = grabPhoto(); }
       if (fb) {
@@ -733,6 +741,7 @@ void webPhoto() {
 
 void webPing() {
   if (!tokenOk()) { web->send(403, "text/plain", "no"); return; }
+  wifiMisses = 0;                               // the phone can reach the clip: photos over Wi-Fi again
   web->send(200, "text/plain", "ok");
 }
 
@@ -741,6 +750,8 @@ void wifiOn() {
   if (wifiState == WS_CONNECTING || wifiState == WS_READY) return;
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("kotoba-lens");
+  WiFi.setSleep(true);                         // modem sleep: needed to share the radio with Bluetooth
+  WiFi.setAutoReconnect(false);                // the clip does its own retrying, every 10 s
   WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
   wifiStartedAt = millis();
   wifiMisses = 0;
@@ -749,8 +760,12 @@ void wifiOn() {
 }
 
 void wifiStep() {
-  if (wifiState == WS_OFF || wifiState == WS_FAILED) return;
+  if (wifiState == WS_OFF) return;
   if (!secured || !wifiWanted) { wifiOff(WS_OFF); return; }   // only while the phone is connected
+  if (wifiState == WS_FAILED) {                // wanted but not connected: try again every 10 s
+    if ((int32_t)(millis() - wifiRetryAt) >= 0) { wifiState = WS_OFF; wifiOn(); }
+    return;
+  }
   if (wifiState == WS_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) {
       snprintf(wifiToken, sizeof wifiToken, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
@@ -759,13 +774,20 @@ void wifiStep() {
       web->on("/ping", webPing);
       web->begin();
       wifiState = WS_READY;
+      wifiTries = 0;
       videoServersStart();
       if (camOn) cameraStop();                 // restart the camera ready for full-size photos
       sendLog((String("Wi-Fi photos on: ") + WiFi.localIP().toString()).c_str());
       sendStatus();
-    } else if (millis() - wifiStartedAt > 20000) {
+    } else if (millis() - wifiStartedAt > 15000) {
       wifiOff(WS_FAILED);
-      sendLog("Couldn't join the Wi-Fi network: check its name and password in the app");
+      wifiRetryAt = millis() + WIFI_RETRY_MS;
+      if (wifiTries++ % 6 == 0) {              // say so the first time, then once a minute
+        char m[120];
+        snprintf(m, sizeof m, "Couldn't join \"%s\" (%s); trying again every 10 s", wifiSsid.c_str(),
+                 WiFi.status() == WL_NO_SSID_AVAIL ? "network not found: on? 2.4 GHz?" : "check the password");
+        sendLog(m);
+      }
       sendStatus();
     }
     return;
@@ -773,18 +795,16 @@ void wifiStep() {
   // Ready
   if (WiFi.status() != WL_CONNECTED) {
     wifiOff(WS_FAILED);
-    sendLog("Wi-Fi connection lost: photos go over Bluetooth again");
+    wifiRetryAt = millis() + 1000;             // straight back on, then every 10 s
+    sendLog("Wi-Fi connection lost; rejoining");
     sendStatus();
     return;
   }
   web->handleClient();
   if (readyBuf && millis() - readyAt > 20000) {   // the phone never fetched it
     dropReady();                                  // (a photo from the card stays on the card)
-    if (++wifiMisses >= 3) {
-      wifiOff(WS_FAILED);
-      sendLog("The phone can't reach the clip over Wi-Fi: photos go over Bluetooth again");
-      sendStatus();
-    }
+    if (++wifiMisses == 3)
+      sendLog("The phone can't reach the clip over Wi-Fi: photos go over Bluetooth; Wi-Fi stays on for video");
   }
 }
 
@@ -1310,6 +1330,27 @@ void loop() {
 
   if (secured && !wasSecured) {               // phone just connected securely
     if (cfg.sdQueue) { sdRetryAt = millis(); sdReady(); }   // look for photos waiting on a card
+    static bool toldReset = false;              // why the clip last restarted, if it wasn't switched on or updated
+    if (!toldReset) {
+      toldReset = true;
+      esp_reset_reason_t why = esp_reset_reason();
+      const char *w = why == ESP_RST_PANIC ? "a crash" : why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT ||
+                      why == ESP_RST_WDT ? "a freeze (watchdog)" : why == ESP_RST_BROWNOUT ? "low battery voltage" : nullptr;
+      if (w) {
+        char m[200];
+        snprintf(m, sizeof m, "The clip restarted after %s", w);
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+        esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
+        if (sum && esp_core_dump_get_summary(sum) == ESP_OK)
+          snprintf(m + strlen(m), sizeof m - strlen(m), " in task %s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
+        free(sum);
+        char reason[64];
+        if (esp_core_dump_get_panic_reason(reason, sizeof reason) == ESP_OK)
+          snprintf(m + strlen(m), sizeof m - strlen(m), ": %s", reason);
+#endif
+        sendLog(m);
+      }
+    }
     readBattery();
     sendStatus();
   }

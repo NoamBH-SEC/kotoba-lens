@@ -74,8 +74,8 @@ fun ClipScreen() {
             if (s.wifiPhotos) Fact("Wi-Fi photos", when (wifiState) {
                 "ready" -> "On ($ip)"
                 "connecting" -> "Joining your Wi-Fi…"
-                "failed" -> "Couldn't join; check the name and password. Tries again in 30 minutes"
-                "unreachable" -> "The phone can't reach the clip; see the guide. Tries again in 30 minutes"
+                "failed" -> "Couldn't join yet; trying every 10 seconds (check the name and password)"
+                "unreachable" -> "The phone can't reach the clip; see the guide. Checking again every 10 seconds"
                 "no network saved" -> "No network saved yet"
                 else -> "Off (only on your home Wi-Fi)"
             })
