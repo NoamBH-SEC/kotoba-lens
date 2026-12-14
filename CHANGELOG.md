@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.22
+
+- **Video.** A new Video screen (Clip tab → Open Video):
+  - **Record on the clip's microSD card:** 960×540 at about 35 frames a second with sound, as AVI files, a new file every 10 minutes. Start and stop from the app or with **4 presses** of the clip's button (works without the phone too). The OV3660 camera's normal 1280×720 mode reads the whole 1080p area of the sensor and manages only about 17 fps; the clip instead uses the sensor's binned mode, which keeps the full wide view at about twice the frame rate. An OV5640 camera records true 1280×720 at about 25 fps.
+  - **Make 720p:** the phone downloads a recording over Wi-Fi and turns it into a 1280×720 H.264 MP4 with AAC sound in Movies/Kotoba Lens, scaled up on the GPU with sharp bicubic scaling and gentle edge-aware sharpening.
+  - **Smooth 60 fps (AI frames):** optional frame generation with RIFE 4.6 on the phone's GPU (ncnn, Vulkan). It skips made-up frames across cuts and very fast turns, where they would smear.
+  - **Watch live** over Wi-Fi, scaled up to the screen, with **Record on phone**.
+  - **The clip's own web page** (port 81) for any browser on the same Wi-Fi: live view, download and delete. The link carries a password; "New link" changes it.
+  - Away from home, the clip can join the **phone's hotspot** (set it to 2.4 GHz).
+- The clip's microSD card now runs in the faster SD_MMC mode (about twice SPI's speed), falling back to SPI for cards that need it.
+- A press while video is running sends the newest video frame as the photo, so describing still works while recording.
+
 ## 2.0.21
 
 - **Fixed: the Kotoba Lens notification jumping around.** It now keeps one fixed place in the notification shade, updates silently and only when its text changes, and no longer re-expands itself.

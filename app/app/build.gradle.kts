@@ -24,7 +24,12 @@ android {
     // Without it the app still builds; the Video screen then offers no smoothing.
     if (file("src/main/cpp/ncnn").exists()) {
         externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
-        (System.getenv("ANDROID_NDK_LATEST_HOME") ?: System.getenv("ANDROID_NDK_HOME"))?.let { ndkPath = it }
+        // Use the NDK already on the build machine (its version comes from its source.properties)
+        (System.getenv("ANDROID_NDK_LATEST_HOME") ?: System.getenv("ANDROID_NDK_HOME"))?.let { dir ->
+            file("$dir/source.properties").takeIf { it.exists() }?.readLines()
+                ?.firstOrNull { it.startsWith("Pkg.Revision") }?.substringAfter('=')?.trim()
+                ?.let { ndkVersion = it; ndkPath = dir }
+        }
         defaultConfig { externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } } }
     }
     // The model files are read as they are; compressing them in the APK gains nothing
