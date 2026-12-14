@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.50
 
 - **Flip the picture** (Settings → Camera, the Video screen, and live view): for a camera board that sits the other way up. Turns photos and video round on the clip; kept on the clip.
 - **Video picture size** (Video settings and live view): 960×540 at about 35 fps (the default, smoothest), 1024×768 (4:3, taller view) at about 28 fps, 1280×720 at about 17 fps, or 1920×1080 at about 17 fps. Live view switches at once; a recording uses the new size from the next one. Made videos keep their size: 720p for the first and third, 960×720 for 4:3, 1080p for 1080p.
