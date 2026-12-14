@@ -50,6 +50,7 @@ jobs:
           ls -la $B
           cp $B/KotobaLens.ino.bin out/firmware-ota.bin            # sent to the clip over Bluetooth
           cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
+          cp $B/KotobaLens.ino.elf out/firmware.elf                # symbols, to read crash reports
           (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)
 
       # Voice commands: Espressif's MultiNet 7 English model goes into the "model" flash partition

@@ -826,8 +826,14 @@ void tellResetReason() {
   snprintf(m, sizeof m, "The clip restarted after %s", w);
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
   esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
-  if (sum && esp_core_dump_get_summary(sum) == ESP_OK)
+  if (sum && esp_core_dump_get_summary(sum) == ESP_OK) {
     snprintf(m + strlen(m), sizeof m - strlen(m), " in task %s at 0x%08lx", sum->exc_task, (unsigned long)sum->exc_pc);
+    // The chain of calls that led there (matched against firmware.elf from the release to find the function)
+    char bt[200] = "";
+    for (int i = 0; i < (int)sum->exc_bt_info.depth && i < 12; i++)
+      snprintf(bt + strlen(bt), sizeof bt - strlen(bt), "%s%08lx", i ? " " : "", (unsigned long)sum->exc_bt_info.bt[i]);
+    if (bt[0]) { char l[240]; snprintf(l, sizeof l, "Crash call chain%s: %s", sum->exc_bt_info.corrupted ? " (partly corrupted)" : "", bt); sendLogNow(l); }
+  }
   free(sum);
   char reason[80];
   if (esp_core_dump_get_panic_reason(reason, sizeof reason) == ESP_OK)
