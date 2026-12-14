@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Notification buttons match the Home screen:** Start capturing when connected but not capturing; Pause (or Resume) and Stop capturing while capturing; Disconnect (was Stop) always.
+
 ## 2.0.54
 
 - **Flip vertically and Flip horizontally** replace the single Flip the picture switch (Settings → Camera, Video settings, live view). Both on is a half turn, the same as the old switch.

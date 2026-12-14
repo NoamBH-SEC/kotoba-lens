@@ -41,6 +41,7 @@ class NarratorService : Service(), BleClient.Listener {
     companion object {
         const val ACTION_STOP = "stop"
         const val ACTION_PAUSE = "pause"
+        const val ACTION_CAPTURE = "capture"   // notification: Start capturing / Stop capturing (toggles)
         /** Run a named action (extra "what"), from the widget or the watch. */
         const val ACTION_DO = "do"
         const val EXTRA_CAPTURE = "capture"
@@ -165,6 +166,7 @@ class NarratorService : Service(), BleClient.Listener {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_PAUSE -> setPaused(!AppState.paused.value)
+            ACTION_CAPTURE -> setCapturing(!AppState.capturing.value)
             ACTION_DO -> intent.getStringExtra("what")?.let { action(it) }
         }
         return START_STICKY
@@ -203,6 +205,8 @@ class NarratorService : Service(), BleClient.Listener {
             Intent(this, NarratorService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 2,
             Intent(this, NarratorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val capture = PendingIntent.getService(this, 3,
+            Intent(this, NarratorService::class.java).setAction(ACTION_CAPTURE), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Kotoba Lens")
@@ -216,8 +220,15 @@ class NarratorService : Service(), BleClient.Listener {
             .setOnlyAlertOnce(true)
             .setSortKey("kotobalens")
             .setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(Notification.Action.Builder(null, if (AppState.paused.value) "Resume" else "Pause", pause).build())
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .apply {
+                // The same choices as the Home screen: while capturing, Pause/Resume and Stop capturing;
+                // otherwise Start capturing. Disconnect always (Android shows up to three).
+                val capturing = AppState.capturing.value
+                if (capturing) addAction(Notification.Action.Builder(null,
+                    if (AppState.paused.value) "Resume" else "Pause", pause).build())
+                addAction(Notification.Action.Builder(null, if (capturing) "Stop capturing" else "Start capturing", capture).build())
+                addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
+            }
             .build()
     }
 
