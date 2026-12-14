@@ -299,9 +299,7 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- Settings
         Title("Video settings")
         VideoSizeChoice(s)
-        SwitchRow("Flip the picture", "If the video (and photos) come out upside down.", s.cameraFlip) {
-            s.cameraFlip = it; service()?.pushClipConfig()
-        }
+        FlipSwitches(s)
         Choice("Picture quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) {
             s.videoQuality = it.toInt(); service()?.pushClipConfig()
         }
@@ -395,10 +393,7 @@ private fun LiveScreen(onClose: () -> Unit) {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
                 VideoSizeChoice(s, dark = true)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
-                Text("Flip the picture", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                androidx.compose.material3.Switch(checked = s.cameraFlip, onCheckedChange = { s.cameraFlip = it; service()?.pushClipConfig() })
-            }
+            FlipSwitches(s, dark = true)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
                 modifier = Modifier.padding(top = K.s12)) {
                 if (!rec) Button(onClick = { player.startRecording() }, enabled = fps > 0) { Text("Record on phone") }
@@ -422,24 +417,54 @@ private fun LiveScreen(onClose: () -> Unit) {
 }
 
 /**
+ * Flip the picture top to bottom and/or left to right (photos and video, set on the clip).
+ * Both on is a half turn: the fix for a camera that sits upside down.
+ */
+@Composable
+fun FlipSwitches(s: Settings, dark: Boolean = false) {
+    s.changes.collectAsState().value
+    for ((label, on, set) in listOf(
+        Triple("Flip vertically (top to bottom)", s.flipVertical) { v: Boolean -> s.flipVertical = v },
+        Triple("Flip horizontally (left to right)", s.flipHorizontal) { v: Boolean -> s.flipHorizontal = v })) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
+            Text(label, color = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = on, onCheckedChange = { set(it); service()?.pushClipConfig() })
+        }
+    }
+    Text("For photos and video. Upside down? Turn on both (a half turn). Writing reads backwards? " +
+        "Change Flip horizontally.", style = MaterialTheme.typography.bodySmall,
+        color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
+}
+
+/**
  * Video picture size: more pixels or more frames a second. Applies to recording (from the next recording)
  * and live view (at once). Frame rates are for the OV3660 camera.
  */
 @Composable
 fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
     val cam by AppState.clipCamera.collectAsState()
-    val fast5640 = cam == "OV5640"
+    // Frame rates are for the OV3660 (the XIAO Sense's camera); other cameras differ, so they show sizes only
+    val fps = cam.isEmpty() || cam == "OV3660"
+    fun l(size: String, rate: String, extra: String = "") = size + (if (fps) " · $rate" else "") + extra
     Choice("Picture size", listOf(
-        "0" to (if (fast5640) "1280×720 · ~25 fps" else "960×540 · ~35 fps"),
-        "3" to "1024×768 (4:3) · ~28 fps",
-        "1" to (if (fast5640) "1280×720 · ~25 fps" else "1280×720 · ~17 fps"),
-        "2" to "1920×1080 · ~17 fps",
-    ).distinctBy { it.second }, s.videoRes.toString()) { s.videoRes = it.toInt(); service()?.pushClipConfig() }
+        "2" to l("1920×1080", "~17 fps", " (sharpest)"),
+        "1" to l("1280×720", "~17 fps"),
+        "3" to l("1024×768 (4:3)", "~28 fps"),
+        "0" to l("960×540", "~35 fps", " (standard)"),
+        "6" to l("640×480 (4:3)", "~28 fps"),
+        "4" to l("640×360", "~35 fps"),
+        "5" to l("480×270", "~35 fps", " (smallest)"),
+    ), s.videoRes.toString()) { s.videoRes = it.toInt(); service()?.pushClipConfig() }
     Text(when (s.videoRes) {
-        0 -> "Smoothest. The full wide view at half the sensor's resolution; the phone makes it 720p."
+        0 -> "Smoothest at a good size. The full wide view at half the sensor's resolution; the phone makes it 720p."
         3 -> "A taller view (4:3: more above and below), still fairly smooth."
         1 -> "Sharper, about half the frame rate: the camera reads its whole area and shrinks it."
-        else -> "Sharpest, about half the frame rate, and big files: a slow card may skip frames (use Smaller files)."
+        2 -> "Sharpest, about half the frame rate, and big files: a slow card may skip frames (use Smaller files)."
+        6 -> "The taller 4:3 view at a small size: smaller files, softer picture."
+        4 -> "Same view and smoothness as 960×540 with files about half the size; softer when enlarged. " +
+            "Steadier over weak Wi-Fi."
+        else -> "Same view and smoothness, about a quarter of the file size; soft, best for long recordings or weak Wi-Fi."
     } + if (dark) "" else " Live view changes at once; a recording uses the new size from the next one.",
         style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
 }

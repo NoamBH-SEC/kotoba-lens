@@ -402,7 +402,8 @@ void openPairing() {
 //  Camera, switched off between checks to save power
 // ---------------------------------------------------------------------
 bool camHi = false;                  // started for full-size photos (Wi-Fi mode)
-bool camFlip = CAMERA_UPSIDE_DOWN;   // turn the picture round (app: Flip the picture), kept on the clip
+bool camVflip = CAMERA_UPSIDE_DOWN;  // flip top to bottom (app: Flip vertically), kept on the clip
+bool camHmirror = CAMERA_UPSIDE_DOWN; // flip left to right (app: Flip horizontally), kept on the clip
 void videoCameraChanged();           // Video.ino: restart video with new camera settings
 framesize_t camMax = FRAMESIZE_VGA;  // the biggest size this camera gives
 
@@ -430,7 +431,7 @@ bool cameraStart() {
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
-  if (s && camFlip) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
+  if (s) { s->set_vflip(s, camVflip); s->set_hmirror(s, camHmirror); }
   camMax = s ? (framesize_t)s->status.framesize : FRAMESIZE_VGA;
   if (s && wantHi) s->set_framesize(s, FRAMESIZE_VGA);
   camHi = wantHi;
@@ -1033,10 +1034,12 @@ bool applyConfig(const uint8_t *d, size_t n) {
   cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
   cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
   cfg.volume = jsonNum(js, "volume", cfg.volume);
-  bool flip = jsonBool(js, "flip", camFlip);
-  if (flip != camFlip) {                       // the picture is upside down: turn it round (photos and video)
-    camFlip = flip;
-    prefs.putBool("flip", flip);
+  bool oldFlip = jsonBool(js, "flip", camVflip && camHmirror);       // older apps: one switch for both
+  bool vf = jsonBool(js, "vflip", strstr(js, "\"flip\"") ? oldFlip : camVflip);
+  bool hm = jsonBool(js, "hmirror", strstr(js, "\"flip\"") ? oldFlip : camHmirror);
+  if (vf != camVflip || hm != camHmirror) {    // turn the picture round (photos and video)
+    camVflip = vf; camHmirror = hm;
+    prefs.putBool("vflip", vf); prefs.putBool("hmirror", hm);
     if (camOn && !vidRun) cameraStop();        // the next photo starts the camera the new way round
     videoCameraChanged();
   }
@@ -1264,7 +1267,8 @@ void setup() {
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
-  camFlip = prefs.getBool("flip", camFlip);
+  bool f = prefs.getBool("flip", CAMERA_UPSIDE_DOWN);   // from 2.0.50, before the two switches
+  camVflip = prefs.getBool("vflip", f); camHmirror = prefs.getBool("hmirror", f);
   videoLoadPrefs();
   voiceLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it

@@ -112,10 +112,11 @@ class Settings private constructor(ctx: Context) {
     var videoDim: Boolean get() = b("videoDim", true); set(v) = edit { putBoolean("videoDim", v) }
     /** A new file on the clip every this many minutes. */
     var videoSegMin: Int get() = i("videoSegMin", 10); set(v) = edit { putInt("videoSegMin", v.coerceIn(1, 20)) }
-    /** Video picture size: 0 fast 960x540, 1 1280x720, 2 1920x1080, 3 1024x768 (4:3). */
-    var videoRes: Int get() = i("videoRes", 0); set(v) = edit { putInt("videoRes", v.coerceIn(0, 3)) }
-    /** The camera board is mounted upside down: turn photos and video round on the clip. */
-    var cameraFlip: Boolean get() = b("cameraFlip", false); set(v) = edit { putBoolean("cameraFlip", v) }
+    /** Video picture size: 0 fast 960x540, 1 1280x720, 2 1920x1080, 3 1024x768 (4:3), 4 640x360, 5 480x270, 6 640x480 (4:3). */
+    var videoRes: Int get() = i("videoRes", 0); set(v) = edit { putInt("videoRes", v.coerceIn(0, 6)) }
+    /** Flip photos and video top to bottom / left to right on the clip (both = a half turn). 2.0.50 had one switch for both. */
+    var flipVertical: Boolean get() = b("flipVertical", b("cameraFlip", false)); set(v) = edit { putBoolean("flipVertical", v) }
+    var flipHorizontal: Boolean get() = b("flipHorizontal", b("cameraFlip", false)); set(v) = edit { putBoolean("flipHorizontal", v) }
     /** Delete a video from the clip's card once it's safely on the phone. */
     var videoDeleteAfter: Boolean get() = b("videoDeleteAfter", false); set(v) = edit { putBoolean("videoDeleteAfter", v) }
     /** Names of clip videos already downloaded to the phone. */
@@ -199,7 +200,7 @@ class Settings private constructor(ctx: Context) {
         put("speaker", speakerFitted); put("divider", batteryFitted)
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)
         put("vq", videoQuality); put("vdim", videoDim); put("vseg", videoSegMin); put("voice", voiceCommands)
-        put("vres", videoRes); put("flip", cameraFlip)
+        put("vres", videoRes); put("vflip", flipVertical); put("hmirror", flipHorizontal)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 

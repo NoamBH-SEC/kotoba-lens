@@ -25,8 +25,10 @@ static uint8_t vidQuality = 12;        // JPEG quality: lower = sharper, bigger 
 static bool vidDim = true;             // keep the frame rate in dim light (shorter exposure)
 static uint16_t vidSegMin = 10;        // start a new file every this many minutes
 // Picture size: 0 fast 960x540 (~35 fps, binned), 1 1280x720 (~17 fps), 2 1920x1080 (~17 fps),
-// 3 1024x768 4:3 (~28 fps, taller view). Frame rates for the OV3660; an OV5640 is faster at 720p.
+// 3 1024x768 4:3 (~28 fps, taller view), 4 640x360 and 5 480x270 (binned like 0: same view and
+// frame rate, much smaller files), 6 640x480 4:3. Frame rates for the OV3660.
 static uint8_t vidRes = 0;
+#define VID_RES_MAX 6
 static char pageKey[17] = "";          // password for the clip's video page
 static uint16_t vidW = 960, vidH = 540;
 static char vidSensor[8] = "";
@@ -81,7 +83,7 @@ void videoLoadPrefs() {
   vidDim = prefs.getBool("vdim", vidDim);
   vidSegMin = prefs.getUShort("vseg", vidSegMin);
   vidRes = prefs.getUChar("vres", vidRes);
-  if (vidRes > 3) vidRes = 0;
+  if (vidRes > VID_RES_MAX) vidRes = 0;
   String k = prefs.getString("pkey", "");
   if (k.length() == 16) strcpy(pageKey, k.c_str()); else videoNewPageKey();
 }
@@ -91,7 +93,7 @@ void videoApplyConfig(const char *js) {
   bool dim = jsonBool(js, "vdim", vidDim);
   int seg = (int)jsonNum(js, "vseg", vidSegMin);
   int res = (int)jsonNum(js, "vres", vidRes);
-  if (res >= 0 && res <= 3 && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
+  if (res >= 0 && res <= VID_RES_MAX && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
   if (q < 6) q = 6;
   if (q > 30) q = 30;
   if (seg < 1) seg = 1;
@@ -126,7 +128,9 @@ static bool vidCameraInit() {
   c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
   c.pixel_format = PIXFORMAT_JPEG;
   // Also sizes the frame buffers (width x height / 5 bytes each)
-  c.frame_size = vidRes == 2 ? FRAMESIZE_FHD : (vidRes == 3 ? FRAMESIZE_XGA : FRAMESIZE_HD);
+  static const framesize_t sizes[VID_RES_MAX + 1] = { FRAMESIZE_HD, FRAMESIZE_HD, FRAMESIZE_FHD, FRAMESIZE_XGA,
+                                                      FRAMESIZE_VGA, FRAMESIZE_HVGA, FRAMESIZE_VGA };
+  c.frame_size = sizes[vidRes];
   c.jpeg_quality = vidQuality;
   c.fb_count = 3;                      // a little slack while a frame is being copied
   c.fb_location = CAMERA_FB_IN_PSRAM;
@@ -134,15 +138,17 @@ static bool vidCameraInit() {
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return false;
-  if (camFlip) { s->set_vflip(s, 1); s->set_hmirror(s, 1); }
-  vidW = vidRes == 2 ? 1920 : (vidRes == 3 ? 1024 : 1280);
-  vidH = vidRes == 2 ? 1080 : (vidRes == 3 ? 768 : 720);
-  if (s->id.PID == OV3660_PID && vidRes == 0) {
+  s->set_vflip(s, camVflip); s->set_hmirror(s, camHmirror);
+  vidW = resolution[c.frame_size].width; vidH = resolution[c.frame_size].height;
+  bool binned = vidRes == 0 || vidRes == 4 || vidRes == 5;
+  if (s->id.PID == OV3660_PID && binned) {
     strcpy(vidSensor, "OV3660");
     // Binned 960x540 from the sensor's full 16:9 area (the values the driver itself
     // would use for a binned 16:9 size): about 35 frames a second at a 20 MHz clock.
-    s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, 960, 540, false, true);
-    vidW = 960; vidH = 540;
+    // 640x360 and 480x270 shrink the same binned picture further: same view and frame rate, smaller files.
+    vidW = vidRes == 4 ? 640 : (vidRes == 5 ? 480 : 960);
+    vidH = vidRes == 4 ? 360 : (vidRes == 5 ? 270 : 540);
+    s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, vidW, vidH, false, true);
     if (vidDim) {
       // Exposure may not run past one frame (656 lines), so dim light makes the picture
       // darker and grainier instead of halving the frame rate. Banding steps to match.

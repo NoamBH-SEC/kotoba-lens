@@ -242,8 +242,7 @@ private fun SettingsPage(id: String, s: Settings) {
                 NumberSetting("Speak at least every (seconds)", s.maxQuietSec, "Even if nothing changed. 0: never.") { s.maxQuietSec = it }
                 NumberSetting("Change sensitivity (0 to 255)", s.threshold, "Lower reacts to smaller changes.") { s.threshold = it }
             }
-            SwitchRow("Flip the picture", "Turns photos and video upside down the right way round, for when the " +
-                "camera board sits the other way up in the case.", s.cameraFlip) { s.cameraFlip = it }
+            com.kotobalens.video.FlipSwitches(s)
             Sub("Photo quality and battery")
             SwitchRow("Sharper photos", "Takes 3 photos and sends the sharpest. Helps while walking; a little more battery.",
                 s.burstPhotos) { s.burstPhotos = it }

@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Flip vertically and Flip horizontally** replace the single Flip the picture switch (Settings → Camera, Video settings, live view). Both on is a half turn, the same as the old switch.
+- **Smaller video sizes:** 640×360 and 480×270 (same wide view and about 35 fps as 960×540, much smaller files, steadier over weak Wi-Fi) and 640×480 (4:3). The list now runs from 1920×1080 down to 480×270.
+
 ## 2.0.52
 
 - **Updates in one place:** the Clip tab and Settings → About and updates each show the app and the clip's firmware together, with one Check for updates and an Install button for each. A check in one place shows in the other.
