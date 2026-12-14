@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## 2.0.31
+## 2.0.30
 
 - Voice commands are now only **"Kotoba start recording"** and **"Kotoba stop recording"**. The name in front keeps everyday talk from starting or stopping a video. Both ways of saying Kotoba (ko-TO-buh, ko-TO-bah) work.
 
