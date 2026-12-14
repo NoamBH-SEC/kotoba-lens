@@ -388,6 +388,7 @@ class NarratorService : Service(), BleClient.Listener {
                 AppState.clipSdFast.value = o.optBoolean("vmmc")
                 AppState.clipPageKey.value = o.optString("pk")
             }
+            if (o.has("vc")) AppState.clipVoice.value = o.optInt("vc")
             wifi.onStatus(o)
         }
     }

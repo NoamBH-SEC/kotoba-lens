@@ -78,6 +78,7 @@ fun VideoScreen(onBack: () -> Unit) {
     val camera by AppState.clipCamera.collectAsState()
     val freeMb by AppState.clipVideoFreeMb.collectAsState()
     val fast by AppState.clipSdFast.collectAsState()
+    val voice by AppState.clipVoice.collectAsState()
     val sd by AppState.clipSdCard.collectAsState()
     val wifi by AppState.clipWifi.collectAsState()
     val ip by AppState.clipIp.collectAsState()
@@ -156,6 +157,20 @@ fun VideoScreen(onBack: () -> Unit) {
                     "mode, so some frames may be skipped; a different card may help." else ""
             }, Modifier.padding(top = K.s8))
         }
+
+        // ---- Voice
+        Title("Voice commands")
+        SwitchRow("Listen for \"start video\" and \"stop video\"", when {
+            !s.voiceCommands -> "Off. When on, the clip itself recognises the words (no phone or internet needed), " +
+                "and keeps listening after the phone leaves. \"Start recording\" and \"stop recording\" work too."
+            voice == 1 -> "Listening. The clip stays awake at full speed while this is on, so the battery runs down " +
+                "noticeably faster."
+            voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +
+                "Voice commands. Video and everything else work meanwhile."
+            voice == 3 -> "Not enough memory on the clip right now; it tries again by itself in a moment."
+            !ready -> "Turns on when the clip connects."
+            else -> "Starting…"
+        }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
 
         // ---- Live
         Title("Watch live")

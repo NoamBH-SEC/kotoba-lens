@@ -31,7 +31,9 @@ object AppState {
     val clipCamera = MutableStateFlow("")          // e.g. "OV3660" (known once video has run)
     val clipVideoFreeMb = MutableStateFlow(-1L)
     val clipSdFast = MutableStateFlow(false)       // the card runs in the fast SD_MMC mode
-    val clipPageKey = MutableStateFlow("")         // password for the clip's video page
+    val clipPageKey = MutableStateFlow("")         // password the app uses for the clip's video downloads
+    /** Voice commands on the clip: 0 off, 1 listening, 2 needs the one-time USB install, 3 not enough memory, -1 unknown. */
+    val clipVoice = MutableStateFlow(-1)
     val paused = MutableStateFlow(false)
     val busy = MutableStateFlow("")               // what the app is doing right now, or ""
     val last = MutableStateFlow<Entry?>(null)

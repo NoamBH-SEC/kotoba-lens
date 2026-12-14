@@ -119,6 +119,8 @@ class Settings private constructor(ctx: Context) {
         set(v) = edit { putStringSet("videoDownloaded", v.toSet()) }
     /** Live view: scale the picture up to fill the screen (off: shown at its own size, pixel for pixel). */
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
+    /** The clip listens for "start video" / "stop video" (recognised on the clip itself). */
+    var voiceCommands: Boolean get() = b("voiceCommands", false); set(v) = edit { putBoolean("voiceCommands", v) }
     /** Let the clip join Wi-Fi at all (video list, downloads, live view, Wi-Fi photos). */
     var clipWifi: Boolean get() = b("clipWifi", true); set(v) = edit { putBoolean("clipWifi", v) }
     /** Keep the clip's original AVI on the phone after making the MP4. */
@@ -187,7 +189,7 @@ class Settings private constructor(ctx: Context) {
         put("volume", clipVolume.toDouble())
         put("speaker", speakerFitted); put("divider", batteryFitted)
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)
-        put("vq", videoQuality); put("vdim", videoDim); put("vseg", videoSegMin)
+        put("vq", videoQuality); put("vdim", videoDim); put("vseg", videoSegMin); put("voice", voiceCommands)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 
