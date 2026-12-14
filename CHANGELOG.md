@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.58
 
 - **Voice commands restart loop fixed:** if the clip restarts while voice commands are starting, it no longer starts them again (and restarts again) on every boot. They stay held back until you turn the switch off and on, and the activity log says why the clip restarted (crash, freeze or low battery, with the crash details when the clip has them). Before starting, the clip now checks the speech model is really installed and that there's enough memory.
 - **Wi-Fi keeps trying:** while the clip's Wi-Fi is wanted, the clip tries to join every 10 seconds when it isn't connected (straight away after a dropped connection), instead of giving up for 2 to 30 minutes. If the phone can't reach it, photos go over Bluetooth but Wi-Fi stays on for video, and the phone checks again every 10 seconds.
