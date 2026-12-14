@@ -571,7 +571,7 @@ fun HistoryRow(e: Entry) {
     var bigPhoto by remember { mutableStateOf(false) }
     if (bigPhoto) PhotoViewer(File(ctx.filesDir, "photos/" + e.photo)) { bigPhoto = false }
     // The photo the sentence was about (Settings → Save photos), shown small
-    val thumb by com.kotobalens.ui.rememberThumb(if (e.photo.isBlank()) null else File(ctx.filesDir, "photos/" + e.photo))
+    val thumb = com.kotobalens.ui.rememberThumb(if (e.photo.isBlank()) null else File(ctx.filesDir, "photos/" + e.photo)).value
     Column(Modifier.fillMaxWidth().padding(top = K.s8)) {
         Row(verticalAlignment = Alignment.Top) {
             if (thumb != null) {
