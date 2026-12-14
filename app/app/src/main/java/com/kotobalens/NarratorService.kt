@@ -283,20 +283,19 @@ class NarratorService : Service(), BleClient.Listener {
         when (id) {
             "describe" -> captureNow()
             "repeat" -> repeatLast()
-            "repeat_slow" -> work { speech.repeatSlowly() }
+            "repeat_slow" -> if (settings.mode == "assistant") repeatLast() else work { speech.repeatSlowly() }
             "talk" -> startTalking()
             "pause" -> setPaused(!AppState.paused.value)
             "mode" -> {
                 settings.mode = if (settings.mode == "assistant") "narrate" else "assistant"
                 work { speech.speak(listOf(com.kotobalens.audio.Say(
-                    if (settings.mode == "assistant") "Assistant mode" else "Japanese sentence mode", true))) }
+                    if (settings.mode == "assistant") "Assistant mode" else "Japanese mode", true))) }
             }
-            "english" -> {
+            "english", "conversation" -> if (settings.mode == "assistant") AppState.log("That gesture is for Japanese mode") else if (id == "conversation") work { pipeline.startConversation() } else {
                 settings.englishMode = (settings.englishMode + 1) % 3
                 work { speech.speak(listOf(com.kotobalens.audio.Say(when (settings.englishMode) {
                     1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }, true))) }
             }
-            "conversation" -> work { pipeline.startConversation() }
             "quiz" -> if (AppState.quizQuestion.value.isNotEmpty()) repeatLast() else captureNow()
         }
     }
