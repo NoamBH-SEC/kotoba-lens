@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.47
 
 - When the phone can't reach the clip because **a VPN is on** (the key icon), the Video screen and the log now say so and how to fix it. A VPN carries all traffic, including to the clip on your own hotspot or Wi-Fi.
 
