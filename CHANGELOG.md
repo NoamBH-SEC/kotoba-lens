@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## 2.0.27
+## 2.0.29
 
 - **Voice commands on the clip.** Say "start video" or "stop video" ("start recording" and "stop recording" work too) and the clip starts or stops recording. The words are recognised on the clip itself with Espressif's MultiNet 7 English model: no phone, no internet. Switch it on in Video → Voice commands; the clip keeps listening after the phone leaves, stays awake at full speed while it's on, and listens through the video's own microphone during a recording. **Needs a one-time USB install** of firmware-full.bin (new flash layout with a 3 MB model partition; see the guide). Until then everything else works and the app says what's missing. 4 presses of the button still start and stop video.
 - **Delete from the clip after downloading** (Video settings): once a video is fully on the phone (its size checked), it's deleted from the clip's card. The phone then keeps the AVI.
