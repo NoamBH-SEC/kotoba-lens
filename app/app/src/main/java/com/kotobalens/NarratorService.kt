@@ -375,6 +375,13 @@ class NarratorService : Service(), BleClient.Listener {
                 if (arg == 1) speech.stop()
                 if (changed) { privacy.userChanged(); AppState.log(if (arg == 1) "Paused on the clip" else "Resumed on the clip") }
             }
+            Protocol.EV_CAPTURE -> if (arg == 1) {
+                // "Kotoba start capturing Japanese": the same as Start capturing, in Japanese mode
+                settings.mode = "narrate"
+                if (AppState.paused.value) AppState.paused.value = false
+                setCapturing(true)
+                AppState.log("Voice: start capturing (Japanese)")
+            }
             Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
             Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")
             Protocol.EV_VIDEO -> {

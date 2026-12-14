@@ -60,6 +60,7 @@ object Protocol {
     const val EV_PAIRING = 5
     const val EV_TALK_END = 6
     const val EV_SLEEPING = 7
+    const val EV_CAPTURE = 9         // voice "Kotoba start capturing Japanese": arg 1
     const val EV_VIDEO = 8           // 1 started, 0 stopped, 2 card full, 3 couldn't start, 4 card error
 
     // Photo reasons

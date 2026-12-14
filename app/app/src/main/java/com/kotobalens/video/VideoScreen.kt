@@ -172,7 +172,8 @@ fun VideoScreen(onBack: () -> Unit) {
             !s.voiceCommands -> "Off. When on, the clip itself recognises these phrases (no phone or internet needed) " +
                 "and keeps listening after the phone leaves. Only the full phrases work:\n" +
                 "\"Kotoba start recording\" / \"Kotoba stop recording\": video.\n" +
-                "\"Kotoba privacy on\" / \"Kotoba privacy off\": pause and resume taking photos (a video keeps going)."
+                "\"Kotoba privacy on\" / \"Kotoba privacy off\": pause and resume taking photos (a video keeps going).\n" +
+                "\"Kotoba start capturing Japanese\": Start capturing, in Japanese mode (with the phone connected)."
             voice == 1 -> "Listening. The clip stays awake at full speed while this is on, so the battery runs down " +
                 "noticeably faster."
             voice == 2 -> "The clip needs a one-time USB install for this (it adds the speech model): see the guide, " +

@@ -16,7 +16,8 @@
 //    4 presses  = start / stop recording video to the microSD card
 //
 //  Voice commands (switched on in the app): "Kotoba start recording" /
-//  "Kotoba stop recording" and "Kotoba privacy on" / "Kotoba privacy off".
+//  "Kotoba stop recording", "Kotoba privacy on" / "Kotoba privacy off" and
+//  "Kotoba start capturing Japanese".
 //  Recognised on the clip itself (Voice.ino).
 //
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full

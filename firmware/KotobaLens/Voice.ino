@@ -3,7 +3,9 @@
 //
 //  Say "Kotoba start recording" and "Kotoba stop recording" (video), or
 //  "Kotoba privacy on" and "Kotoba privacy off" (pause and resume taking
-//  photos, like holding the button for 2 s; a video keeps recording). Only
+//  photos, like holding the button for 2 s; a video keeps recording), and
+//  "Kotoba start capturing Japanese" (the app's Start capturing, in Japanese
+//  mode; needs the phone connected). Only
 //  these phrases: the name in front keeps everyday talk from setting it off. Uses Espressif's MultiNet 7 English command recogniser,
 //  which runs on the ESP32-S3 and needs its model in the flash "model"
 //  partition. That partition comes with the one-time USB install of
@@ -20,7 +22,8 @@ volatile bool voiceRun = false;           // the recogniser is loaded and listen
 static bool voiceWanted = false;          // switched on in the app (kept on the clip)
 static uint8_t voiceState = 0;            // 0 off, 1 listening, 2 needs the USB install, 3 not enough memory
 static volatile bool voiceQuit = false, voiceDone = true;
-static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off)
+static volatile int voiceHeard = 0;       // command id for the loop (1 start, 2 stop, 3 privacy on, 4 privacy off,
+                                          // 5 start capturing Japanese)
 static volatile float voiceHeardProb = 0;
 static StreamBufferHandle_t voiceStream = nullptr;   // sound from the video recording, while it has the microphone
 static srmodel_list_t *srModels = nullptr;
@@ -50,6 +53,9 @@ static const VoiceCommand VOICE_COMMANDS[] = {
   {4, "kotoba privacy off", "KbTbBn PRiVcSm eF"},
   {4, "kotoba privacy off", "KbTbBc PRgVcSm eF"},
   {4, "kotoba privacy off", "KbTbBn PRgVcSm eF"},
+  // "capturing" K AE1 P CH ER0 IH0 NG, "Japanese" JH AE2 P AH0 N IY1 Z
+  {5, "kotoba start capturing japanese", "KbTbBc STnRT KaPpkgl qaPcNmZ"},
+  {5, "kotoba start capturing japanese", "KbTbBn STnRT KaPpkgl qaPcNmZ"},
 };
 static const float VOICE_MIN_PROB = 0.25f;   // MultiNet's own threshold applies first; this filters weak matches
 
@@ -180,10 +186,15 @@ void voiceLoop() {
   int cmd = voiceHeard;
   if (!cmd) return;
   voiceHeard = 0;
-  static const char *SAID[] = {"", "start recording", "stop recording", "privacy on", "privacy off"};
+  static const char *SAID[] = {"", "start recording", "stop recording", "privacy on", "privacy off", "start capturing Japanese"};
   char msg[60];
-  snprintf(msg, sizeof msg, "Heard \"Kotoba %s\" (%.0f%%)", SAID[cmd <= 4 ? cmd : 0], voiceHeardProb * 100);
+  snprintf(msg, sizeof msg, "Heard \"Kotoba %s\" (%.0f%%)", SAID[cmd <= 5 ? cmd : 0], voiceHeardProb * 100);
   sendLog(msg);
+  if (cmd == 5) {                                   // the phone does the capturing, so it needs to be connected
+    if (secured) { sendEvent(EV_CAPTURE, 1); beepKind(1); }
+    else beepKind(3);
+    return;
+  }
   if (cmd == 3 || cmd == 4) { setPausedFromClip(cmd == 3); return; }
   if (cmd == 1 && !vidRec) videoStartRecording(true);
   else if (cmd == 2 && vidRec) videoStopRecording("stopped by voice");
