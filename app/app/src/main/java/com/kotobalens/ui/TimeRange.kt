@@ -87,13 +87,15 @@ class RangeState(preset: String = "1d") {
 @Composable
 fun rememberRangeState(preset: String = "1d") = remember { RangeState(preset) }
 
-/** Presets as segments, plus "Everything" and "Choose dates", which shows From and To with date and time pickers. */
+/** Presets on a scroll wheel, plus "Everything" and "Choose dates", which shows From and To with date and time pickers. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeRangePicker(state: RangeState, label: String = "Time", allowAll: Boolean = true) {
     val options = RangeState.PRESETS.map { it.id to it.name } +
         (if (allowAll) listOf("all" to "Everything") else emptyList()) + ("custom" to "Choose dates")
-    Choice(label, options, state.preset) { state.choose(it) }
+    if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+        modifier = Modifier.padding(top = K.s8, bottom = K.s4))
+    WheelPicker(options, state.preset, { state.choose(it) }, Modifier.padding(bottom = K.s8))
     if (state.preset != "custom") return
 
     var editing by remember { mutableStateOf("") }          // "fromDate", "fromTime", "toDate", "toTime"
