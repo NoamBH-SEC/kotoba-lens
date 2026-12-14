@@ -28,9 +28,12 @@ class KotobaWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val e = AppState.last.value
             val v = RemoteViews(ctx.packageName, R.layout.widget_kotoba)
-            v.setTextViewText(R.id.w_ja, e?.ja?.ifBlank { e.note } ?: "Kotoba Lens")
-            v.setTextViewText(R.id.w_reading, if (e != null && e.reading != e.ja) e.reading else "")
-            v.setTextViewText(R.id.w_en, e?.en ?: if (AppState.running.value) "Waiting for the first sentence" else "Tap Look to start")
+            // Assistant answers have no Japanese: the answer itself is the big text
+            val plain = e != null && e.ja.isBlank()
+            v.setTextViewText(R.id.w_ja, if (e == null) "Kotoba Lens" else if (plain) e.en.ifBlank { e.note } else e.ja)
+            v.setTextViewText(R.id.w_reading, if (e != null && !plain && e.reading != e.ja) e.reading else "")
+            v.setTextViewText(R.id.w_en, if (e == null) (if (AppState.running.value) "Waiting for the first answer" else "Tap Look to start")
+                else if (plain) "" else e.en)
             v.setTextViewText(R.id.w_pause, if (AppState.paused.value) "Resume" else "Pause")
             v.setOnClickPendingIntent(R.id.w_look, actionIntent(ctx, "describe", 1))
             v.setOnClickPendingIntent(R.id.w_repeat, actionIntent(ctx, "repeat", 2))

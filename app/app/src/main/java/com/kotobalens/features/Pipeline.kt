@@ -35,6 +35,9 @@ class Pipeline(
     private val s = Settings.get(ctx)
     private val busy = Mutex()
 
+    /** Assistant mode: a general smart-glasses assistant, with nothing Japanese unless you ask or it's in view. */
+    private val assistantMode get() = s.mode == "assistant"
+
     private var lastPhoto: ByteArray? = null
     private var lastPhotoAt = 0L
 
@@ -88,7 +91,7 @@ class Pipeline(
         }
         busy.withLock {
             try {
-                if (s.extras && s.quiz) quizFromPhoto(jpeg, pressed, full, kept)
+                if (!assistantMode && s.extras && s.quiz) quizFromPhoto(jpeg, pressed, full, kept)
                 else describe(jpeg, pressed, full = full, kept = kept)
             } finally {
                 status("")
@@ -129,6 +132,12 @@ class Pipeline(
         }
         if (offlinePhoto != null && s.offline != "off") {
             status("Thinking (offline)…")
+            if (assistantMode) {
+                val text = offline.run(Prompts.ASSISTANT_OFFLINE, offlinePhoto).trim()
+                if (text.isNotEmpty()) return JSONObject().put("say", text).put("changed", true).put("offline", true) to
+                    AiResult(true, text, "gemini-nano (offline)")
+                return null to AiResult(false, "", "", "Offline AI needs the app open on screen")
+            }
             val text = offline.run(Prompts.offline(s), offlinePhoto)
             val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
             if (lines.isNotEmpty()) {
@@ -145,10 +154,9 @@ class Pipeline(
                                  time: Long = System.currentTimeMillis(), full: ByteArray = jpeg, kept: String = "") {
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
         val recent = store.recent(5)
-        val assistant = s.mode == "assistant"
+        if (assistantMode) { describeAssistant(jpeg, pressed, silent, time, full, kept, recent); return }
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
-        val (sys, user) = if (assistant) Prompts.assistant(s, recent, store.memories(), pressed, vocab)
-        else Prompts.narrate(s, recent, pressed, vocab)
+        val (sys, user) = Prompts.narrate(s, recent, pressed, vocab)
         val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
         if (o == null) {
             if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }
@@ -157,13 +165,9 @@ class Pipeline(
         val ja = o.optString("sentence").trim()
         val note = o.optString("note").trim()
         if (ja.isEmpty() && note.isEmpty()) return
-        if (assistant && !pressed && !silent && !o.optBoolean("changed", true)) {
-            AppState.log("Nothing new in view, staying quiet")
-            return
-        }
         val now = time
         val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, now) else "" }
-        val e = Entry(now, if (silent) "away" else if (assistant) "assistant" else if (note.isNotEmpty()) "sign" else "narrate",
+        val e = Entry(now, if (silent) "away" else if (note.isNotEmpty()) "sign" else "narrate",
             ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo,
             o.optJSONArray("words")?.toString() ?: "")
         store.add(e)
@@ -172,22 +176,43 @@ class Pipeline(
         AppState.last.value = e
 
         val online = !o.optBoolean("offline")
-        // English first, Japanese first, or Japanese only (Settings). In assistant mode the English is the
-        // useful information; in basic mode it is the meaning of the Japanese.
-        val english = if (assistant) note else e.en
-        val extra = if (assistant) "" else note                  // tip about a sign or menu
+        // English first, Japanese first, or Japanese only (Settings); the note is a tip about a sign or menu
         val says = ArrayList<Say>()
         when (s.englishMode) {
-            1 -> { says.add(Say(english, true)); says.add(Say(ja, false)); says.add(Say(extra, true)) }
-            2 -> { says.add(Say(ja, false)); says.add(Say(english, true)); says.add(Say(extra, true)) }
-            else -> { if (assistant) says.add(Say(note, true)); says.add(Say(ja, false)) }
+            1 -> { says.add(Say(e.en, true)); says.add(Say(ja, false)); says.add(Say(note, true)) }
+            2 -> { says.add(Say(ja, false)); says.add(Say(e.en, true)); says.add(Say(note, true)) }
+            else -> says.add(Say(ja, false))
         }
         status("Speaking…")
         speech.speak(says.filter { it.text.isNotBlank() }, online)
     }
 
+    /** Assistant mode: one plain answer about what's in view, spoken. No Japanese, no flashcards. */
+    private suspend fun describeAssistant(jpeg: ByteArray, pressed: Boolean, silent: Boolean, time: Long,
+                                          full: ByteArray, kept: String, recent: List<Entry>) {
+        val (sys, user) = Prompts.assistant(s, recent, store.memories(), pressed)
+        val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
+        if (o == null) {
+            if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }
+            return
+        }
+        val say = o.optString("say").trim()
+        if (say.isEmpty()) return
+        if (!pressed && !silent && !o.optBoolean("changed", true)) {
+            AppState.log("Nothing new in view, staying quiet")
+            return
+        }
+        val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, time) else "" }
+        val e = Entry(time, if (silent) "away" else "assistant", "", "", say, "", "", r.model, photo)
+        store.add(e)
+        if (silent) return
+        AppState.last.value = e
+        status("Speaking…")
+        speech.speak(listOf(Say(say, true)), !o.optBoolean("offline"))
+    }
+
     private fun saveCard(card: JSONObject?, photo: String) {
-        if (!(s.extras && s.flashcards)) return
+        if (assistantMode || !(s.extras && s.flashcards)) return
         Card.fromAi(card, photo)?.let { if (store.addCard(it)) AppState.log("New flashcard: ${it.word}") }
     }
 
@@ -245,8 +270,9 @@ class Pipeline(
         status("Listening…")
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
-        if (s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
+        if (assistantMode) { assistantVoice(wav, photoFresh); return }
+        if (s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
         val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
@@ -287,6 +313,38 @@ class Pipeline(
         if (says.isEmpty() && remember.isNotEmpty()) says.add(Say("OK, I'll remember that.", true))
         status("Speaking…")
         speech.speak(says)
+    }
+
+    /** Assistant mode: answer what the wearer said, in their language. */
+    private suspend fun assistantVoice(wav: ByteArray, photoFresh: Boolean) {
+        val (sys, user) = Prompts.assistantVoice(s, store.recent(5), store.memories(), photoFresh)
+        val parts = ArrayList<Part>()
+        parts.add(Part.Audio(wav))
+        if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
+        parts.add(Part.Text(user))
+        val r = gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.5)
+        val o = if (r.ok) Gemini.parseJson(r.text) else null
+        if (o == null) {
+            beep(Protocol.BEEP_ERROR)
+            AppState.log(if (r.noConnection) "Voice needs internet" else "Voice: ${r.error}")
+            return
+        }
+        val intent = o.optString("intent")
+        val heard = o.optString("heard")
+        AppState.log("Heard: \"$heard\" → $intent")
+        if (intent == "repeat") { speech.repeat(); return }
+        val remember = o.optString("remember").trim()
+        if (s.summaries && remember.isNotEmpty()) {
+            store.addMemory(remember)
+            AppState.log("Remembered: $remember")
+        }
+        val say = o.optString("say").trim().ifEmpty { if (remember.isNotEmpty()) "OK, I'll remember that." else "" }
+        if (say.isEmpty()) return
+        val e = Entry(System.currentTimeMillis(), "voice", "", "", say, "", heard, r.model)
+        store.add(e)
+        AppState.last.value = e
+        status("Speaking…")
+        speech.speak(listOf(Say(say, true)))
     }
 
     // ------------------------------------------------------------ learning screen
@@ -408,7 +466,7 @@ class Pipeline(
         val dayMems = store.memories().filter {
             java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() == day
         }
-        val (sys, user) = Prompts.summary(entries.takeLast(200), dayMems)
+        val (sys, user) = Prompts.summary(entries.takeLast(200), dayMems, japanese = !assistantMode)
         val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, temperature = 0.4)
         if (!r.ok) return "Couldn't make a summary: ${r.error}"
         store.saveSummary(day, r.text.trim())
@@ -418,7 +476,8 @@ class Pipeline(
     /** "Ask" box in the app: type a question instead of speaking it. */
     suspend fun askTyped(question: String): String {
         val r = gemini.generate(
-            "Answer briefly for a Japanese learner. If useful, include how to say it in natural Japanese with the " +
+            if (assistantMode) Prompts.ASSISTANT_ASK
+            else "Answer briefly for a Japanese learner. If useful, include how to say it in natural Japanese with the " +
                 "reading in hiragana. Plain text, no markdown.",
             listOf(Part.Text(question)), json = false, search = s.search, temperature = 0.5,
         )

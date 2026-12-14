@@ -35,8 +35,10 @@ class WatchLink(private val ctx: Context, private val run: (String) -> Unit) {
             val req = PutDataMapRequest.create(PATH_STATE).apply {
                 dataMap.putString("ja", e?.ja ?: "")
                 dataMap.putString("reading", e?.reading ?: "")
-                dataMap.putString("en", e?.en ?: "")
-                dataMap.putString("note", e?.note ?: "")
+                // Assistant answers have no Japanese: send the answer as the watch's big line
+                val plain = e != null && e.ja.isBlank()
+                dataMap.putString("en", if (plain) "" else e?.en ?: "")
+                dataMap.putString("note", if (plain) e!!.en.ifBlank { e.note } else e?.note ?: "")
                 dataMap.putString("quiz", AppState.quizQuestion.value)
                 dataMap.putBoolean("paused", AppState.paused.value)
                 dataMap.putBoolean("connected", AppState.conn.value == AppState.Conn.READY)

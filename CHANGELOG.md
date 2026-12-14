@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **Assistant mode is now a general smart-glasses assistant**, separate from Japanese practice. It tells you what things are, reads and translates text (every language treated the same), answers questions in the language you speak, and remembers what you tell it, all in plain English. No Japanese sentences, readings, flashcards, quiz or conversation practice, and Japanese only comes up when it's in front of you or you ask. Its prompts were rewritten from scratch (no more "Japanese learner").
+- In assistant mode the Learn tab, the Japanese level and Anki settings and the Journal are hidden, and the home screen widget and the watch show the answer itself.
+- The two modes are now called **Japanese** and **Assistant**.
+
 ## 2.0.34
 
 - **"Which time" is now a scroll wheel** like the clock app's (Photos and storage, and History): spin it and it settles on one choice in the middle band, with a light tick for each step. Tap an option to spin straight to it.

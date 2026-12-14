@@ -112,33 +112,85 @@ object Prompts {
         return sys to recentText(recent)
     }
 
-    /** Full assistant mode: identify, remember and translate, like OmiGlass, with Japanese built in. */
-    fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean,
-                  vocab: com.kotobalens.anki.AnkiProgress.Snapshot? = null): Pair<String, String> {
-        val mem = if (s.summaries && memories.isNotEmpty())
-            "Things the learner asked you to remember (use them when relevant, e.g. who a dish is for or where " +
-                "they left something):\n" + memories.takeLast(30).joinToString("\n") { "- " + it.text } + "\n\n"
+    // ================================================================== Assistant mode
+    // A general smart-glasses assistant (like OmiGlass). Nothing about Japanese or language learning here:
+    // every language is treated the same, and Japanese only comes up when it's in view or you ask about it.
+
+    private const val GLASSES =
+        "You are the assistant built into a pair of smart glasses: a small camera clipped to the wearer's " +
+            "glasses shows you what they see, and you talk to them through their earbuds. Hands, food or screens " +
+            "in the frame are theirs. The photo may be dark, blurry or tilted: do your best.\n"
+
+    private const val GLASSES_RULES =
+        "- Never mention the photo, image or camera; talk about the thing itself.\n" +
+            "- Don't identify people or guess who they are.\n" +
+            "- If you're not sure what something is, say what it most likely is in general terms.\n" +
+            "- Treat every language the same. Only bring up a language, a culture or a country when it is in view " +
+            "or the wearer asks about it.\n" +
+            "- Speak naturally, as it will be read aloud: no lists, no markdown, no emoji.\n"
+
+    private fun memoryText(s: Settings, memories: List<Memory>, max: Int) =
+        if (s.summaries && memories.isNotEmpty())
+            "Things the wearer asked you to remember (use them when relevant):\n" +
+                memories.takeLast(max).joinToString("\n") { "- " + it.text } + "\n\n"
         else ""
-        val sys = "You are a helpful wearable assistant for a Japanese learner. " + POV + "\n" + mem +
-            "Look at what is in front of them and give the most useful thing to know right now:\n" +
-            "- Identify the main object, food, plant, product type or place, and say what it is.\n" +
-            "- If there is text in any language, translate the important part.\n" +
-            "- If something you were told to remember is relevant, mention it.\n" +
-            (if (button) "- The learner pressed the button to ask about this, so always answer.\n"
-            else "- If nothing new or interesting is in view, set \"changed\" to false.\n") +
-            SAFE +
-            "\nAnswer with:\n" +
-            "- \"note\": the useful information in plain English, one or two short sentences.\n" +
-            "- \"sentence\": one natural Japanese sentence about the same thing, level " + levelText(s.level) + "\n" + vocabText(vocab) +
-            "  " + SCENE +
-            politeText(s) +
-            "- \"reading\": that sentence in hiragana.\n" +
-            "- \"english\": its English translation.\n" +
-            "- \"changed\": true if this is new compared with the previous sentences.\n" + WORDS_RULE + cardRule(s) +
-            "\nReply only with JSON: {\"changed\": boolean, \"note\": string, \"sentence\": string, " +
-            "\"reading\": string, \"english\": string, \"words\": array, \"card\": object or null}"
-        return sys to recentText(recent)
+
+    /** What the assistant said recently, so it doesn't repeat itself. */
+    private fun recentAnswers(recent: List<Entry>): String {
+        val said = recent.reversed().take(4).map { it.en.ifBlank { it.note } }.filter { it.isNotBlank() }
+        return if (said.isEmpty()) "You haven't said anything yet today."
+        else "What you said recently (newest first): " + said.joinToString(" / ")
     }
+
+    /** Assistant mode, a photo: the single most useful thing to know about what's in front of the wearer. */
+    fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean): Pair<String, String> {
+        val sys = GLASSES + "\n" + memoryText(s, memories, 30) +
+            "Tell the wearer the single most useful thing about what is in front of them right now, like a " +
+            "knowledgeable friend would. For example: what an object, product, dish, plant, animal, building or " +
+            "place is; what a sign, label, menu, screen or document says (translate text that isn't in English, " +
+            "whatever the language, and read out the important part); or a practical fact, tip or warning about " +
+            "it (how to use it, what's in it, a price, a time, a direction, whether it's safe).\n" +
+            (if (button) "- The wearer pressed the button to ask about this, so always answer.\n"
+            else "- Only speak when there is something new and worth saying compared with what you said recently. " +
+                "If not, set \"changed\" to false.\n") +
+            "- If something you were asked to remember is relevant, mention it.\n" + GLASSES_RULES +
+            "- Answer in English in one or two short sentences.\n" +
+            "\nReply only with JSON: {\"changed\": boolean, \"say\": string}"
+        return sys to recentAnswers(recent)
+    }
+
+    /** Assistant mode, voice: the wearer pressed three times and spoke. */
+    fun assistantVoice(s: Settings, recent: List<Entry>, memories: List<Memory>, hasPhoto: Boolean): Pair<String, String> {
+        val jobs = StringBuilder()
+        jobs.append("- \"question\": they ask something. Answer briefly and helpfully")
+        jobs.append(if (s.search) " (use Google Search for facts, news, prices, opening hours or anything current).\n" else ".\n")
+        if (hasPhoto) jobs.append("- \"describe\": they ask what something is, what it says, or about what they're " +
+            "looking at. Use the photo.\n")
+        jobs.append("- \"repeat\": they ask you to say the last thing again.\n")
+        if (s.summaries) jobs.append("- \"remember\": they ask you to remember something (\"remember that...\", " +
+            "\"this is Dana\", \"my keys are...\"). Put the fact in \"remember\" as one clear sentence, with the " +
+            "date and place if they said them.\n")
+        jobs.append("- \"translate\": they want something translated, to or from any language. Give the " +
+            "translation, and how to say it if they ask.\n")
+        val sys = GLASSES + "You get a short voice recording of the wearer speaking" +
+            (if (hasPhoto) ", and a photo of what they see" else "") + ".\n" +
+            "First write down exactly what they said in \"heard\", in the language they spoke. Then decide which " +
+            "of these they want:\n" + jobs + "\n" + memoryText(s, memories, 40) + GLASSES_RULES +
+            "- Answer in the language they spoke to you in. Keep it short: it's heard through earbuds while " +
+            "walking around.\n" +
+            "\nReply only with JSON: {\"intent\": one of the names above, \"heard\": string, \"say\": what to " +
+            "say out loud, \"remember\": string}"
+        return sys to (recentAnswers(recent) + "\nHere is what they said.")
+    }
+
+    /** Assistant mode: the Ask box on the Home tab. */
+    const val ASSISTANT_ASK = "You are a helpful assistant. Answer briefly and clearly in the language of the " +
+        "question. Plain text, no markdown."
+
+    /** Assistant mode, for the phone's built-in offline model (Gemini Nano): keep it simple. */
+    const val ASSISTANT_OFFLINE = "This photo shows what the wearer of smart glasses sees. In one or two short " +
+        "sentences of plain English, say what is in front of them and anything useful about it (if there is text " +
+        "in another language, translate it). Don't mention the photo. Write only those sentences."
 
     /** Quiz mode: asks the learner what something in view is called. */
     fun quiz(s: Settings, recent: List<Entry>): Pair<String, String> {
@@ -269,16 +321,17 @@ object Prompts {
         return sys to text
     }
 
-    /** Summary of the day in English, for the Memories screen. */
-    fun summary(entries: List<Entry>, memories: List<Memory>): Pair<String, String> {
+    /** Summary of the day in English, for the Memories screen. In assistant mode, nothing about Japanese. */
+    fun summary(entries: List<Entry>, memories: List<Memory>, japanese: Boolean): Pair<String, String> {
         val sys = "Summarise this person's day from what their wearable camera assistant saw and said. Write in " +
             "plain English: a short paragraph of what they did, then bullet points of anything worth remembering " +
-            "(places, people they mentioned, things to do). Do not invent anything. Add the key Japanese words " +
-            "from the day at the end as a list."
+            "(places, people they mentioned, things to do). Do not invent anything." +
+            (if (japanese) " Add the key Japanese words from the day at the end as a list." else "")
         val text = entries.joinToString("\n") {
             java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(it.time)) +
                 "  " + it.en + (if (it.note.isNotBlank()) " / " + it.note else "") +
-                (if (it.heard.isNotBlank()) " / they said: " + it.heard else "") + "  [" + it.ja + "]"
+                (if (it.heard.isNotBlank()) " / they said: " + it.heard else "") +
+                (if (japanese && it.ja.isNotBlank()) "  [" + it.ja + "]" else "")
         } + "\n\nSaved memories today:\n" + memories.joinToString("\n") { it.text }
         return sys to text
     }

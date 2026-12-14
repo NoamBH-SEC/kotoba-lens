@@ -54,8 +54,9 @@ private val TIPS = listOf(
     Tip("Two modes", listOf(
         "Japanese sentences (the default): it describes what you're doing in one sentence. When nothing is " +
             "happening it talks about the scene instead, like the weather or how busy it is.",
-        "Full assistant: it also identifies things, reads and translates text, answers questions, and remembers " +
-            "what you ask it to. Everything is still said in Japanese first.",
+        "Assistant: a general smart-glasses assistant. It tells you what things are, reads and translates text in " +
+            "any language, answers questions and remembers what you ask it to, in plain English, with nothing about " +
+            "learning Japanese. The Learn tab and the Japanese settings are hidden while it's on.",
         "Switch between them on the Home tab, or with an earbud gesture if you set one up."), "Home", { Nav.go(0) }),
     Tip("Asking questions", listOf(
         "Press the clip 3 times and just speak: \"What is this called?\", \"How do I say I'm hungry?\", " +

@@ -128,6 +128,10 @@ private val GROUPS = listOf(
 
 private val ALL_PAGES = GROUPS.flatMap { it.pages }
 
+/** Japanese-only settings, hidden in assistant mode. */
+private val JAPANESE_PAGES = setOf("language", "anki")
+private fun shown(p: Page, s: Settings) = s.mode != "assistant" || p.id !in JAPANESE_PAGES
+
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
@@ -158,15 +162,17 @@ fun SettingsScreen() {
             modifier = Modifier.fillMaxWidth())
         if (find.isNotBlank()) {
             val q = find.trim()
-            val hits = ALL_PAGES.filter { it.title.contains(q, true) || it.words.contains(q, true) }
+            val hits = ALL_PAGES.filter { shown(it, s) && (it.title.contains(q, true) || it.words.contains(q, true)) }
             Spacer(Modifier.height(K.s12))
-            if (hits.isEmpty()) Hint("Nothing matches \"$q\". Try voice, Wi-Fi, photos or Anki.")
+            if (hits.isEmpty()) Hint("Nothing matches \"$q\". Try voice, Wi-Fi or photos.")
             else RowGroup { hits.forEach { p -> PageRow(p, s) { find = ""; page = p.id } } }
         } else for (g in GROUPS) {
+            val pages = g.pages.filter { shown(it, s) }
+            if (pages.isEmpty()) continue
             if (g.title.isNotEmpty()) Text(g.title, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
                 modifier = Modifier.padding(top = K.s24, bottom = K.s8))
             else Spacer(Modifier.height(K.s24))
-            RowGroup { g.pages.forEach { p -> PageRow(p, s) { page = p.id } } }
+            RowGroup { pages.forEach { p -> PageRow(p, s) { page = p.id } } }
         }
         Spacer(Modifier.height(K.s32))
     }

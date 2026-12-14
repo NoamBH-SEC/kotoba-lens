@@ -144,7 +144,11 @@ fun App() {
         else askPerms.launch(needed.toTypedArray())
     }
 
-    Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(tab) { tab = it } }) { pad ->
+    val settings = Settings.get(ctx)
+    settings.changes.collectAsState().value
+    val assistantMode = settings.mode == "assistant"
+    if (assistantMode && tab == 2) tab = 0          // no Learn tab in assistant mode
+    Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(tab, assistantMode) { tab = it } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = K.s16)) {
             if (!hasPerms) {
                 Panel(Modifier.padding(top = K.s12)) {
@@ -166,13 +170,15 @@ fun App() {
 
 /** The tab bar: quieter than the content. Switching is instant. */
 @Composable
-fun TabBar(tab: Int, onTab: (Int) -> Unit) {
+fun TabBar(tab: Int, assistantMode: Boolean = false, onTab: (Int) -> Unit) {
+    // Learn is all Japanese study, so assistant mode leaves it out (the other tabs keep their numbers)
     val tabs = listOf(KIcons.Home to "Home", KIcons.History to "History", KIcons.Learn to "Learn",
-        KIcons.Clip to "Clip", KIcons.Settings to "Settings")
+        KIcons.Clip to "Clip", KIcons.Settings to "Settings").withIndex().filter { !assistantMode || it.index != 2 }
     Column(Modifier.fillMaxWidth().background(K.AppBg).navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(K.BorderSubtle))
         Row(Modifier.fillMaxWidth().height(58.dp)) {
-            tabs.forEachIndexed { i, (icon, name) ->
+            tabs.forEach { (i, t) ->
+                val (icon, name) = t
                 val on = tab == i
                 Column(Modifier.weight(1f).fillMaxHeight()
                     .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = name) { onTab(i) },
@@ -223,7 +229,7 @@ fun HomeScreen() {
                 }
             }
             if (detail.isNotEmpty() && conn != Conn.READY) Hint(detail, Modifier.padding(top = K.s4))
-            Hint(if (s.mode == "assistant") "Full assistant mode" else "Japanese sentences mode", Modifier.padding(top = K.s4))
+            Hint(if (s.mode == "assistant") "Assistant mode" else "Japanese mode", Modifier.padding(top = K.s4))
             BusyLine(busy)
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
                 if (running) {
@@ -249,7 +255,7 @@ fun HomeScreen() {
                 label = "sentence",
             ) { e ->
                 Column(Modifier.fillMaxWidth()) {
-                    if (e == null) EmptyState("No sentences yet",
+                    if (e == null) EmptyState(if (s.mode == "assistant") "Nothing yet" else "No sentences yet",
                         "Press the clip's button once, or tap Look now. What it says appears here.")
                     else {
                         if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}", Modifier.padding(bottom = K.s4))
@@ -283,13 +289,17 @@ fun HomeScreen() {
 
         // The mode is changed often, so it lives here rather than in Settings
         Title("Mode")
-        Choice("", listOf("narrate" to "Japanese sentences", "assistant" to "Full assistant"), s.mode) { s.mode = it }
-        Hint(if (s.mode == "assistant") "Identifies things, translates text, remembers what you tell it and answers questions."
-        else "Says one natural Japanese sentence about what you're doing.")
+        Choice("", listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
+        Hint(if (s.mode == "assistant") "A smart-glasses assistant: tells you what things are, reads and translates " +
+            "text in any language, answers questions and remembers what you tell it. In English, with no language " +
+            "learning."
+        else "Japanese practice: one natural Japanese sentence about what you're doing, at your level, plus the " +
+            "learning features.")
 
         Title("Ask")
         OutlinedTextField(value = question, onValueChange = { question = it }, colors = fieldColors(),
-            label = { Text("Type a question, e.g. How do I say \"I'm tired\"?") }, modifier = Modifier.fillMaxWidth())
+            label = { Text(if (s.mode == "assistant") "Type a question" else "Type a question, e.g. How do I say \"I'm tired\"?") },
+            modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
             OutlinedButton(onClick = {
                 val svc = service() ?: return@OutlinedButton
@@ -345,13 +355,14 @@ fun HistoryScreen() {
             }
         }
         if (days.isEmpty()) {
-            EmptyState("Nothing saved yet", "Every sentence the clip says is kept here by day, with its photo and " +
-                "word breakdown. Start the app on the Home tab and press the clip's button.")
+            EmptyState("Nothing saved yet", "Everything the clip says is kept here by day, with its photo. Start the " +
+                "app on the Home tab and press the clip's button.")
             return@Column
         }
         // Sibling views of the same day: what it said (the main one), the journal, and (if on) summary and memories
         val parts = buildList {
-            add("said" to "Sentences"); add("journal" to "Journal")
+            add("said" to if (s.mode == "assistant") "What it said" else "Sentences")
+            if (s.mode != "assistant") add("journal" to "Journal")
             if (s.summaries) { add("summary" to "Summary"); add("memories" to "Memories") }
         }
         if (parts.none { it.first == part }) part = "said"
@@ -379,7 +390,7 @@ fun HistoryScreen() {
             "memories" -> {
                 Title("Memories")
                 Hint("Things you asked it to remember (press the clip 3 times and say \"remember that…\"). " +
-                    "Full assistant mode uses them.")
+                    "Assistant mode uses them.")
                 if (memories.isEmpty()) Hint("None yet.", Modifier.padding(top = K.s8))
                 for (m in memories.reversed()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
