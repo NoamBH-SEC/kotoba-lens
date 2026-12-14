@@ -93,13 +93,21 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         if (s.text.isBlank()) return null
         val key = cacheFile(s.text, style)
         if (settings.useGeminiVoice) cached(key)?.let { return it }
-        if (online) gemini.tts(s.text, style)?.let { p -> save(key, p); return p }
+        val t0 = System.currentTimeMillis()
+        if (online) gemini.tts(s.text, style)?.let { p ->
+            save(key, p)
+            AppState.log("Voice: Gemini (${p.rate} Hz, %.1f s of speech, made in %.1f s)".format(p.seconds,
+                (System.currentTimeMillis() - t0) / 1000.0))
+            return p
+        }
         if (online && settings.useGeminiVoice && settings.apiKey.isNotBlank() &&
             System.currentTimeMillis() - lastFallbackNote > 3_600_000L) {
             lastFallbackNote = System.currentTimeMillis()
             AppState.log("Gemini's voice isn't available right now (free limit or no connection): using the phone's voice")
         }
-        return synthAndroid(s)
+        val p = synthAndroid(s)
+        AppState.log(if (p != null) "Voice: the phone's own voice (${p.rate} Hz)" else "Voice: no voice could be made")
+        return p
     }
 
     // ------------------------------------------------------------ Gemini voice kept on the phone

@@ -128,7 +128,18 @@ class Gemini(ctx: Context) {
     // ---------------------------------------------------------------- HTTP
     private class Http(val code: Int, val body: String)
 
-    private suspend fun post(model: String, body: String): Http = withContext(Dispatchers.IO) {
+    private suspend fun post(model: String, body: String): Http {
+        val t0 = System.currentTimeMillis()
+        val h = postInner(model, body)
+        val secs = (System.currentTimeMillis() - t0) / 1000.0
+        // Failures and slow answers go in the log (the reason Gemini gave, shortened)
+        if (h.code != 200) AppState.log("AI: $model answered ${if (h.code < 0) "nothing (${h.body.take(80)})" else
+            "HTTP ${h.code}: ${errorMessage(h).take(140)}"} after ${"%.1f".format(secs)} s")
+        else if (secs > 10) AppState.log("AI: $model was slow: ${"%.1f".format(secs)} s")
+        return h
+    }
+
+    private suspend fun postInner(model: String, body: String): Http = withContext(Dispatchers.IO) {
         val c = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"

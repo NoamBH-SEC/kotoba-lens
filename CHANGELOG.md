@@ -2,6 +2,15 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **A much more useful activity log** (Settings → Advanced):
+  - Kept in a file on the phone (two files of up to 1 MB), so it survives restarts and crashes; **Share log** sends it, **Clear** empties it. Shows the last 250 lines with dates; crashes and warnings in amber.
+  - App: version, phone and Android version at each start; why Android last closed the app (crash, not responding, low memory, force stop…), with how much memory it used; app crashes with where they happened; Android asking the app to free memory.
+  - Clip: an info line when it connects after a start (firmware, what started it, uptime, memory free and the lowest it's been, camera, card mode, battery, temperature, Wi-Fi) and a health line every 15 minutes; messages from while the phone was away (the last 30, with how long ago); why Bluetooth last dropped; Wi-Fi joins with signal strength and channel, and failures with the reason; camera start errors; low-memory warnings.
+  - AI calls that fail (with Gemini's reason) or are slow; which voice was used and how long it took; Wi-Fi network choices; clip settings sent (what changed); clip updates (start, result, time); video downloads (size and speed) and where a video job failed.
+- **Photo viewer:** no more rotating; pinch to zoom, drag and double-tap stay.
+
 ## 2.0.70
 
 - **Same voice every time:** each Japanese sentence's Gemini voice is now kept on the phone (up to 60 MB, the least recently played dropped first), so playing it again from Home or History sounds exactly the same and uses no free voice calls. Before, every replay asked Gemini again, and when its free limit ran out the phone's own voice stood in, which sounds higher and quicker. The activity log now says when the phone's voice is used.

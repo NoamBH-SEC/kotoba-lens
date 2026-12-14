@@ -151,7 +151,10 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         val pass = password.toByteArray()
         if (ssid.size > 32 || pass.size > 64) { AppState.log("Wi-Fi name or password too long for the clip"); return }
         val m = byteArrayOf(Protocol.CMD_WIFI_SET.toByte(), ssid.size.toByte()) + ssid + byteArrayOf(pass.size.toByte()) + pass
-        if (b.write(m)) sentCreds = key
+        if (b.write(m)) {
+            sentCreds = key
+            AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (name == s.hotspotSsid) " (the phone's hotspot)" else " (home Wi-Fi)"))
+        }
     }
 
     private suspend fun evaluate() {
@@ -163,7 +166,12 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (wanted) sendCredentials()
         if (wanted == sentWanted) return
         if (wanted) sendCredentials()
-        if (b.command(Protocol.CMD_WIFI, if (wanted) 1 else 0)) sentWanted = wanted
+        if (b.command(Protocol.CMD_WIFI, if (wanted) 1 else 0)) {
+            sentWanted = wanted
+            AppState.log("Wi-Fi: clip Wi-Fi " + (if (wanted) "on (" + listOfNotNull(if (photos) "photos" else null,
+                if (video) "video" else null).joinToString(", ") + ")" else "off" +
+                (if (!s.clipWifi) " (switched off)" else if (AppState.clipUpdating.value) " (updating)" else " (not needed now)")))
+        }
     }
 
     // ------------------------------------------------------------ the phone's Wi-Fi

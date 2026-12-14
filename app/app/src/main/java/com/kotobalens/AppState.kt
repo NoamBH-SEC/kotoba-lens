@@ -53,11 +53,9 @@ object AppState {
     val log = MutableStateFlow(listOf<String>())
     val modelUsed = MutableStateFlow("")
 
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
 
-    fun log(s: String) {
-        android.util.Log.i("KotobaLens", s)
-        val line = fmt.format(Date()) + "  " + s
-        log.value = (log.value + line).takeLast(200)
-    }
+    /** Adds a line to the activity log (Settings → Advanced), which is also kept in a file. */
+    fun log(s: String) = AppLog.add(s)
+
 }

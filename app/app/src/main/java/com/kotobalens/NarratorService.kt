@@ -96,6 +96,8 @@ class NarratorService : Service(), BleClient.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.init(this)
+        AppState.log("Service started (connecting to the clip)")
         settings = Settings.get(this)
         AppState.capturing.value = settings.capturing
         store = Store(this)
@@ -255,9 +257,23 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
 
+    private var lastConfig: org.json.JSONObject? = null
+
     suspend fun sendConfig() {
         val b = ble ?: return
-        if (b.ready) b.commandText(Protocol.CMD_SET_CONFIG, settings.clipConfigJson())
+        if (!b.ready) return
+        val js = settings.clipConfigJson()
+        if (b.commandText(Protocol.CMD_SET_CONFIG, js)) {
+            // The clip settings that changed since last time (or all of them, the first time after connecting)
+            runCatching {
+                val now = org.json.JSONObject(js)
+                val before = lastConfig
+                val changed = now.keys().asSequence().filter { before == null || before.opt(it)?.toString() != now.opt(it)?.toString() }
+                    .map { "$it=${now.opt(it)}" }.toList()
+                if (changed.isNotEmpty()) AppState.log("Clip settings sent: " + changed.joinToString(", ").take(400))
+                lastConfig = now
+            }
+        }
     }
 
     fun setPaused(p: Boolean) {
@@ -337,6 +353,7 @@ class NarratorService : Service(), BleClient.Listener {
 
     // ------------------------------------------------------------ from the clip
     override fun onReady() {
+        lastConfig = null
         scope.launch {
             sendConfig()
             ble?.command(Protocol.CMD_PAUSE, if (AppState.paused.value || !AppState.capturing.value) 1 else 0)

@@ -162,9 +162,15 @@ class VideoService : Service() {
                 VideoJobs.cancel = false
                 VideoJobs.current.value = job
                 VideoJobs.changed.value++
+                val t0 = System.currentTimeMillis()
                 val msg = runCatching { run(job) }.getOrElse {
-                    if (VideoJobs.cancel || it is InterruptedException) "Stopped." else (it.message ?: "Something went wrong")
-                }
+                    if (VideoJobs.cancel || it is InterruptedException) "Stopped." else {
+                        // Where it went wrong, for the log
+                        AppState.log("Video: ${job::class.simpleName} failed: $it at " +
+                            it.stackTrace.take(3).joinToString(" < ") { f -> "${f.fileName}:${f.lineNumber}" })
+                        it.message ?: "Something went wrong"
+                    }
+                } + " (${(System.currentTimeMillis() - t0) / 1000} s)"
                 VideoJobs.lastMessage.value = msg
                 AppState.log(msg)
                 VideoJobs.current.value = null
@@ -206,6 +212,9 @@ class VideoService : Service() {
             update("Downloading ${item.name}: ${got / 1_048_576} of ${if (total > 0) total / 1_048_576 else "?"} MB " +
                 "(${"%.1f".format(speed)} MB/s)", frac * 0.5f)
         }
+        val secs = (System.currentTimeMillis() - start) / 1000.0
+        AppState.log("Video: downloaded ${item.name}, ${dest.length() / 1_048_576} MB in ${"%.0f".format(secs)} s " +
+            "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_048_576 else 0.0)} MB/s)")
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
         val s = Settings.get(this)
         s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()

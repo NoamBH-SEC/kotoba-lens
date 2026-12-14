@@ -269,10 +269,49 @@ void sendEvent(uint8_t ev, uint8_t arg) {
   sendRaw(m, 3);
 }
 
+// Messages while the phone isn't connected are kept (the last 30, with how long ago) and sent when it
+// connects again, so the activity log also shows what happened while you were away.
+#define LOG_KEEP 30
+static char logKeep[LOG_KEEP][120];
+static uint32_t logKeepAt[LOG_KEEP];
+static uint8_t logKeepHead = 0, logKeepCount = 0;
+static portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
+void sendLogNow(const char *text);
+
 void sendLog(const char *text) {
-  uint8_t buf[200];
+  if (secured) { sendLogNow(text); return; }
+  Serial.println(text);
+  taskENTER_CRITICAL(&logMux);
+  strncpy(logKeep[logKeepHead], text, sizeof logKeep[0] - 1);
+  logKeep[logKeepHead][sizeof logKeep[0] - 1] = 0;
+  logKeepAt[logKeepHead] = millis();
+  logKeepHead = (logKeepHead + 1) % LOG_KEEP;
+  if (logKeepCount < LOG_KEEP) logKeepCount++;
+  taskEXIT_CRITICAL(&logMux);
+}
+
+void sendKeptLogs() {
+  int n = logKeepCount;
+  if (!n) return;
+  char line[170];
+  snprintf(line, sizeof line, "While the phone was away (%d messages):", n);
+  sendLogNow(line);
+  int start = (logKeepHead + LOG_KEEP - n) % LOG_KEEP;
+  for (int i = 0; i < n; i++) {
+    int k = (start + i) % LOG_KEEP;
+    uint32_t ago = (millis() - logKeepAt[k]) / 1000;
+    if (ago < 120) snprintf(line, sizeof line, "  %lus ago: %s", (unsigned long)ago, logKeep[k]);
+    else snprintf(line, sizeof line, "  %lu min ago: %s", (unsigned long)(ago / 60), logKeep[k]);
+    sendLogNow(line);
+    delay(5);
+  }
+  logKeepCount = 0;
+}
+
+void sendLogNow(const char *text) {
+  uint8_t buf[300];
   size_t n = strlen(text);
-  if (n > 190) n = 190;
+  if (n > 290) n = 290;
   buf[0] = MSG_LOG;
   memcpy(buf + 1, text, n);
   sendRaw(buf, n + 1);
@@ -313,6 +352,11 @@ void sendOtaAck(uint32_t offset, uint8_t state) {
 // ---------------------------------------------------------------------
 //  Bluetooth: only your bonded phone can use the clip
 // ---------------------------------------------------------------------
+int lastBleReason = -1;       // why Bluetooth last dropped (reported when the phone is back)
+uint16_t bleDrops = 0;
+uint8_t lastWifiReason = 0;   // why Wi-Fi last dropped or failed (ESP-IDF reason code)
+int camPid = 0;               // the photo camera's sensor, once it has started
+
 class ServerCB : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer *s, NimBLEConnInfo &info) {
@@ -323,6 +367,8 @@ class ServerCB : public NimBLEServerCallbacks {
     NimBLEDevice::startSecurity(connHandle);   // ask the phone to encrypt (or pair)
   }
   void onDisconnect(NimBLEServer *s, NimBLEConnInfo &info, int reason) {
+    lastBleReason = reason;
+    bleDrops++;
     connected = false;
     secured = false;
     connHandle = 0xFFFF;
@@ -442,9 +488,19 @@ bool cameraStart() {
   c.fb_count = 2;
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
-  if (esp_camera_init(&c) != ESP_OK) return false;
+  esp_err_t camErr = esp_camera_init(&c);
+  if (camErr != ESP_OK) {
+    static uint32_t told = 0;
+    if (!told || millis() - told > 600000) {
+      told = millis();
+      char m[96];
+      snprintf(m, sizeof m, "Camera didn't start (error 0x%x): is the camera board clicked on?", camErr);
+      sendLog(m);
+    }
+    return false;
+  }
   sensor_t *s = esp_camera_sensor_get();
-  if (s) { s->set_vflip(s, camVflip); s->set_hmirror(s, camHmirror); }
+  if (s) { s->set_vflip(s, camVflip); s->set_hmirror(s, camHmirror); camPid = s->id.PID; }
   camMax = s ? (framesize_t)s->status.framesize : FRAMESIZE_VGA;
   if (s && wantHi) s->set_framesize(s, FRAMESIZE_VGA);
   camHi = wantHi;
@@ -738,6 +794,28 @@ void autoCheck() {
 uint32_t securedAt = 0;
 const char *voiceCrashNote();
 
+// One line about the clip's state: sent when the phone connects after a start, then every 15 minutes.
+void clipInfo(const char *title) {
+  char m[290];
+  uint32_t up = millis() / 60000;
+  const char *cam = camPid == OV3660_PID ? "OV3660" : camPid == OV5640_PID ? "OV5640" : camPid == OV2640_PID ? "OV2640" :
+                    camPid ? "other" : "not started yet";
+  const char *sd = !sdMounted ? "no card" : sdIsMmc ? "card (fast mode)" : "card (SPI mode)";
+  esp_reset_reason_t why = esp_reset_reason();
+  const char *started = why == ESP_RST_POWERON ? "power on" : why == ESP_RST_SW ? "restart/update" :
+    why == ESP_RST_PANIC ? "crash" : why == ESP_RST_BROWNOUT ? "brownout" : why == ESP_RST_DEEPSLEEP ? "wake from sleep" :
+    (why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT) ? "watchdog" : "other";
+  snprintf(m, sizeof m, "%s: fw %s (started by %s), up %luh%02lum, memory %u KB (lowest %u) + PSRAM %u KB free, camera %s, %s, "
+           "battery %s, %.0f C, Wi-Fi %s%s",
+           title, FW_VERSION, started, (unsigned long)(up / 60), (unsigned long)(up % 60),
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), cam, sd,
+           dividerFitted ? (String(batteryPct) + "%").c_str() : "not measured", temperatureRead(),
+           wifiStateText(), wifiReady() ? (String(" ") + String((int)WiFi.RSSI()) + " dBm").c_str() : "");
+  sendLogNow(m);
+}
+
 void tellResetReason() {
   esp_reset_reason_t why = esp_reset_reason();
   const char *w = why == ESP_RST_PANIC ? "a crash" : why == ESP_RST_INT_WDT ? "a freeze (interrupt watchdog)" :
@@ -759,7 +837,7 @@ void tellResetReason() {
 #endif
   const char *v = voiceCrashNote();
   if (v[0]) snprintf(m + strlen(m), sizeof m - strlen(m), ". %s", v);
-  sendLog(m);
+  sendLogNow(m);
 }
 
 void wifiOff(WifiState to) {
@@ -789,6 +867,19 @@ void webPing() {
   if (!tokenOk()) { web->send(403, "text/plain", "no"); return; }
   wifiMisses = 0;                               // the phone can reach the clip: photos over Wi-Fi again
   web->send(200, "text/plain", "ok");
+}
+
+const char *wifiReasonText(uint8_t r) {
+  switch (r) {
+    case 2: case 15: case 204: case 205: return "wrong password?";
+    case 8: return "left the network";
+    case 200: case 4: return "signal lost";
+    case 201: return "network not found";
+    case 202: return "authentication failed";
+    case 203: return "association failed";
+    case 0: return "no reason given";
+    default: return "see ESP-IDF Wi-Fi reason codes";
+  }
 }
 
 void wifiOn() {
@@ -823,15 +914,22 @@ void wifiStep() {
       wifiTries = 0;
       videoServersStart();
       if (camOn) cameraStop();                 // restart the camera ready for full-size photos
-      sendLog((String("Wi-Fi photos on: ") + WiFi.localIP().toString()).c_str());
+      {
+        char m[150];
+        snprintf(m, sizeof m, "Wi-Fi: joined \"%s\" as %s, signal %d dBm, channel %d, after %lu s",
+                 wifiSsid.c_str(), WiFi.localIP().toString().c_str(), (int)WiFi.RSSI(), (int)WiFi.channel(),
+                 (unsigned long)((millis() - wifiStartedAt) / 1000));
+        sendLog(m);
+      }
       sendStatus();
     } else if (millis() - wifiStartedAt > 15000) {
       wifiOff(WS_FAILED);
       wifiRetryAt = millis() + WIFI_RETRY_MS;
       if (wifiTries++ % 6 == 0) {              // say so the first time, then once a minute
         char m[120];
-        snprintf(m, sizeof m, "Couldn't join \"%s\" (%s); trying again every 10 s", wifiSsid.c_str(),
-                 WiFi.status() == WL_NO_SSID_AVAIL ? "network not found: on? 2.4 GHz?" : "check the password");
+        snprintf(m, sizeof m, "Wi-Fi: couldn't join \"%s\" (%s, reason %u); trying again every 10 s", wifiSsid.c_str(),
+                 WiFi.status() == WL_NO_SSID_AVAIL ? "network not found: on? 2.4 GHz?" : wifiReasonText(lastWifiReason),
+                 lastWifiReason);
         sendLog(m);
       }
       sendStatus();
@@ -842,7 +940,11 @@ void wifiStep() {
   if (WiFi.status() != WL_CONNECTED) {
     wifiOff(WS_FAILED);
     wifiRetryAt = millis() + 1000;             // straight back on, then every 10 s
-    sendLog("Wi-Fi connection lost; rejoining");
+    {
+      char m[120];
+      snprintf(m, sizeof m, "Wi-Fi: connection lost (%s, reason %u); rejoining", wifiReasonText(lastWifiReason), lastWifiReason);
+      sendLog(m);
+    }
     sendStatus();
     return;
   }
@@ -1344,6 +1446,8 @@ void setup() {
   videoLoadPrefs();
   voiceLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) { lastWifiReason = info.wifi_sta_disconnected.reason; },
+               ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   if (dividerFitted) {
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
@@ -1390,7 +1494,32 @@ void loop() {
   // Why the clip last restarted (if it crashed or froze), a few seconds after the phone connects, once
   // the app is surely listening (a message sent the moment it connects can be lost).
   static bool toldReset = false;
-  if (secured && !toldReset && millis() - securedAt > 4000) { toldReset = true; tellResetReason(); }
+  static uint32_t lastHealth = 0, lowMemTold = 0;
+  static bool toldConnect = false;
+  if (!secured) toldConnect = false;
+  if (secured && !toldConnect && millis() - securedAt > 4000) {
+    toldConnect = true;
+    sendKeptLogs();
+    if (!toldReset) { toldReset = true; tellResetReason(); clipInfo("Clip info"); }
+    if (lastBleReason >= 0) {
+      char m[120];
+      snprintf(m, sizeof m, "Bluetooth: last dropped with reason 0x%x%s (%u drops since start)", lastBleReason,
+               lastBleReason == 0x208 ? " (connection timed out: out of range?)" : lastBleReason == 0x213 ?
+               " (the phone ended it)" : lastBleReason == 0x216 ? " (the clip ended it)" : "", bleDrops);
+      sendLogNow(m);
+      lastBleReason = -1;
+    }
+    lastHealth = millis();
+  }
+  if (secured && toldConnect && millis() - lastHealth > 15UL * 60000) { lastHealth = millis(); clipInfo("Health"); }
+  if (millis() - lowMemTold > 300000 && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 25000) {
+    lowMemTold = millis();
+    char m[100];
+    snprintf(m, sizeof m, "Warning: internal memory low (%u KB free, largest block %u KB)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    sendLog(m);
+  }
 
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }

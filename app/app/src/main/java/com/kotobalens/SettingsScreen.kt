@@ -374,9 +374,27 @@ private fun SettingsPage(id: String, s: Settings) {
             }, danger = true, modifier = Modifier.padding(top = K.s8)) { Text("Reset model lists") }
             Sub("Activity log")
             val log by AppState.log.collectAsState()
+            val logCtx = LocalContext.current
+            Hint("Newest first. Kept on the phone (about 2 MB at most) through restarts and crashes; " +
+                "lines starting \"Clip:\" come from the clip. Share it when reporting a problem.")
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(vertical = K.s8)) {
+                OutlinedButton(onClick = {
+                    val f = AppLog.exportFile(logCtx) ?: return@OutlinedButton
+                    val uri = androidx.core.content.FileProvider.getUriForFile(logCtx, logCtx.packageName + ".files", f)
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Kotoba Lens log")
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    logCtx.startActivity(android.content.Intent.createChooser(send, "Share the log"))
+                }) { Text("Share log") }
+                TextButton(onClick = { AppLog.clear(logCtx) }) { Text("Clear") }
+            }
             if (log.isEmpty()) Hint("Nothing logged yet.")
-            for (line in log.takeLast(60).reversed()) Text(line, fontSize = 12.sp, lineHeight = 16.sp,
-                fontFamily = FontFamily.Monospace, color = K.TextMuted)
+            for (line in log.takeLast(250).reversed()) Text(line, fontSize = 12.sp, lineHeight = 16.sp,
+                fontFamily = FontFamily.Monospace, color = if (line.contains("CRASH") || line.contains("Warning") ||
+                    line.contains("restarted after")) K.Amber else K.TextMuted)
         }
     }
 }

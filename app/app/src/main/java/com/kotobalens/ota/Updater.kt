@@ -184,7 +184,13 @@ class Updater(private val ctx: Context) {
     suspend fun updateClip(ble: BleClient, r: Release, progress: (String) -> Unit): String {
         if (!ble.ready) return "Connect the clip first."
         AppState.clipUpdating.value = true
-        try { return updateClipInner(ble, r, progress) }
+        AppState.log("Update: sending firmware ${r.version} to the clip (it has ${AppState.clipFirmware.value.ifEmpty { "?" }})")
+        val t0 = System.currentTimeMillis()
+        try {
+            val result = updateClipInner(ble, r, progress)
+            AppState.log("Update: $result (${(System.currentTimeMillis() - t0) / 1000} s)")
+            return result
+        }
         finally {
             AppState.clipUpdating.value = false
             com.kotobalens.NarratorService.instance?.wifi?.retryNow()   // the clip's Wi-Fi back on

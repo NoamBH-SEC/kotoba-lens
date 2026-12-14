@@ -93,11 +93,17 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) com.kotobalens.ui.Thumbs.trim()
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.kotobalens.ui.Thumbs.trim()
+            val rt = Runtime.getRuntime()
+            AppState.log("Android asked the app to free memory (level $level); using ${(rt.totalMemory() - rt.freeMemory()) / 1048576} " +
+                "of ${rt.maxMemory() / 1048576} MB")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.init(this)
         settings = Settings.get(this)
         setContent {
             val ver by settings.changes.collectAsState()
@@ -519,21 +525,18 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
             .clickable(interactionSource = noRipple, indication = null, onClickLabel = "Close") { onClose() },
             contentAlignment = Alignment.Center) {
             if (photo != null) {
-                // Pinch to zoom, twist to rotate, drag to move; double-tap zooms in, or back to how it was
+                // Pinch to zoom, drag to move; double-tap zooms in, or back to how it was (no rotating)
                 var scale by remember { mutableStateOf(1f) }
-                var angle by remember { mutableStateOf(0f) }
                 var pan by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-                val gestures = androidx.compose.foundation.gestures.rememberTransformableState { zoom, move, turn ->
+                val gestures = androidx.compose.foundation.gestures.rememberTransformableState { zoom, move, _ ->
                     scale = (scale * zoom).coerceIn(1f, 8f)
-                    angle += turn
-                    pan = if (scale <= 1.01f && kotlin.math.abs(angle % 360f) < 1f) androidx.compose.ui.geometry.Offset.Zero
-                        else pan + move
+                    pan = if (scale <= 1.01f) androidx.compose.ui.geometry.Offset.Zero else pan + move
                 }
                 Image(bitmap = photo, contentDescription = "Photo. Pinch to zoom, double-tap to zoom in or out.",
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().padding(K.s12)
                         .graphicsLayer {
-                            scaleX = scale; scaleY = scale; rotationZ = angle
+                            scaleX = scale; scaleY = scale
                             translationX = pan.x; translationY = pan.y
                         }
                         .clip(K.control)
@@ -541,7 +544,7 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
                         // A tap on the photo keeps it open; a double-tap zooms
                         .pointerInput(Unit) {
                             detectTapGestures(onDoubleTap = {
-                                if (scale > 1.01f || angle != 0f) { scale = 1f; angle = 0f; pan = androidx.compose.ui.geometry.Offset.Zero }
+                                if (scale > 1.01f) { scale = 1f; pan = androidx.compose.ui.geometry.Offset.Zero }
                                 else scale = 2.5f
                             })
                         })
