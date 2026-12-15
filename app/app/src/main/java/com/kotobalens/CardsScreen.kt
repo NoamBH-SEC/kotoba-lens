@@ -249,7 +249,7 @@ private fun CardEditor(card: Card, store: Store, onDone: () -> Unit) {
     var jisho by remember { mutableStateOf<List<Jisho.Entry>?>(null) }
     var jishoMsg by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
-    fun say(text: String) { service()?.let { svc -> svc.scope.launch { svc.speech.speak(listOf(Say(text, false))) } } }
+    fun say(text: String) { service()?.let { svc -> svc.scope.launch { svc.speech.speak(listOf(Say(text, false)), played = true) } } }
     fun lookUp() {
         jishoMsg = "Looking up…"; jisho = null
         scope.launch {

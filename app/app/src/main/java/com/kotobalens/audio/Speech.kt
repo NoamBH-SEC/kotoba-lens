@@ -89,18 +89,21 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
      * same and uses no free calls), then the phone's own voice. The phone's voice sounds different (often
      * higher and quicker), so the log says when it stands in.
      */
-    suspend fun synth(s: Say, online: Boolean = true, style: String = Gemini.STYLE_NORMAL): Pcm? {
+    suspend fun synth(s: Say, online: Boolean = true, style: String = Gemini.STYLE_NORMAL, played: Boolean = false): Pcm? {
         if (s.text.isBlank()) return null
         val key = cacheFile(s.text, style)
         if (settings.useGeminiVoice) cached(key)?.let { return it }
         val t0 = System.currentTimeMillis()
-        if (online) gemini.tts(s.text, style)?.let { p ->
+        // Gemini's voice has about 10 free a day per model: by default it's kept for speech you play yourself
+        // (▶, repeat); automatic sentences use the phone's voice. A sentence played once in Gemini's voice is kept.
+        val gem = online && (played || settings.geminiVoiceFor == "all")
+        if (gem) gemini.tts(s.text, style)?.let { p ->
             save(key, p)
             AppState.log("Voice: Gemini (${p.rate} Hz, %.1f s of speech, made in %.1f s)".format(p.seconds,
                 (System.currentTimeMillis() - t0) / 1000.0))
             return p
         }
-        if (online && settings.useGeminiVoice && settings.apiKey.isNotBlank() &&
+        if (gem && settings.useGeminiVoice && settings.apiKey.isNotBlank() &&
             System.currentTimeMillis() - lastFallbackNote > 3_600_000L) {
             lastFallbackNote = System.currentTimeMillis()
             AppState.log("Gemini's voice isn't available right now (free limit or no connection): using the phone's voice")
@@ -156,10 +159,10 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     // ------------------------------------------------------------ playing
     /** Prepares every part first (so the pauses are even), then plays them as one. */
-    suspend fun speak(says: List<Say>, online: Boolean = true) {
+    suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false) {
         val parts = ArrayList<Pcm>()
         for ((i, s) in says.withIndex()) {
-            val p = synth(s, online) ?: continue
+            val p = synth(s, online, played = played) ?: continue
             if (parts.isNotEmpty() && i > 0) parts.add(Codec.silence(p.rate, settings.englishPauseMs))
             parts.add(p)
         }
@@ -178,7 +181,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     /** Says the last Japanese again, slowly and clearly (makes a new voice request). */
     suspend fun repeatSlowly() {
         val ja = lastSays.lastOrNull { !it.english } ?: return
-        val p = synth(ja, true, Gemini.STYLE_SLOW) ?: synth(ja, false) ?: return
+        val p = synth(ja, true, Gemini.STYLE_SLOW, played = true) ?: synth(ja, false) ?: return
         play(p)
     }
 
@@ -268,7 +271,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             try {
                 val parts = ArrayList<Pcm>()
                 for ((i, s) in says.withIndex()) {
-                    val p = synth(s) ?: continue
+                    val p = synth(s, played = true) ?: continue
                     if (parts.isNotEmpty() && i > 0) parts.add(Codec.silence(p.rate, settings.englishPauseMs))
                     parts.add(p)
                 }

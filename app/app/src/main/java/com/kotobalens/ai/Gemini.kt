@@ -65,6 +65,10 @@ class Gemini(ctx: Context) {
     private fun markUsedUp(model: String) {
         quota.edit().putString("out_$model", pacificDay()).apply()
         AppState.log("$model: free allowance used up for today, moving to the next model")
+        // Google's real number: it stopped after this many calls today, so that's the limit (when lower than
+        // the one the app had). Keeps Settings' bars right even when Google changes its limits.
+        val n = callsToday(model)
+        if (settings.learnLimit(model, n)) AppState.log("$model: free limit looks like $n a day; the app now uses that")
     }
     private fun available(model: String): Boolean =
         model !in missing && !usedUpToday(model) && System.currentTimeMillis() > (minuteBlock[model] ?: 0L)

@@ -54,9 +54,21 @@ class Settings private constructor(ctx: Context) {
     /** Free requests a day for each model, as Google shows them in AI Studio ("model=500, model=1500"). */
     var modelLimits: String get() = s("modelLimits", DEFAULT_LIMITS); set(v) = edit { putString("modelLimits", v.trim()) }
 
+    /** A model's free requests a day: your number, or one the app learned from Google; voice models ~10. */
     fun limitFor(model: String): Int =
         modelLimits.split(',').mapNotNull { e -> e.split('=').takeIf { it.size == 2 } }
-            .firstOrNull { it[0].trim() == model }?.get(1)?.trim()?.toIntOrNull() ?: 500
+            .firstOrNull { it[0].trim() == model }?.get(1)?.trim()?.toIntOrNull() ?: if ("tts" in model) 10 else 500
+
+    /** Google said [model] was used up after [calls] calls today: keep that as its limit (if it's lower). */
+    fun learnLimit(model: String, calls: Int): Boolean {
+        if (calls <= 0 || calls >= limitFor(model)) return false
+        val rest = modelLimits.split(',').map { it.trim() }.filter { it.isNotEmpty() && it.substringBefore('=').trim() != model }
+        modelLimits = (rest + "$model=$calls").joinToString(", ")
+        return true
+    }
+
+    /** Gemini's voice (10 free a day per model): "played" = only for speech you play yourself (▶, repeat); "all". */
+    var geminiVoiceFor: String get() = s("geminiVoiceFor", "played"); set(v) = edit { putString("geminiVoiceFor", v) }
     /** The models actually used, given the model switching setting. */
     fun activeVisionModels(): List<String> = visionModelList().let { if (modelSwitching) it else it.take(1) }
 
@@ -263,7 +275,8 @@ class Settings private constructor(ctx: Context) {
         // Best first. Each has its own free daily allowance; the app moves to the next one when one runs out
         // and goes back to the first after midnight Pacific time, when Google resets them.
         const val DEFAULT_VISION_MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it"
-        const val DEFAULT_LIMITS = "gemini-3.1-flash-lite=500, gemini-3.5-flash-lite=500, gemma-4-31b-it=1500, gemma-4-26b-a4b-it=1500"
+        const val DEFAULT_LIMITS = "gemini-3.1-flash-lite=500, gemini-3.5-flash-lite=500, gemma-4-31b-it=1500, gemma-4-26b-a4b-it=1500, " +
+            "gemini-3.8-flash-tts=10, gemini-3.8-flash-lite-tts=10, gemini-3.1-flash-tts-preview=10"
         const val DEFAULT_TTS_MODELS = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview"
 
         @Volatile private var instance: Settings? = null

@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **The usage bars show the real limits of Gemini's voice models: about 10 a day, not 500.** Google's free tier for its speech models allows about 10 requests a day each. The app assumed 500, so the bars looked nearly empty when the models were already used up.
+- **The app learns each model's real limit from Google.** When Google says a model is used up for today after N calls, the app keeps N as that model's daily limit (when lower), so Settings → AI shows how close you really are, even after Google changes its limits. The log says when it does this.
+- **Gemini's voice is kept for what you play yourself.** A new choice under Settings → Voice: "Use Gemini's voice for: What I play myself / Everything". The default, "What I play myself", uses it for ▶ in History and Home's Last hour, repeat slowly and the card editor. Automatic sentences use the phone's voice, so the 10 a day last for when you're listening closely. A sentence played once in Gemini's voice is kept, so playing it again costs nothing.
+
 ## 2.0.123
 - **Fixed: the clip's video list stayed on "Loading…", then "The clip didn't answer in time".** After the clip starts, it counts its card's free space once. On a big card that can take a minute or more, and the count holds the card the whole time. The 2.0.94 fix moved the count to the background, but the list still waited behind it, past the app's 40 s limit. The app also sent a new list request every time the clip's status changed, so requests queued up and all timed out. Now:
   - While the count runs, the clip answers at once with "checking the card". The app shows that and asks again every 5 seconds, and the list appears by itself.

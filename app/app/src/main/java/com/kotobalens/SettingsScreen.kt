@@ -224,6 +224,15 @@ private fun SettingsPage(id: String, s: Settings) {
             SwitchRow("Gemini voices", "Natural voices with a free daily allowance. When it runs out, or offline, " +
                 "the phone's own voice takes over.", s.useGeminiVoice) { s.useGeminiVoice = it }
             if (s.useGeminiVoice) TextSetting("Gemini voice", s.voiceName, "Try Kore, Aoede, Leda, Puck or Charon.") { s.voiceName = it }
+            if (s.useGeminiVoice) {
+                Choice("Use Gemini's voice for", listOf("played" to "What I play myself", "all" to "Everything"), s.geminiVoiceFor) {
+                    s.geminiVoiceFor = it
+                }
+                Hint("Gemini's voices have only about 10 free requests a day each. \"What I play myself\": ▶ in History " +
+                    "and Home, repeat and repeat slowly use it; automatic sentences use the phone's voice, so the " +
+                    "free requests last for when you're listening closely. A sentence played once in Gemini's voice " +
+                    "is kept, so playing it again is free.")
+            }
             Sub("Phone voice")
             Text("Speed: ${"%.2f".format(s.androidRate)}×", style = MaterialTheme.typography.bodyMedium)
             Slider(value = s.androidRate, onValueChange = { s.androidRate = it }, valueRange = 0.5f..1.3f, colors = sliderColors())
