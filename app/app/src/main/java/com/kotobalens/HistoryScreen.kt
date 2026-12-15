@@ -257,7 +257,11 @@ fun HistoryRow(e: Entry) {
                             val on = picked == w
                             Box(Modifier.clip(K.control).background(if (on) K.AccentSubtle else K.Panel)
                                 .border(1.dp, if (on) K.AccentBorder else K.BorderSubtle, K.control)
-                                .clickable { picked = if (on) null else w }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                .clickable {
+                                    picked = w
+                                    // Said in the phone's own voice; the reading, so a single kanji is read as in the sentence
+                                    service()?.let { svc -> svc.speech.sayWord(svc.scope, "word:" + e.time + ":" + w.w, w.r.ifBlank { w.w }) }
+                                }.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 Text(w.w, fontSize = 16.sp, color = if (on) K.AccentText else K.Text)
                             }
                         }

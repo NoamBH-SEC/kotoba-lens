@@ -281,6 +281,29 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         }
     }
 
+    /**
+     * A word tapped in a sentence's breakdown: said once in the phone's own voice (never Gemini's, so it uses
+     * none of the free allowance). Tapping it again while it's still being said does nothing, so quick taps
+     * never overlap or queue up; tapping another word stops this one and says that one.
+     */
+    fun sayWord(scope: kotlinx.coroutines.CoroutineScope, id: String, text: String) {
+        if (text.isBlank() || nowPlaying.value == id) return
+        buttonJob?.cancel()
+        stop()
+        nowPlaying.value = id
+        preparing.value = true
+        buttonJob = scope.launch {
+            try {
+                val p = synthAndroid(Say(text, false))
+                preparing.value = false
+                if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"$text\""); return@launch }
+                play(p)
+            } finally {
+                if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }
+            }
+        }
+    }
+
     /** True if the volume this speech plays at is turned all the way down. */
     fun volumeOff(): Boolean = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
