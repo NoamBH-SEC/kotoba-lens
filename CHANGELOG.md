@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.98
 - **Voice commands: "Kotoba stop capturing Japanese" added, "Kotoba privacy on / off" removed.** "Kotoba start capturing Japanese" and "Kotoba stop capturing Japanese" now do what Home → Start capturing (in Japanese mode) and Stop capturing do. Both need the phone connected; without it the clip gives the error beep. Holding the button for 2 seconds still pauses and resumes. Needs the new clip firmware and the new app.
 - **Fixed: Check for updates sometimes stopped working until the app was restarted.** Leaving the screen while a check was running left the button spinning and unusable, and after Disconnect the button (and the app's Install button) did nothing at all. Checks now finish whatever screen you're on and work without the clip connected. "Up to date" also shows when the last check ran, so a check that finds nothing new is visible.
 
