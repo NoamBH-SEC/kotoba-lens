@@ -5,9 +5,7 @@
 // ---------------------------------------------------------------------
 //  Wireless firmware update (from your bonded phone only)
 // ---------------------------------------------------------------------
-// Tell the Arduino core we confirm a new firmware ourselves, so a bad update
-// can roll back to the previous one (if the bootloader supports it).
-extern "C" bool verifyRollbackLater() { return true; }
+// (The rollback switch, verifyRollbackLater(), is in rollback.cpp: the .ino prototype generator mangles extern "C".)
 
 void otaReset() {
   free(otaBuf);

@@ -250,6 +250,7 @@ uint16_t maxPayload() {
 
 
 // Shared with the parts in the other .ino files (they come after this one when the sketch is joined)
+void sendLogNow(const char *text);   // Messages.ino (declared by hand: the tools skip functions declared before use)
 int lastBleReason = -1;       // why Bluetooth last dropped (reported when the phone is back)
 uint16_t bleDrops = 0;
 uint8_t lastWifiReason = 0;   // why Wi-Fi last dropped or failed (ESP-IDF reason code)
