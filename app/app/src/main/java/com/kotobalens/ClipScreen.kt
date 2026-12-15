@@ -73,11 +73,11 @@ fun ClipScreen() {
             Fact("microSD card", if (sd) "In use" + (if (queued > 0) ", $queued photos waiting" else "") else "None (optional)")
             if (s.wifiPhotos) Fact("Wi-Fi photos", when (wifiState) {
                 "ready" -> "On ($ip)"
-                "connecting" -> "Joining your Wi-Fi…"
+                "connecting" -> "Joining the Wi-Fi…"
                 "failed" -> "Couldn't join yet; trying every 10 seconds (check the name and password)"
                 "unreachable" -> "The phone can't reach the clip; see the guide. Checking again every 10 seconds"
                 "no network saved" -> "No network saved yet"
-                else -> "Off (only on your home Wi-Fi)"
+                else -> "Off (only on a saved network)"
             })
             Fact("Speaker", if (speaker) "Fitted" else "Not fitted")
             Fact("Microphone", if (mic) "Working" else "Off")

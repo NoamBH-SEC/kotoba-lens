@@ -34,9 +34,19 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private var sentCreds = ""
     private var retryAfter = 0L          // after a failure, wait before trying again
     private var verifiedToken = ""
-    /** The Video screen is open (or live view is on): keep the clip on Wi-Fi, at home or on the phone's hotspot. */
+    /**
+     * The Video screen is open (or live view is on): keep the clip on Wi-Fi. Leaving the screen keeps it on
+     * for a while more, so moving between screens never makes the clip drop off and join again.
+     */
     @Volatile var videoWanted = false
-        set(v) { if (field != v) { field = v; if (v) retryNow() else scope.launch { evaluate() } } }
+        set(v) {
+            if (field == v) return
+            field = v
+            if (!v) videoHoldUntil = System.currentTimeMillis() + VIDEO_HOLD_MS
+            scope.launch { evaluate() }          // (not retryNow: that would reset what the screen shows)
+        }
+    @Volatile private var videoHoldUntil = 0L
+    private val VIDEO_HOLD_MS = 10 * 60_000L
 
     /** Forget earlier failures and try Wi-Fi again now (opening the Video screen, the switch, "Try again"). */
     fun retryNow() {
@@ -88,7 +98,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
      * (this is called after a short pause), and a new name or password is tried straight away.
      */
     fun settingsChanged() {
-        val creds = network()?.let { it.first + "\u0000" + it.second } ?: ""
+        val creds = network()?.let { it.ssid + "\u0000" + it.pass } ?: ""
         if (creds != sentCreds || !s.wifiPhotos) { retryAfter = 0; sentWanted = null }
         scope.launch { sendCredentials(); evaluate() }
     }
@@ -126,24 +136,32 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         }
     }
 
-    /** Which network the clip should join: your home Wi-Fi when the phone is on it, else the phone's hotspot for video. */
-    private fun network(): Pair<String, String>? {
-        // Video on the hotspot setting: always the phone's hotspot, even if the phone is also on a Wi-Fi network
-        val hotspotFirst = videoWanted && s.hotspotSsid.isNotBlank() && s.videoNetwork == "hotspot"
-        val home = !hotspotFirst && s.homeSsid.isNotBlank() && (s.wifiPhotos || videoWanted) && onHomeWifi()
-        return when {
-            hotspotFirst -> s.hotspotSsid to s.hotspotPass
-            home -> s.homeSsid to s.homeWifiPass
-            videoWanted && s.hotspotSsid.isNotBlank() -> s.hotspotSsid to s.hotspotPass
-            s.homeSsid.isNotBlank() -> s.homeSsid to s.homeWifiPass
-            else -> null
+    /**
+     * Which network the clip joins. One rule: the network the phone is on, if it's saved; when the phone isn't
+     * on Wi-Fi, the phone's hotspot (if saved). It doesn't depend on the screen you're on, so switching
+     * screens never moves the clip to another network.
+     */
+    fun network(): Settings.ClipNet? {
+        val nets = s.clipNetworks
+        val now = currentSsid()
+        val pick = when {
+            // Android sometimes doesn't say the name for a moment: keep the last answer rather than turning the
+            // clip's Wi-Fi off and on (with Location off it never says, so nothing is kept for long)
+            now == null -> lastNet?.takeIf { l -> nets.any { it.ssid == l.ssid } && System.currentTimeMillis() - lastNetAt < 60_000 }
+            now.isNotEmpty() -> nets.firstOrNull { it.ssid == now }   // the phone's network (null: not saved yet)
+            else -> nets.firstOrNull { it.hotspot }              // the phone is on mobile data: its hotspot
         }
+        if (now != null) { lastNet = pick; lastNetAt = System.currentTimeMillis() }
+        return pick
     }
+    @Volatile private var lastNet: Settings.ClipNet? = null
+    @Volatile private var lastNetAt = 0L
 
     private suspend fun sendCredentials() {
         val b = ble() ?: return
         if (!b.ready) return
-        val (name, password) = network() ?: return
+        val net = network() ?: return
+        val name = net.ssid; val password = net.pass
         val key = name + "\u0000" + password
         AppState.clipWifiNetwork.value = name
         if (key == sentCreds) return
@@ -153,15 +171,17 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         val m = byteArrayOf(Protocol.CMD_WIFI_SET.toByte(), ssid.size.toByte()) + ssid + byteArrayOf(pass.size.toByte()) + pass
         if (b.write(m)) {
             sentCreds = key
-            AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (name == s.hotspotSsid) " (the phone's hotspot)" else " (home Wi-Fi)"))
+            AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
         }
     }
 
     private suspend fun evaluate() {
         val b = ble() ?: return
         if (!b.ready) return
-        val photos = s.wifiPhotos && s.homeSsid.isNotBlank() && onHomeWifi()
-        val video = videoWanted && (s.homeSsid.isNotBlank() && onHomeWifi() || s.hotspotSsid.isNotBlank())
+        val net = network()
+        AppState.clipWifiNetwork.value = net?.ssid ?: ""
+        val photos = s.wifiPhotos && net != null
+        val video = net != null && (videoWanted || System.currentTimeMillis() < videoHoldUntil)
         val wanted = s.clipWifi && (photos || video) && !AppState.clipUpdating.value
         if (wanted) sendCredentials()
         if (wanted == sentWanted) return
@@ -190,11 +210,6 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         return if (ssid.isBlank() || ssid == "<unknown ssid>") null else ssid
     }
 
-    /** True on your home Wi-Fi. If Android won't tell the network's name (location off), it tries anyway. */
-    private fun onHomeWifi(): Boolean {
-        val ssid = currentSsid() ?: return wifiNetwork() != null
-        return ssid.isNotEmpty() && ssid == s.homeSsid
-    }
 
     // ------------------------------------------------------------ fetching
     /** Fetches a photo the clip announced. Returns null if it fails (the clip then keeps or drops it). */

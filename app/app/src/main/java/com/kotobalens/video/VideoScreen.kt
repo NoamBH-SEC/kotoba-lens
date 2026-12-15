@@ -338,16 +338,8 @@ fun VideoScreen(onBack: () -> Unit) {
             s.videoDeleteAfter) { s.videoDeleteAfter = it }
         SwitchRow("Keep the AVI after making the MP4", "Off: once the MP4 is saved, the downloaded AVI is deleted from the " +
             "phone (only while the clip still has its own copy).", s.videoKeepAvi) { s.videoKeepAvi = it }
-        Choice("The clip joins, for video", listOf("hotspot" to "The phone's hotspot", "home" to "Home Wi-Fi when I'm on it"),
-            s.videoNetwork) { s.videoNetwork = it; service()?.wifi?.retryNow() }
-        Hint(if (s.videoNetwork == "hotspot") "Always the hotspot below, even when the phone is on another Wi-Fi. Works " +
-            "everywhere, and avoids home routers that keep devices apart." else "Your home Wi-Fi (Settings → The clip → " +
-            "Wi-Fi) when the phone is on it, the hotspot below anywhere else.")
-        TextSetting("Phone hotspot name", s.hotspotSsid, "For live view and the list away from home: turn on the phone's " +
-            "hotspot and set its band to 2.4 GHz (Settings → Connections → Mobile Hotspot → Band); the clip has no 5 GHz.") {
-            s.hotspotSsid = it
-        }
-        TextSetting("Phone hotspot password", s.hotspotPass, secret = true) { s.hotspotPass = it }
+        // One list of networks for the clip, the same as in Settings → The clip → Wi-Fi
+        com.kotobalens.ClipNetworks(s)
         Spacer(Modifier.height(K.s32))
     }
 
@@ -508,7 +500,7 @@ private fun wifiLine(state: String, ip: String, s: Settings, network: String = "
         "hotspot: band 2.4 GHz, and if it still fails, set its security to WPA2-Personal (Mobile Hotspot → Configure)."
     "unreachable" -> "The clip joined \"$network\" ($ip) but the phone can't reach it. On home Wi-Fi: a guest network, " +
         "a router setting that keeps devices apart, or a VPN or Secure Wi-Fi on the phone. The phone's hotspot avoids this."
-    else -> if (s.homeSsid.isBlank() && s.hotspotSsid.isBlank())
-        "Set your home Wi-Fi (Settings → The clip) or the phone's hotspot (below) so the clip can join Wi-Fi."
-    else "Waiting for the clip to join Wi-Fi (home Wi-Fi when the phone is on it, otherwise your hotspot)."
+    else -> if (network.isEmpty()) "The clip joins the Wi-Fi your phone is on once it's saved (Wi-Fi networks for the clip, " +
+        "below), or your hotspot when the phone is on mobile data."
+    else "Waiting for the clip to join \"$network\"…"
 }

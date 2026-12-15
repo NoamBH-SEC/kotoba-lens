@@ -80,8 +80,10 @@ private val GROUPS = listOf(
         Page("away", "Away from the phone", "microsd sd card away queue offline photos") { s ->
             if (s.sdQueue) "Keeps photos on a microSD card for ${s.awayMin} min" else "Off"
         },
-        Page("wifi", "Wi-Fi photos at home", "wifi wi-fi network password full size") { s ->
-            if (s.wifiPhotos) (s.homeSsid.ifBlank { "No network set" }) else "Off"
+        Page("wifi", "Wi-Fi", "wifi wi-fi network password hotspot full size photos") { s ->
+            val n = s.clipNetworks.size
+            (if (n == 0) "No networks saved" else "$n network" + (if (n > 1) "s" else "") + " saved") +
+                if (s.wifiPhotos) ", photos over Wi-Fi" else ""
         },
         Page("hardware", "Clip hardware", "speaker battery resistors amplifier soldered") { s ->
             listOfNotNull(if (s.speakerFitted) "Speaker" else null, if (s.batteryFitted) "battery wires" else null)

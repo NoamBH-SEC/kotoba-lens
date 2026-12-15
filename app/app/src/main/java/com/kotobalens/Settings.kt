@@ -120,11 +120,48 @@ class Settings private constructor(ctx: Context) {
     /** Write sentences (silently) for photos taken while away, so they appear in History and the recap. */
     var describeAway: Boolean get() = b("describeAway", true); set(v) = edit { putBoolean("describeAway", v) }
 
-    // ---- Wi-Fi photos at home (optional) ----
-    /** At home, the clip sends photos over Wi-Fi in full size instead of over Bluetooth. */
+    // ---- Clip Wi-Fi ----
+    /** On Wi-Fi, the clip sends photos in full size over it instead of over Bluetooth. */
     var wifiPhotos: Boolean get() = b("wifiPhotos", false); set(v) = edit { putBoolean("wifiPhotos", v) }
-    var homeSsid: String get() = s("homeSsid", ""); set(v) = edit { putString("homeSsid", v.trim()) }
-    var homeWifiPass: String get() = s("homeWifiPass", ""); set(v) = edit { putString("homeWifiPass", v) }
+
+    /** A Wi-Fi network the clip may join: one the phone uses (the clip follows the phone) or the phone's hotspot. */
+    class ClipNet(val ssid: String, val pass: String, val hotspot: Boolean = false)
+
+    /**
+     * The networks the clip knows, saved encrypted (passwords included). The clip joins the one the phone is
+     * on; when the phone isn't on Wi-Fi, the phone's hotspot (if saved). Replaces the separate home Wi-Fi,
+     * hotspot and "which network for video" settings, which are moved in here the first time.
+     */
+    var clipNetworks: List<ClipNet>
+        get() {
+            val stored = secret("clipNetworks")
+            if (stored.isEmpty() && !p.contains("clipNetworks")) return migrateNetworks()
+            return runCatching {
+                val a = org.json.JSONArray(stored)
+                (0 until a.length()).map { i -> a.getJSONObject(i).let { ClipNet(it.getString("s"), it.optString("p"), it.optBoolean("h")) } }
+            }.getOrDefault(emptyList())
+        }
+        set(v) {
+            val a = org.json.JSONArray()
+            for (n in v.distinctBy { it.ssid }) a.put(org.json.JSONObject().put("s", n.ssid).put("p", n.pass).put("h", n.hotspot))
+            setSecret("clipNetworks", a.toString())
+        }
+
+    private fun migrateNetworks(): List<ClipNet> {
+        val list = buildList {
+            val home = s("homeSsid", "").trim()
+            if (home.isNotEmpty()) add(ClipNet(home, s("homeWifiPass", "")))
+            val hs = s("hotspotSsid", "").trim()
+            if (hs.isNotEmpty() && hs != home) add(ClipNet(hs, s("hotspotPass", ""), hotspot = true))
+        }
+        clipNetworks = list
+        edit { remove("homeSsid"); remove("homeWifiPass"); remove("hotspotSsid"); remove("hotspotPass"); remove("videoNetwork") }
+        return list
+    }
+
+    /** Adds or replaces a network (by name). */
+    fun saveClipNet(n: ClipNet) { clipNetworks = clipNetworks.filter { it.ssid != n.ssid } + n }
+    fun forgetClipNet(ssid: String) { clipNetworks = clipNetworks.filter { it.ssid != ssid } }
 
     // ---- Video ----
     /** JPEG quality on the clip: 9 best, 12 normal, 16 smaller files. */
@@ -151,12 +188,6 @@ class Settings private constructor(ctx: Context) {
     var clipWifi: Boolean get() = b("clipWifi", true); set(v) = edit { putBoolean("clipWifi", v) }
     /** Keep the clip's original AVI on the phone after making the MP4. */
     var videoKeepAvi: Boolean get() = b("videoKeepAvi", false); set(v) = edit { putBoolean("videoKeepAvi", v) }
-    /** The phone's hotspot, so the clip can stream away from home. */
-    var hotspotSsid: String get() = s("hotspotSsid", ""); set(v) = edit { putString("hotspotSsid", v.trim()) }
-    var hotspotPass: String get() = s("hotspotPass", ""); set(v) = edit { putString("hotspotPass", v) }
-    /** Which network the clip joins for video: "hotspot" (always the phone's hotspot) or "home" (your home
-     *  Wi-Fi when the phone is on it, the hotspot otherwise). */
-    var videoNetwork: String get() = s("videoNetwork", "hotspot"); set(v) = edit { putString("videoNetwork", v) }
 
     // ---- Clip hardware (sent to the clip; it restarts when these change) ----
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
