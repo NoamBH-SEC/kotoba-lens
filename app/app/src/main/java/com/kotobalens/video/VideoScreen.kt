@@ -119,6 +119,14 @@ fun VideoScreen(onBack: () -> Unit) {
             com.kotobalens.AppState.log("Video: the clip's list failed: $it")
         }.getOrNull() }
         if (listing != null) listMsg = ""
+        if (listing?.busy == true) {
+            // The clip is counting its card's free space, once after it starts: on a big card that can take a
+            // minute. It answers at once meanwhile; ask again in a few seconds.
+            listMsg = "The clip is checking its card (once after it starts; up to a minute on a big card). " +
+                "The list appears by itself."
+            kotlinx.coroutines.delay(5000)
+            tick++
+        }
     }
     // While recording, count the seconds between the clip's status updates
     var shownSec by remember { mutableStateOf(0) }
@@ -238,6 +246,7 @@ fun VideoScreen(onBack: () -> Unit) {
         when {
             !ClipVideos.ready() -> Hint("The list needs the clip on Wi-Fi. " + wifiLine(wifi, ip, s))
             l == null -> Hint(listMsg.ifEmpty { "Loading…" })
+            l.busy -> Hint(listMsg)
             !l.card -> Hint("No microSD card in the clip.")
             l.files.isEmpty() -> Hint("No videos yet.")
             else -> {

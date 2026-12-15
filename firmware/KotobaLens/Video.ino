@@ -63,21 +63,29 @@ static volatile bool recWriterQuit = false, recWriterDone = true, recWriteError 
 static volatile bool recAudioQuit = false, recAudioDone = true;
 static volatile uint32_t recFileBytes = 0;
 static uint64_t recFreeStart = 0;
+static bool recFreeGuess = false;        // recording started before the card's free space was counted
 static uint32_t recStartMs = 0, lastVidStatus = 0;
 static int32_t cardFreeMb = -1;
 // Free space on the card, worked out in the background. After an unclean stop (a crash or a flat battery)
 // the card's free-space note is invalid and FAT has to count every cluster: on a big card that takes many
 // seconds, so the video list must never wait for it (it did, and the app gave up: "Read timed out").
+// Moving the count to a task wasn't enough: while it runs it holds the card, so the list still waited behind it
+// (for over 40 s on a 32 GB card) and every request timed out. Now the list doesn't touch the card while the
+// count runs: it answers "busy" at once and the app asks again. The count runs once, when the card is mounted,
+// and is then kept up to date (deletes and recordings adjust it) instead of being redone.
 static volatile bool cardFreeBusy = false;
+static volatile int32_t cardFreeCountMs = -1;
 static void cardFreeTask(void *) {
+  uint32_t t0 = millis();
   if (sdMounted) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
+  cardFreeCountMs = millis() - t0;               // logged by videoLoop (messages go out from the main loop)
   cardFreeBusy = false;
   vTaskDelete(nullptr);
 }
 void cardFreeRefresh() {
   if (cardFreeBusy || !sdMounted) return;
   cardFreeBusy = true;
-  if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 1, nullptr, 0) != pdPASS) cardFreeBusy = false;
+  if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 3, nullptr, 0) != pdPASS) cardFreeBusy = false;
 }
 static bool wasLive = false;
 static bool vidRolling = false;        // starting the next file of the same recording (no beep)
@@ -119,7 +127,7 @@ void videoApplyConfig(const char *js) {
 
 void videoStatusJson(char *out, size_t n) {
   const char *mode = vidRec ? (vidStreamers > 0 ? "rec+live" : "rec") : (vidStreamers > 0 ? "live" : "off");
-  int32_t freeMb = vidRec ? (int32_t)((recFreeStart - recFileBytes) / 1048576ULL) : cardFreeMb;
+  int32_t freeMb = vidRec && !recFreeGuess ? (int32_t)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1 : cardFreeMb);
   snprintf(out, n, ",\"vid\":\"%s\",\"vs\":%lu,\"vf\":%d,\"vd\":%lu,\"vw\":%u,\"vh\":%u,\"vq\":%u,\"vdim\":%s,"
            "\"vseg\":%u,\"vfree\":%ld,\"vcam\":\"%s\",\"vmmc\":%s,\"pk\":\"%s\"}",
            mode, vidRec ? (unsigned long)((millis() - recStartMs) / 1000) : 0UL, (int)(vidFps * 10),
@@ -436,8 +444,11 @@ void videoStartRecording(bool fromButton) {
     sendEvent(EV_VIDEO, 3); beepKind(3);
     return;
   }
-  recFreeStart = cardFreeBytes();
-  cardFreeMb = recFreeStart / 1048576ULL;
+  // The free space as counted at mount and kept up to date since: counting again here could hold the clip
+  // for many seconds on a big card. Not known yet (still counting): start anyway, and let the count finish.
+  recFreeGuess = cardFreeMb < 0 && cardFreeBusy;
+  recFreeStart = cardFreeMb >= 0 ? (uint64_t)cardFreeMb * 1048576ULL : (recFreeGuess ? 64ULL * 1024 * 1048576ULL : cardFreeBytes());
+  if (cardFreeMb < 0 && !recFreeGuess) cardFreeMb = recFreeStart / 1048576ULL;
   if (recFreeStart < 200ULL * 1048576ULL) {
     sendLog("The microSD card is full: delete some videos first");
     sendEvent(EV_VIDEO, 2); beepKind(3);
@@ -504,7 +515,9 @@ void videoStopRecording(const char *why) {
   vidRec = false;
   if (!vidRolling) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; }   // memory back (voice commands use it)
   bool err = recWriteError;
-  cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
+  if (!recFreeGuess) cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
+  else if (cardFreeMb >= 0) cardFreeMb -= (int32_t)(recFileBytes / 1048576UL);   // counted meanwhile (a little high)
+  recFreeGuess = false;
   if (why) {
     char msg[150];
     uint32_t secs = (millis() - recStartMs) / 1000;
@@ -529,6 +542,12 @@ void videoStopAll() {
 }
 
 void videoLoop() {
+  if (cardFreeCountMs >= 0) {
+    char m[90];
+    snprintf(m, sizeof m, "Card: %ld MB free, counted in %.1f s", (long)cardFreeMb, cardFreeCountMs / 1000.0f);
+    cardFreeCountMs = -1;
+    sendLog(m);
+  }
   // Live viewers wake the camera; it goes back to sleep 3 s after the last one leaves
   if (vidStreamers > 0 && !vidRun && !otaActive) {
     if (!vidEngineStart()) sendLog("Camera failed to start for live view");
@@ -548,6 +567,10 @@ void videoLoop() {
     videoStopRecording("stopped: microSD card error");
     sdUnmount();
     return;
+  }
+  if (recFreeGuess && cardFreeMb >= 0 && !cardFreeBusy) {   // the count finished during the recording
+    recFreeStart = (uint64_t)cardFreeMb * 1048576ULL + recFileBytes;
+    recFreeGuess = false;
   }
   if (recFreeStart - recFileBytes < 100ULL * 1048576ULL) {
     videoStopRecording("stopped: the microSD card is full");
@@ -602,10 +625,14 @@ static esp_err_t hList(httpd_req_t *r) {
     for (int i = 0; i < 80 && sdMountRequest; i++) delay(50);
   }
   if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
-  if (!vidRec && cardFreeMb < 0) cardFreeRefresh();   // unknown yet: the app shows it on the next refresh
+  // The card's free space is being counted (once, after the card is mounted): it holds the card, so answer
+  // at once instead of waiting behind it; the app asks again in a few seconds
+  if (cardFreeBusy) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
+  if (!vidRec && cardFreeMb < 0) cardFreeRefresh();   // unknown (the count failed): count again, list next time
+  if (cardFreeBusy) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
   uint32_t t0 = millis();
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +
-              (vidRec ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (long)cardFreeMb) + ",\"files\":[";
+              (vidRec && !recFreeGuess ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1L : (long)cardFreeMb)) + ",\"files\":[";
   File dir = card().open("/video");
   int count = 0;
   uint8_t h[AVI_HDR_LEN];
@@ -702,8 +729,12 @@ static esp_err_t hDelete(httpd_req_t *r) {
       !goodName(n) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
   String path = String("/video/") + n;
   if (vidRec && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
+  if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  File f = card().open(path);
+  uint32_t size = f ? (uint32_t)f.size() : 0;
+  if (f) f.close();
   bool ok = card().remove(path);
-  if (ok) cardFreeMb = -1;                      // worked out again in the background on the next list
+  if (ok && cardFreeMb >= 0) cardFreeMb += (int32_t)(size / 1048576UL);   // kept up to date, not counted again
   return httpd_resp_sendstr(r, ok ? "deleted" : "not found");
 }
 

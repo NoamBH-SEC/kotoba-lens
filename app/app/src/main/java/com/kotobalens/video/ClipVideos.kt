@@ -15,7 +15,9 @@ object ClipVideos {
         /** When it was recorded (from the file name), or 0 if the clip didn't know the time. */
         val takenAt: Long get() = Regex("^V_(\\d+)").find(name)?.groupValues?.get(1)?.toLongOrNull()?.times(1000) ?: 0L
     }
-    data class Listing(val recording: Boolean, val freeMb: Long, val files: List<Item>, val card: Boolean)
+    /** [busy]: the clip is counting its card's free space (once after the card is mounted); ask again shortly. */
+    data class Listing(val recording: Boolean, val freeMb: Long, val files: List<Item>, val card: Boolean,
+                       val busy: Boolean = false)
 
     fun ip() = AppState.clipIp.value
     fun key() = AppState.clipPageKey.value
@@ -23,8 +25,16 @@ object ClipVideos {
 
     fun streamPath() = "/stream?k=${key()}"
 
+    /** One list request at a time: the clip answers one at a time, so extra ones only queue up and time out. */
+    private val listLock = java.util.concurrent.locks.ReentrantLock()
+
     fun list(ctx: Context): Listing {
         if (!ready()) throw IOException("The clip isn't on Wi-Fi")
+        if (!listLock.tryLock(45, java.util.concurrent.TimeUnit.SECONDS)) throw IOException("Still waiting for the last list")
+        try { return listNow(ctx) } finally { listLock.unlock() }
+    }
+
+    private fun listNow(ctx: Context): Listing {
         // The clip answers one request at a time on this port, so a download in progress delays the list
         val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}", readMs = 40_000)
         if (code != 200) throw IOException("The clip answered $code")
@@ -35,7 +45,7 @@ object ClipVideos {
             Item(f.getString("n"), f.optLong("b"), f.optDouble("s", 0.0), f.optDouble("f", 0.0), f.optInt("w"), f.optInt("h"),
                 f.optBoolean("busy"))
         }.sortedByDescending { it.name }
-        return Listing(o.optBoolean("rec"), o.optLong("free", -1), files, o.optBoolean("card", true))
+        return Listing(o.optBoolean("rec"), o.optLong("free", -1), files, o.optBoolean("card", true), o.optBoolean("busy"))
     }
 
     fun delete(ctx: Context, name: String): Boolean = runCatching {
