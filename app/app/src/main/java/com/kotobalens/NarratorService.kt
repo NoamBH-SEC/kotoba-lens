@@ -252,7 +252,9 @@ class NarratorService : Service(), BleClient.Listener {
     private fun work(block: suspend () -> Unit) {
         scope.launch {
             wake?.acquire(3 * 60_000L)
-            try { block() } catch (e: Exception) { AppState.log("Error: ${e.message}") }
+            try { block() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { AppState.log("Error: ${e.message}") }
             finally { if (wake?.isHeld == true) wake?.release() }
         }
     }
@@ -323,6 +325,17 @@ class NarratorService : Service(), BleClient.Listener {
     /** Start or stop recording video on the clip's card, or make a new password for its video page. */
     fun videoCommand(action: Int) = scope.launch { ble?.command(Protocol.CMD_VIDEO, action.toByte()) }
     fun pushClipConfig() = scope.launch { sendConfig() }
+
+    /** Installs the speech model on the clip; runs in the service, so leaving the screen doesn't stop it. */
+    fun installSpeechModel() {
+        if (AppState.speechModelBusy.value) return
+        AppState.speechModelBusy.value = true
+        AppState.speechModelMsg.value = "Starting…"
+        scope.launch {
+            try { AppState.speechModelMsg.value = updater.installSpeechModel { AppState.speechModelMsg.value = it } }
+            finally { AppState.speechModelBusy.value = false }
+        }
+    }
     fun repeatLast() = work { pipeline.onDoublePress() }
     fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
     fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
@@ -437,7 +450,10 @@ class NarratorService : Service(), BleClient.Listener {
             }
             AppState.clipHasSpeaker.value = o.optBoolean("speaker")
             AppState.clipHasMic.value = o.optBoolean("mic")
-            AppState.paused.value = o.optBoolean("paused")
+            // The app decides pause (yours, the location privacy pause, or not capturing). The clip only reports
+            // its state; if it differs (it restarted, or missed a message), it's told again.
+            if (o.has("paused") && o.optBoolean("paused") != (AppState.paused.value || !AppState.capturing.value)) sendPause()
+            AppState.clipProto.value = o.optInt("proto", 1)
             AppState.clipSdCard.value = o.optBoolean("sd")
             AppState.clipQueued.value = o.optInt("queued")
             if (o.has("vid")) {

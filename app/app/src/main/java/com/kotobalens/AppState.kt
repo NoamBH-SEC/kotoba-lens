@@ -38,6 +38,11 @@ object AppState {
     val clipVoice = MutableStateFlow(-1)
     /** The clip is resting: nothing has changed for a while, so it only looks now and then. */
     val clipResting = MutableStateFlow(false)
+    /** The clip's Bluetooth protocol version (1 = before it reported one). */
+    val clipProto = MutableStateFlow(0)
+    /** Installing the speech model on the clip: a message while busy or when done, and whether it's running. */
+    val speechModelMsg = MutableStateFlow("")
+    val speechModelBusy = MutableStateFlow(false)
     /** New firmware is being sent to the clip (its Wi-Fi stays off meanwhile). */
     val clipUpdating = MutableStateFlow(false)
     val paused = MutableStateFlow(false)

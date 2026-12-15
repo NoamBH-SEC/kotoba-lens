@@ -176,27 +176,29 @@ fun VideoScreen(onBack: () -> Unit) {
             voice == 2 -> "The clip needs the speech model: install it below."
             voice == 5 -> "The speech model on the clip is incomplete: install it again below."
             voice == 3 -> "Not enough memory on the clip right now; trying again shortly."
-            voice == 4 -> "Held back: the clip restarted. Install the speech model below, then turn this off and on."
+            voice == 4 -> "Held back: the clip restarted while listening. Turn this off and on to try again (the activity log says why)."
             !ready -> "Starts when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
         // The speech model goes onto the clip over Wi-Fi (about 2.8 MB, under a minute)
-        if (s.voiceCommands && voice in setOf(2, 4, 5)) {
-            var modelMsg by remember { mutableStateOf("") }
-            var modelBusy by remember { mutableStateOf(false) }
-            val modelScope = rememberCoroutineScope()
-            Button(onClick = {
-                val svc = service() ?: return@Button
-                modelBusy = true; modelMsg = "Starting…"
-                modelScope.launch {
-                    modelMsg = svc.updater.installSpeechModel { modelMsg = it }
-                    modelBusy = false
-                }
-            }, enabled = !modelBusy && ClipVideos.ready(), loading = modelBusy, modifier = Modifier.padding(top = K.s8)) {
+        // Only when the model is missing or incomplete (not after any restart: that isn't the model's fault)
+        val modelMsg by AppState.speechModelMsg.collectAsState()
+        val modelBusy by AppState.speechModelBusy.collectAsState()
+        val proto by AppState.clipProto.collectAsState()
+        val fwNow by AppState.clipFirmware.collectAsState()
+        // Firmware 2.0.77 and later take the model over Wi-Fi (they report protocol 2 from 2.0.85 on)
+        val canModel = proto >= 2 || (fwNow.isNotEmpty() && !com.kotobalens.ota.Updater.newer("2.0.77", fwNow))
+        if (s.voiceCommands && (voice == 2 || voice == 5 || modelBusy)) {
+            Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel,
+                loading = modelBusy, modifier = Modifier.padding(top = K.s8)) {
                 Text("Install the speech model")
             }
-            Hint(if (modelMsg.isNotEmpty()) modelMsg else if (!ClipVideos.ready()) "Needs the clip on Wi-Fi (Clip Wi-Fi above)."
-                else "About 2.8 MB over Wi-Fi; the clip restarts when it's done.", Modifier.padding(top = K.s4))
+            Hint(when {
+                modelMsg.isNotEmpty() -> modelMsg
+                !canModel -> "Update the clip first (Clip tab → Updates): its firmware can't take the model over Wi-Fi."
+                !ClipVideos.ready() -> "Needs the clip on Wi-Fi (Clip Wi-Fi above)."
+                else -> "About 2.8 MB over Wi-Fi; the clip restarts when it's done."
+            }, Modifier.padding(top = K.s4))
         }
 
         // ---- Live

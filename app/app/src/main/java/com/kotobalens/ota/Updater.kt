@@ -142,11 +142,30 @@ class Updater(private val ctx: Context) {
         out.toByteArray()
     }
 
+    /**
+     * Downloads a release file and checks it, failing closed: the size must match what GitHub lists, and
+     * if `shaAsset` is given, the published SHA-256 must be there and match. Returns the bytes or an error.
+     */
+    suspend fun downloadChecked(r: Release, name: String, shaAsset: String?, progress: (String) -> Unit): Result<ByteArray> {
+        val a = r.asset(name) ?: return Result.failure(IllegalStateException("The release ${r.version} has no $name."))
+        val bin = runCatching { download(a, progress) }.getOrElse { return Result.failure(it) }
+        if (a.size > 0 && bin.size.toLong() != a.size)
+            return Result.failure(IllegalStateException("Download incomplete (${bin.size} of ${a.size} bytes). Try again."))
+        if (shaAsset != null) {
+            val sa = r.asset(shaAsset) ?: return Result.failure(IllegalStateException("The release has no checksum for $name."))
+            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrNull()
+                ?: return Result.failure(IllegalStateException("Couldn't download the checksum. Try again."))
+            if (published.length != 64 || published != hex(sha256(bin)))
+                return Result.failure(IllegalStateException("The download was damaged (fingerprint didn't match). Try again."))
+        }
+        return Result.success(bin)
+    }
+
     // ------------------------------------------------------------ the app itself
     /** Downloads the new app and opens Android's installer (you tap Update). */
     suspend fun updateApp(r: Release, progress: (String) -> Unit): String {
-        val a = r.asset(APK_ASSET) ?: return "This release has no app file."
-        val bytes = runCatching { download(a, progress) }.getOrElse { return it.message ?: "Download failed" }
+        // (Android itself checks the APK's signature; the size check catches a cut-off download early)
+        val bytes = downloadChecked(r, APK_ASSET, null, progress).getOrElse { return it.message ?: "Download failed" }
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val f = File(dir, APK_ASSET)
         f.writeBytes(bytes)
@@ -187,13 +206,9 @@ class Updater(private val ctx: Context) {
     suspend fun installSpeechModel(progress: (String) -> Unit): String {
         if (!com.kotobalens.video.ClipVideos.ready()) return "The clip needs to be on Wi-Fi for this (see Clip Wi-Fi above)."
         val r = latest().getOrElse { return it.message ?: "Couldn't check GitHub" }
-        val a = r.asset("srmodels.bin") ?: return "The newest release (${r.version}) has no speech model file."
-        val bin = runCatching { download(a) { progress("Downloading the speech model… $it") } }.getOrElse { return it.message ?: "Download failed" }
+        val bin = downloadChecked(r, "srmodels.bin", "srmodels.bin.sha256") { progress("Downloading the speech model… $it") }
+            .getOrElse { return it.message ?: "Download failed" }
         val sha = hex(sha256(bin))
-        r.asset("srmodels.bin.sha256")?.let { sa ->
-            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrDefault("")
-            if (published.length == 64 && published != sha) return "The download was damaged (fingerprint didn't match). Try again."
-        }
         AppState.log("Speech model: sending ${bin.size / 1024} KB from ${r.version} to the clip over Wi-Fi")
         val ip = com.kotobalens.video.ClipVideos.ip(); val key = com.kotobalens.video.ClipVideos.key()
         return withContext(Dispatchers.IO) {
@@ -229,14 +244,9 @@ class Updater(private val ctx: Context) {
     }
 
     private suspend fun updateClipInner(ble: BleClient, r: Release, progress: (String) -> Unit): String {
-        val a = r.asset(FIRMWARE_ASSET) ?: return "This release has no firmware file."
-        val bin = runCatching { download(a, progress) }.getOrElse { return it.message ?: "Download failed" }
-        // Check the download against the fingerprint published with it
+        // Checked against the size and fingerprint published with it; nothing unchecked goes to the clip
+        val bin = downloadChecked(r, FIRMWARE_ASSET, FIRMWARE_SHA_ASSET, progress).getOrElse { return it.message ?: "Download failed" }
         val sha = sha256(bin)
-        r.asset(FIRMWARE_SHA_ASSET)?.let { sa ->
-            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrDefault("")
-            if (published.length == 64 && published != hex(sha)) return "The download was damaged (fingerprint didn't match). Try again."
-        }
         if (bin.size > 0x300000) return "Firmware file is too big for the clip."
 
         finalState = -1

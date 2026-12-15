@@ -74,7 +74,11 @@ class Pipeline(
     suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
         val full = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
         val jpeg = forAi(full)
-        if (reason == Protocol.REASON_QUEUED) { onAwayPhoto(full, jpeg, takenAt); return }
+        // Photos kept on the card while away follow the same rule: nothing while paused or not capturing
+        if (reason == Protocol.REASON_QUEUED) {
+            if (AppState.paused.value || !AppState.capturing.value) { AppState.log("A photo from the card was dropped (paused)"); return }
+            onAwayPhoto(full, jpeg, takenAt); return
+        }
         // "Keep every photo" (for time-lapses): saved now, even if no sentence is made for it
         val kept = if (s.keepAllPhotos) store.savePhoto(full, System.currentTimeMillis()) else ""
         lastPhoto = jpeg
