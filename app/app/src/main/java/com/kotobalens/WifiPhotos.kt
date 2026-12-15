@@ -72,7 +72,8 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         runCatching {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { scope.launch { delay(2000); evaluate() } }
+                // A moment after joining, so Android can tell the name; also forget the old network's name
+                override fun onAvailable(network: Network) { ssidNet = null; ssidName = null; scope.launch { delay(2000); evaluate() } }
                 override fun onLost(network: Network) { scope.launch { evaluate() } }
             })
         }
@@ -178,7 +179,11 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     private suspend fun evaluate() {
         val b = ble() ?: return
         if (!b.ready) return
-        val net = network()
+        // Nothing needs the clip on Wi-Fi: don't look up the network's name at all (Android counts that as
+        // using your location)
+        val maybe = s.clipWifi && !AppState.clipUpdating.value &&
+            (s.wifiPhotos || videoWanted || System.currentTimeMillis() < videoHoldUntil)
+        val net = if (maybe) network() else null
         AppState.clipWifiNetwork.value = net?.ssid ?: ""
         val photos = s.wifiPhotos && net != null
         val video = net != null && (videoWanted || System.currentTimeMillis() < videoHoldUntil)
@@ -201,14 +206,32 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         return cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
     }
 
-    /** The name of the Wi-Fi the phone is on, "" if it isn't on Wi-Fi, or null if Android won't say. */
+    /**
+     * The name of the Wi-Fi the phone is on, "" if it isn't on Wi-Fi, or null if Android won't say.
+     *
+     * Android only gives the name to apps with Location allowed, and counts each look as using your location
+     * (Samsung's location dot). So the name is looked up once per network the phone joins and remembered for as
+     * long as the phone stays on it; whether the phone is on Wi-Fi at all is known without Location. If Android
+     * doesn't say (Location off, or a moment after joining), it asks again after a minute at most.
+     */
     fun currentSsid(): String? {
-        if (wifiNetwork() == null) return ""
+        val n = wifiNetwork() ?: run { ssidNet = null; ssidName = null; return "" }
+        if (n == ssidNet) ssidName?.let { return it }
+        val now = System.currentTimeMillis()
+        if (n == ssidNet && now - ssidAskedAt < 60_000) return null
+        ssidNet = n; ssidAskedAt = now
         val wm = ctx.applicationContext.getSystemService(WifiManager::class.java) ?: return null
         @Suppress("DEPRECATION")
-        val ssid = wm.connectionInfo?.ssid?.trim('"') ?: return null
-        return if (ssid.isBlank() || ssid == "<unknown ssid>") null else ssid
+        val ssid = wm.connectionInfo?.ssid?.trim('"')
+        ssidName = ssid?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+        return ssidName
     }
+    @Volatile private var ssidNet: Network? = null
+    @Volatile private var ssidName: String? = null
+    @Volatile private var ssidAskedAt = 0L
+
+    /** Location was just allowed: look the name up again now rather than after a minute. */
+    fun locationAllowed() { ssidNet = null; ssidName = null; scope.launch { evaluate() } }
 
 
     // ------------------------------------------------------------ fetching

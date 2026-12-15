@@ -51,7 +51,9 @@ fun ClipNetworks(s: Settings) {
     val nets = s.clipNetworks
     val hasLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
-    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        NarratorService.instance?.wifi?.locationAllowed(); tick++
+    }
 
     Title("Wi-Fi networks for the clip")
     // The phone's current network, ready to add with one password

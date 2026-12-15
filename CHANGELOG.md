@@ -2,6 +2,9 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Location is only used when the clip needs Wi-Fi, and only once per network.** The app looked up the phone's Wi-Fi name every 10 seconds, and Android counts each look as using your location, so Samsung's location indicator stayed on. The name is now looked up once when the phone joins a network and remembered while it stays there. It isn't looked up at all while nothing needs the clip on Wi-Fi (Send photos over Wi-Fi off and the Video screen not in use, or Clip Wi-Fi off).
+
 ## 2.0.100
 - **Voice commands pause and resume capturing, with or without the phone.** With the phone connected, "Kotoba stop capturing Japanese" now pauses capturing (it used to stop it), and "Kotoba start capturing Japanese" resumes or starts it in Japanese mode. Without the phone, they pause and resume the clip's own photos, which wait on the microSD card. The clip's speaker plays four notes going up (photos on) or down (paused) so you know it heard you. The error beep means there's no microSD card to keep photos on. When the phone is back, the app follows what you chose on the clip instead of overriding it. The same goes for a button hold (2 s) made while the phone was away.
 - **The clip keeps your "when to look" and "rest" settings through a restart.** They used to come back only once the phone reconnected, so after waking from deep sleep without the phone the clip used its defaults (resting after 5 minutes instead of your setting).
