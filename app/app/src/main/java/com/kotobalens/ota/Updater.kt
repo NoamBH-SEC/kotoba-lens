@@ -218,9 +218,10 @@ class Updater(private val ctx: Context) {
                     progress("Sending to the clip: ${sent * 100 / total}%")
                 }.use { resp ->
                     progress("The clip is checking it…")
-                    val text = resp.body.readBytes().toString(Charsets.UTF_8).trim()
+                    // On success the clip restarts straight after answering, so its answer isn't read to the end
+                    // (waiting for it made a good install look like "Read timed out")
                     if (resp.code == 200) "Installed. The clip restarts to use it; it listens for \"Hi ESP\" when it reconnects."
-                    else "The clip said: $text"
+                    else "The clip said: " + resp.body.readBytes().toString(Charsets.UTF_8).trim()
                 }
             }.getOrElse { "Sending failed: ${it.message}" }
         }.also { AppState.log("Speech model: $it") }

@@ -84,12 +84,16 @@ static void voiceTask(void *) {
   // ones, which otherwise used up ordinary memory (down to 8 KB) until opening a file on the card failed
   // and the clip restarted. Big buffers already go to PSRAM; the normal rule is restored afterwards.
   heap_caps_malloc_extmem_enable(32);
-  // DET_MODE_90: Espressif's "normal" mode, the one with fewer false wake-ups ("95" wakes more readily)
-  wnData = wnIface->create(voiceName, DET_MODE_90);
+  // DET_MODE_95 is the mode Espressif's own WakeNet 9 detection test uses. (DET_MODE_90 is meant for
+  // WakeNet 10, and with it the clip crashed inside WakeNet when it reset after a wake-up.) Mode 95 wakes a
+  // little more readily, so the threshold is raised back to mode 90's 0.63, measured on this clip.
+  wnData = wnIface->create(voiceName, DET_MODE_95);
   heap_caps_malloc_extmem_enable(MALLOC_INTERNAL_BELOW);
   if (!wnData) { voiceFailed = true; voiceFinish(); return; }
   vstep(40);
-  voiceThreshold = wnIface->get_det_threshold(wnData, 1);
+  float th = wnIface->get_det_threshold(wnData, 1);
+  if (th < 0.63f) { wnIface->set_det_threshold(wnData, 0.63f, 1); th = wnIface->get_det_threshold(wnData, 1); }
+  voiceThreshold = th;
   vstep(50);
   voiceCreated = true;
   while (!voiceMicOn && !voiceQuit) vTaskDelay(pdMS_TO_TICKS(20));   // voiceLoop starts the microphone
@@ -98,7 +102,9 @@ static void voiceTask(void *) {
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   int have = 0;
   while (buf && !voiceQuit) {
-    if (recording && !recFromFeed) { have = 0; vTaskDelay(pdMS_TO_TICKS(30)); continue; }   // you're talking to the phone
+    // You're talking to the phone. After it, wake-ups are ignored for 2 s while WakeNet's window fills with new
+    // sound (it still holds what came before, "Hi ESP" included; resetting it with clean() crashed WakeNet 9)
+    if (recording && !recFromFeed) { have = 0; voiceCooldownUntil = millis() + 2000; vTaskDelay(pdMS_TO_TICKS(30)); continue; }
     size_t got;
     vstep(vidMicBusy ? 71 : 70);
     if (vidMicBusy) {
@@ -111,9 +117,7 @@ static void voiceTask(void *) {
     have = 0;
     if (recording && recFromFeed) { voiceFeedRecord(buf, chunk); continue; }   // a question during a video
     // The clip's own speaker is playing (or just stopped): don't listen, so it can't wake itself
-    static bool wasQuiet = false;
-    if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { wasQuiet = true; continue; }
-    if (wasQuiet) { wasQuiet = false; wnIface->clean(wnData); }
+    if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { voiceCooldownUntil = millis() + 2000; continue; }
     voiceLevel(buf, chunk);
     vstep(72);
     int st = wnIface->detect(wnData, buf);
@@ -128,7 +132,6 @@ static void voiceTask(void *) {
         voiceWake = true;
         voiceCooldownUntil = millis() + 2500;      // one at a time
       }
-      wnIface->clean(wnData);
     }
   }
   free(buf);
@@ -292,7 +295,7 @@ void voiceLoop() {
   static bool told = false;
   if (voiceHeld && secured && !told && millis() - securedAt > 5000) {
     told = true;
-    sendLog("The clip restarted while voice commands were on, so they're off for now. Turn Voice commands off and on to try again.");
+    sendLog("The clip restarted while listening for \"Hi ESP\", so it's off for now. Switch Listen for \"Hi ESP\" off and on to try again.");
   }
   if (voiceRun && voiceFailed && voiceDone) {    // the engine couldn't be set up
     voiceReap();
