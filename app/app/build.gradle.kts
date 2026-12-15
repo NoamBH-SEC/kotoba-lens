@@ -65,6 +65,8 @@ android {
         checkReleaseBuilds = false
         abortOnError = true
         checkDependencies = false
+        // AnkiDroid's rules (its code must use its collection's clock); not meant for apps using its API
+        disable += setOf("DirectSystemCurrentTimeMillisUsage", "DirectDateInstantiation")
         xmlReport = false
         textReport = true
         textOutput = File("stdout")   // printed in the build log
