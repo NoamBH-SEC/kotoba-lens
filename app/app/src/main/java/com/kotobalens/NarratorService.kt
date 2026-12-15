@@ -337,8 +337,29 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
     fun repeatLast() = work { pipeline.onDoublePress() }
-    fun startTalking() = scope.launch { ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) } // 8000 ms
-    fun stopTalking() = scope.launch { ble?.command(Protocol.CMD_STOP_RECORD) }
+    /** Talk (Home): the clip records up to 8 s, or until Stop. The Talk box on Home shows each step. */
+    fun startTalking() = scope.launch {
+        if (!AppState.clipHasMic.value) { AppState.talkStepTo("The clip reports no working microphone, so it can't record."); return@launch }
+        speech.stop()
+        if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x40, 0x1F, 1)) != true) {   // 8000 ms
+            AppState.talkStepTo("Couldn't reach the clip. Try again."); return@launch
+        }
+        AppState.log("Talk: recording on the clip")
+        AppState.talkStepTo("recording")
+        talkWatch?.cancel()
+        talkWatch = scope.launch {
+            delay(14_000)   // 8 s of recording plus sending it
+            if (AppState.talkStep.value == "recording") {
+                AppState.log("Talk: the clip sent no recording")
+                AppState.talkStepTo("The clip didn't send a recording (it may be recording video, or busy). Try again.")
+            }
+        }
+    }
+    private var talkWatch: kotlinx.coroutines.Job? = null
+    fun stopTalking() = scope.launch {
+        ble?.command(Protocol.CMD_STOP_RECORD)
+        if (AppState.talkStep.value == "recording") AppState.talkStepTo("understanding")
+    }
     /** One named action, from the earbuds, the widget or the watch. */
     fun action(id: String) {
         when (id) {
@@ -400,13 +421,16 @@ class NarratorService : Service(), BleClient.Listener {
 
     override fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int) {
         AppState.log("Recording ${data.size * 1000L / rate} ms")
+        talkWatch?.cancel()
+        if (data.size < rate / 4) AppState.talkStepTo("The recording was too short. Tap Talk and speak, then tap Stop.")
+        else AppState.talkStepTo("understanding")
         work { pipeline.onVoice(data, rate, codec) }
     }
 
     override fun onEvent(ev: Int, arg: Int) {
         when (ev) {
             Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
-            Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)" }
+            Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)"; AppState.talkStepTo("recording") }
             Protocol.EV_PAUSE -> {
                 // Resuming on the clip (hold 2 s, or a voice resume made while the phone was away) while not
                 // capturing starts capturing

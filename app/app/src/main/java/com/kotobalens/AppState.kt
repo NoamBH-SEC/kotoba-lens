@@ -53,6 +53,22 @@ object AppState {
     val quizQuestion = MutableStateFlow("")
     /** The current practice conversation, as (who, text) lines: "You" or "Partner". */
     val conversation = MutableStateFlow(listOf<Pair<String, String>>())
+
+    // ---- Talk: what you said and the answer, shown on Home for this session only (cleared when the app is
+    // opened again, or 30 minutes after the last talk)
+    class TalkTurn(val heard: String, val answer: String, val sub: String = "")
+    val talk = MutableStateFlow(listOf<TalkTurn>())
+    /** Where the talk is now: "recording", "understanding", an error to show, or "". */
+    val talkStep = MutableStateFlow("")
+    @Volatile var talkAt = 0L
+    const val TALK_KEEP_MS = 30 * 60_000L
+    fun talkStepTo(step: String) { talkAt = System.currentTimeMillis(); talkStep.value = step }
+    fun talkAdd(heard: String, answer: String, sub: String = "") {
+        talkAt = System.currentTimeMillis()
+        talk.value = (talk.value + TalkTurn(heard, answer, sub)).takeLast(5)
+        talkStep.value = ""
+    }
+    fun talkClear() { talk.value = emptyList(); talkStep.value = "" }
     val update = MutableStateFlow("")             // firmware update progress text
     val running = MutableStateFlow(false)
     val log = MutableStateFlow(listOf<String>())

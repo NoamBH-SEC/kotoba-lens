@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && AppState.talkStep.value != "recording") AppState.talkClear()   // a new session
         AppLog.init(this)
         settings = Settings.get(this)
         setContent {

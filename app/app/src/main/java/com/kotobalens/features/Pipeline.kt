@@ -274,6 +274,7 @@ class Pipeline(
 
     private suspend fun handleVoice(data: ByteArray, rate: Int, codec: Int) {
         status("Listening…")
+        AppState.talkStepTo("understanding")
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
@@ -289,13 +290,14 @@ class Pipeline(
         if (o == null) {
             beep(Protocol.BEEP_ERROR)
             AppState.log(if (r.noConnection) "Voice needs internet" else "Voice: ${r.error}")
+            AppState.talkStepTo(if (r.noConnection) "Talking needs internet." else "Couldn't get an answer: ${r.error}")
             return
         }
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
 
-        if (intent == "repeat") { speech.repeatSlowly(); return }
+        if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly(); return }
 
         val remember = o.optString("remember").trim()
         if (s.summaries && remember.isNotEmpty()) {
@@ -312,6 +314,8 @@ class Pipeline(
         val photo = if (photoFresh && s.savePhotos) lastPhoto?.let { store.savePhoto(it, now) } ?: "" else ""
         saveCard(o.optJSONObject("card"), photo)
         if (intent == "quiz_answer") clearQuiz()
+        AppState.talkAdd(heard, ja.ifEmpty { en.ifEmpty { if (remember.isNotEmpty()) "OK, I'll remember that." else "" } },
+            if (ja.isNotEmpty()) en else "")
 
         val says = ArrayList<Say>()
         if (en.isNotEmpty()) says.add(Say(en, true))
@@ -333,18 +337,20 @@ class Pipeline(
         if (o == null) {
             beep(Protocol.BEEP_ERROR)
             AppState.log(if (r.noConnection) "Voice needs internet" else "Voice: ${r.error}")
+            AppState.talkStepTo(if (r.noConnection) "Talking needs internet." else "Couldn't get an answer: ${r.error}")
             return
         }
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
-        if (intent == "repeat") { speech.repeat(); return }
+        if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat(); return }
         val remember = o.optString("remember").trim()
         if (s.summaries && remember.isNotEmpty()) {
             store.addMemory(remember)
             AppState.log("Remembered: $remember")
         }
         val say = o.optString("say").trim().ifEmpty { if (remember.isNotEmpty()) "OK, I'll remember that." else "" }
+        AppState.talkAdd(heard, say.ifEmpty { "(no answer)" })
         if (say.isEmpty()) return
         val e = Entry(System.currentTimeMillis(), "voice", "", "", say, "", heard, r.model)
         store.add(e)
@@ -385,7 +391,11 @@ class Pipeline(
         parts.add(Part.Text(user))
         val r = gemini.generate(sys, parts, temperature = 0.8)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
-        if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log("Conversation: ${r.error}"); return }
+        if (o == null) {
+            beep(Protocol.BEEP_ERROR); AppState.log("Conversation: ${r.error}")
+            if (input is Part.Audio) AppState.talkStepTo("Couldn't get an answer: ${r.error}")
+            return
+        }
         val heard = typed.ifBlank { o.optString("heard") }
         val reply = o.optString("reply")
         val lines = ArrayList(history)
@@ -394,6 +404,7 @@ class Pipeline(
         if (better.isNotBlank()) lines.add("Better" to better)
         lines.add("Partner" to reply + "  (" + o.optString("reply_english") + ")")
         AppState.conversation.value = lines
+        if (input is Part.Audio) AppState.talkAdd(heard, reply, o.optString("reply_english"))
         val now = System.currentTimeMillis()
         store.add(Entry(now, "conversation", reply, o.optString("reply_reading"), o.optString("reply_english"),
             listOf(o.optString("correction"), better).filter { it.isNotBlank() }.joinToString(" → "), heard, r.model))

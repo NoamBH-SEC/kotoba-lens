@@ -195,9 +195,13 @@ fun HomeScreen() {
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
                 Button(onClick = { service()?.captureNow() }, enabled = conn == Conn.READY, icon = KIcons.Look) { Text("Look now") }
                 OutlinedButton(onClick = { service()?.repeatLast() }, enabled = last != null, icon = KIcons.Repeat) { Text("Repeat") }
-                OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
+                val talkStep by AppState.talkStep.collectAsState()
+                if (talkStep == "recording")
+                    Button(onClick = { service()?.stopTalking() }, icon = KIcons.Mic) { Text("Stop") }
+                else OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
             }
             if (conn != Conn.READY && running) Hint("Look now and Talk work once the clip is connected.", Modifier.padding(top = K.s8))
+            TalkBox()
         }
 
         // The mode is changed often, so it lives here rather than in Settings
@@ -260,5 +264,45 @@ fun LastHour(last: Entry?) {
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
             items(entries.size, key = { entries[it].time }) { i -> HistoryRow(entries[i]) }
         }
+    }
+}
+
+
+/**
+ * What you said with Talk (so you can check it was understood) and the answer under it. Only for this
+ * session: it's gone when the app is opened again, or 30 minutes after the last talk.
+ */
+@Composable
+private fun TalkBox() {
+    val turns by AppState.talk.collectAsState()
+    val step by AppState.talkStep.collectAsState()
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
+    if (turns.isEmpty() && step.isEmpty()) return
+    if (step != "recording" && step != "understanding" && now - AppState.talkAt > AppState.TALK_KEEP_MS) {
+        LaunchedEffect(AppState.talkAt) { AppState.talkClear() }
+        return
+    }
+    Column(Modifier.fillMaxWidth().padding(top = K.s12).clip(K.control).background(K.Panel)
+        .border(1.dp, K.BorderSubtle, K.control).padding(K.s12)) {
+        for ((i, t) in turns.withIndex()) {
+            if (i > 0) HorizontalDivider(Modifier.padding(vertical = K.s8), color = K.BorderSubtle)
+            Text("You said", style = MaterialTheme.typography.labelSmall, color = K.TextMuted)
+            Text(t.heard.ifBlank { "(nothing understood)" }, style = MaterialTheme.typography.bodyMedium)
+            if (t.answer.isNotBlank()) {
+                Text("Answer", style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
+                Text(t.answer, style = MaterialTheme.typography.bodyLarge)
+                if (t.sub.isNotBlank()) Text(t.sub, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            }
+        }
+        val line = when (step) {
+            "" -> ""
+            "recording" -> "Recording on the clip… speak now, then tap Stop (it stops by itself after 8 seconds)."
+            "understanding" -> "Understanding what you said…"
+            else -> step
+        }
+        if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall,
+            color = if (step == "recording" || step == "understanding") K.AccentText else K.Red,
+            modifier = Modifier.padding(top = if (turns.isEmpty()) 0.dp else K.s8))
     }
 }
