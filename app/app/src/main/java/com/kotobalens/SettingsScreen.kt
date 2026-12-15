@@ -364,6 +364,12 @@ private fun SettingsPage(id: String, s: Settings) {
         "anki" -> {
             TextSetting("Deck", s.ankiDeck, "New cards go here. \"::\" makes a sub-deck.") { s.ankiDeck = it }
             TextSetting("Note type", s.ankiNoteType, "The note type from your Kaishi 1.5k deck.") { s.ankiNoteType = it }
+            Choice("Picture on new cards", listOf("moment" to "The moment", "web" to "From the web", "none" to "None"),
+                s.ankiPicture) { s.ankiPicture = it }
+            Hint("The moment: the clip's photo from when the sentence was made. From the web: the first match on " +
+                "Wikimedia Commons for the meaning (free to reuse; works best for things). Each card can choose " +
+                "its own when you open it in Learn → Review and send cards. Card audio always uses the phone's " +
+                "own voice, so it uses none of the Gemini allowance.")
         }
         "about" -> AboutPage(s)
         "advanced" -> {

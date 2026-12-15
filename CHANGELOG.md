@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Choose each flashcard's picture: the moment, from the web, or none.** Open a card in Learn → Review and send cards to choose. "From the web" searches Wikimedia Commons by the word's meaning; the pictures are free to reuse and the search uses no Gemini allowance. Tap one of up to 4 pictures, or change the search word. Settings → Anki sets the default for new cards, which is the moment. With "From the web" and no picture picked, the first match is used when sending. The card list shows the picture each card will send.
+- **Fixed: word cards from a sentence's breakdown had the wrong reading.** The card uses the dictionary form (飾る) but took the reading from the sentence's form (かざって). New sentences now include the dictionary form's reading. For older sentences the reading is left empty for you to fill in with "Check on Jisho", rather than being wrong.
+- **Word cards now have furigana on the example sentence** (壁[かべ]に 絵[え]が 飾[かざ]って…), built from the sentence's word breakdown at no extra cost. Before, the plain sentence was used.
+- **Card audio uses the phone's own voice**, so sending cards uses none of the Gemini voice allowance.
+- **Sentences practise the words you struggle with in Anki.** Reading your deck now also finds weak words, using Anki's own search: answered Again in the last 7 or 14 days, forgotten 3 or more times, low ease, or (with FSRS) less than 85% likely to be remembered now. Up to 30 are kept, most recently failed first. Each automatic sentence offers the AI 3 of them, the ones used least today first, to use if one fits what's in view. A sentence that used one shows "practice: 飾る" in History. Learn → Options lists them with how often each came up today. Anki itself is only read, never changed.
+
 ## 2.0.117
 - **Settings → AI and free allowance: usage today.** A section shows the day's AI calls against your safety limit, with a bar for each model. Each line shows calls today against its free allowance, calls in the last minute, and whether it's ready, busy for this minute (with how many seconds until it's free) or used up for today. Bars turn amber at 70% and red at 90%. Gemini's voice models are listed too when that voice is on. The section also shows when the allowance starts again in your own time, and refreshes every few seconds while open.
 

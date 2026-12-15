@@ -228,6 +228,8 @@ class Settings private constructor(ctx: Context) {
     var ankiDeck: String get() = s("ankiDeck", "Kaishi 1.5k::Kotoba Lens"); set(v) = edit { putString("ankiDeck", v.trim()) }
     /** Build sentences from the words you've studied in your Anki deck (read from AnkiDroid). */
     var useAnkiProgress: Boolean get() = b("useAnkiProgress", false); set(v) = edit { putBoolean("useAnkiProgress", v) }
+    /** The picture new flashcards send to Anki: "moment" (the clip's photo), "web" (Wikimedia Commons) or "none". */
+    var ankiPicture: String get() = s("ankiPicture", "moment"); set(v) = edit { putString("ankiPicture", v) }
     var ankiNoteType: String get() = s("ankiNoteType", "Kaishi 1.5k"); set(v) = edit { putString("ankiNoteType", v.trim()) }
 
     // ---- Updates ----

@@ -163,7 +163,7 @@ class Pipeline(
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
         val recent = store.recent(5)
         if (assistantMode) { describeAssistant(jpeg, pressed, silent, time, full, kept, recent); return }
-        val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
+        val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt(weakPicks = 3) else null
         val (sys, user) = Prompts.narrate(s, recent, pressed, vocab)
         val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
         if (o == null) {
@@ -175,9 +175,10 @@ class Pipeline(
         if (ja.isEmpty() && note.isEmpty()) return
         val now = time
         val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, now) else "" }
+        val wordsJson = o.optJSONArray("words")?.toString() ?: ""
+        val practice = vocab?.let { ankiProgress.noteUsed(it.weak, ja, wordsJson) } ?: ""
         val e = Entry(now, if (silent) "away" else if (note.isNotEmpty()) "sign" else "narrate",
-            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo,
-            o.optJSONArray("words")?.toString() ?: "")
+            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo, wordsJson, practice)
         store.add(e)
         saveCard(o.optJSONObject("card"), photo)
         if (silent) return

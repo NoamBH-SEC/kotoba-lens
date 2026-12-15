@@ -25,6 +25,7 @@ class AnkiProgress(private val ctx: Context) {
         val recent: List<String>,      // reviewed in the last 7 days
         val next: List<String>,        // the next new words in the deck
         val time: Long,
+        val weak: List<String> = emptyList(),   // words you struggle with in Anki, most recently failed first
     ) {
         val isEmpty get() = known.isEmpty() && next.isEmpty()
     }
@@ -36,7 +37,7 @@ class AnkiProgress(private val ctx: Context) {
         val s = runCatching {
             val o = JSONObject(cacheFile.readText())
             fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-            Snapshot(list("known"), list("recent"), list("next"), o.optLong("time"))
+            Snapshot(list("known"), list("recent"), list("next"), o.optLong("time"), list("weak"))
         }.getOrNull()
         cached = s
         return s
@@ -45,7 +46,7 @@ class AnkiProgress(private val ctx: Context) {
     private fun save(s: Snapshot) {
         cached = s
         cacheFile.writeText(JSONObject().put("known", JSONArray(s.known)).put("recent", JSONArray(s.recent))
-            .put("next", JSONArray(s.next)).put("time", s.time).toString())
+            .put("next", JSONArray(s.next)).put("time", s.time).put("weak", JSONArray(s.weak)).toString())
     }
 
     /** Words from notes matching an Anki search, using each note type's "Word" field. */
@@ -83,10 +84,17 @@ class AnkiProgress(private val ctx: Context) {
             val studied = words("$noteType -is:new", 3000, api, idx)
             val next = words("$noteType is:new", 15, api, idx)
             val known = (recent + studied).distinct()
-            val snap = Snapshot(known, recent, next, System.currentTimeMillis())
+            // Words you struggle with, using Anki's own search: answered Again lately, forgotten often, low ease,
+            // or (with FSRS on) less than 85% likely to be remembered now. Most recently failed first. A search
+            // Anki refuses (prop:r without FSRS) is skipped.
+            fun tier(q: String, n: Int) = runCatching { words("$noteType -is:new -is:suspended $q", n, api, idx) }.getOrDefault(emptyList())
+            val weak = (tier("rated:7:1", 30) + tier("rated:14:1", 30) + tier("prop:lapses>=3", 40) +
+                tier("prop:r<0.85", 40) + tier("prop:ease<2.2", 40)).distinct().take(30)
+            val snap = Snapshot(known, recent, next, System.currentTimeMillis(), weak)
             save(snap)
-            AppState.log("Anki progress: ${known.size} words studied, next: ${next.take(3).joinToString("、")}")
-            "Found ${known.size} studied words in \"${settings.ankiNoteType}\". Next new words: " +
+            AppState.log("Anki progress: ${known.size} words studied, ${weak.size} weak, next: ${next.take(3).joinToString("、")}")
+            "Found ${known.size} studied words in \"${settings.ankiNoteType}\", ${weak.size} you struggle with" +
+                (if (weak.isNotEmpty()) " (" + weak.take(5).joinToString("、") + ")" else "") + ". Next new words: " +
                 next.take(5).joinToString("、").ifEmpty { "none" }
         } catch (e: SecurityException) {
             "Allow access to AnkiDroid first (Learn tab)."
@@ -101,11 +109,47 @@ class AnkiProgress(private val ctx: Context) {
         if (s == null || System.currentTimeMillis() - s.time > 6 * 3_600_000L) refresh()
     }
 
-    /** The words to tell the AI about: recently reviewed first, then others, up to [max]. */
-    fun forPrompt(max: Int = 300): Snapshot? {
+    /**
+     * The words to tell the AI about: recently reviewed first, then others, up to [max]. With [weakPicks], also
+     * that many of your weak words to try to use, the ones used least today first, so all of them come up
+     * through the day.
+     */
+    fun forPrompt(max: Int = 300, weakPicks: Int = 0): Snapshot? {
         val s = snapshot() ?: return null
         if (s.isEmpty) return null
         val rest = s.known.filter { it !in s.recent }.shuffled().take((max - s.recent.size).coerceAtLeast(0))
-        return Snapshot((s.recent.take(max) + rest), s.recent, s.next, s.time)
+        val counts = usedToday()
+        val picks = if (weakPicks > 0) s.weak.shuffled().sortedBy { counts[it] ?: 0 }.take(weakPicks) else emptyList()
+        return Snapshot((s.recent.take(max) + rest), s.recent, s.next, s.time, picks)
+    }
+
+    // ---- How often each weak word came up today (resets each day)
+    private val usedFile = File(ctx.filesDir, "anki_weak_today.json")
+    private fun today() = java.time.LocalDate.now().toString()
+
+    /** Weak word → sentences that used it today. */
+    @Synchronized fun usedToday(): Map<String, Int> = runCatching {
+        val o = JSONObject(usedFile.readText())
+        if (o.optString("day") != today()) return@runCatching emptyMap<String, Int>()
+        val c = o.getJSONObject("counts")
+        c.keys().asSequence().associateWith { c.getInt(it) }
+    }.getOrDefault(emptyMap())
+
+    /**
+     * After a sentence: which of [offered] weak words it used (in its text, or as a word's dictionary form),
+     * counted for today. Returns that word, or "".
+     */
+    @Synchronized fun noteUsed(offered: List<String>, ja: String, wordsJson: String): String {
+        if (offered.isEmpty() || ja.isBlank()) return ""
+        val forms = runCatching {
+            val a = JSONArray(wordsJson)
+            (0 until a.length()).flatMap { i -> a.getJSONObject(i).let { listOf(it.optString("d"), it.optString("w")) } }
+        }.getOrDefault(emptyList()).filter { it.isNotBlank() }.toSet()
+        val hit = offered.firstOrNull { it in forms || ja.contains(it) } ?: return ""
+        val counts = usedToday().toMutableMap()
+        counts[hit] = (counts[hit] ?: 0) + 1
+        runCatching { usedFile.writeText(JSONObject().put("day", today()).put("counts", JSONObject(counts as Map<*, *>)).toString()) }
+        AppState.log("Practice word used: $hit (${counts[hit]}× today)")
+        return hit
     }
 }

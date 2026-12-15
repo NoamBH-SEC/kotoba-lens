@@ -308,8 +308,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     fun volumeOff(): Boolean = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     /** Saves speech to a WAV file (for Anki cards). */
-    suspend fun toWavFile(text: String, file: File): Boolean {
-        val p = synth(Say(text, false)) ?: return false
+    /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
+    suspend fun toWavFile(text: String, file: File, phoneOnly: Boolean = false): Boolean {
+        val p = (if (phoneOnly) synthAndroid(Say(text, false)) else synth(Say(text, false))) ?: return false
         file.writeBytes(Codec.toWav(p))
         return true
     }

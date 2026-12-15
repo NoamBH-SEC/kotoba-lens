@@ -211,13 +211,13 @@ fun HistoryScreen() {
 
 
 /** One word from a sentence's breakdown. */
-class Word(val w: String, val r: String, val m: String, val d: String)
+class Word(val w: String, val r: String, val m: String, val d: String, val dr: String = "")
 
 fun parseWords(json: String): List<Word> = runCatching {
     val a = org.json.JSONArray(json)
     (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
-        Word(o.optString("w"), o.optString("r"), o.optString("m"), o.optString("d"))
+        Word(o.optString("w"), o.optString("r"), o.optString("m"), o.optString("d"), o.optString("dr"))
     }.filter { it.w.isNotBlank() }
 }.getOrDefault(emptyList())
 
@@ -249,7 +249,9 @@ fun HistoryRow(e: Entry) {
                 val playingNow by (service()?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
                 if (playingNow == "history:" + e.time) Text("Playing…", style = MaterialTheme.typography.labelSmall,
                     color = K.AccentText, modifier = Modifier.padding(top = 2.dp))
-                else Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind + if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
+                else Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind +
+                    (if (e.practice.isNotEmpty()) "  ·  practice: " + e.practice else "") +
+                    if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
                     style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
                 if (open && words.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -271,10 +273,13 @@ fun HistoryRow(e: Entry) {
                             fontWeight = FontWeight.Bold)
                         if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
                         TextButton(onClick = {
+                            // The card is the dictionary form (飾る), so it takes that form's reading (かざる), not
+                            // the sentence's (かざって). Older sentences have no such reading: then it's left for
+                            // Jisho in the card editor rather than guessed wrong.
                             val word = w.d.ifBlank { w.w }
-                            val furi = if (w.r.isNotBlank() && w.r != word) "$word[${w.r}]" else word
+                            val reading = if (word == w.w) w.r else w.dr
                             val added = Store(ctx).addCard(com.kotobalens.data.Card(System.currentTimeMillis(), word,
-                                furi, w.r, w.m, e.ja, e.ja, e.en, e.photo))
+                                furigana(word, reading), reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo))
                             android.widget.Toast.makeText(ctx, if (added) "Added to flashcards" else "Already in your flashcards",
                                 android.widget.Toast.LENGTH_SHORT).show()
                         }) { Text("Add as a flashcard") }
@@ -349,4 +354,25 @@ fun JournalSection(day: String, store: Store) {
         })
     }
     if (msg.isNotEmpty()) Hint(msg)
+}
+
+
+/**
+ * Anki-style furigana for a sentence ("壁[かべ]に 絵[え]が 飾[かざ]ってあります。"), built from its word
+ * breakdown, so it costs nothing extra. Words are found in order; one that can't be found stays as written.
+ */
+fun sentenceFurigana(ja: String, words: List<Word>): String {
+    val out = StringBuilder()
+    var at = 0
+    for (w in words) {
+        if (w.r.isBlank() || w.w.none { it.code in 0x4E00..0x9FFF || it == '々' }) continue
+        val i = ja.indexOf(w.w, at)
+        if (i < 0) continue
+        out.append(ja, at, i)
+        val f = furigana(w.w, w.r)
+        out.append(if (out.isEmpty() || f.startsWith(" ")) f else " $f")
+        at = i + w.w.length
+    }
+    out.append(ja.substring(at))
+    return out.toString()
 }

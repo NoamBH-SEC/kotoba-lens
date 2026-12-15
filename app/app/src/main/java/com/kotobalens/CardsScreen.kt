@@ -217,7 +217,7 @@ private fun CardItem(c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: 
             if (c.sentence.isNotBlank()) Text(c.sentence, style = MaterialTheme.typography.bodySmall, color = K.TextMuted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Thumb(store, c.photo, 56.dp)
+        CardThumb(store, c, 56.dp)
         Icon(KIcons.ChevronRight, "Edit", Modifier.size(16.dp).padding(start = 2.dp), tint = K.Solid)
     }
     HorizontalDivider(color = K.BorderSubtle)
@@ -319,13 +319,7 @@ private fun CardEditor(card: Card, store: Store, onDone: () -> Unit) {
             TextSetting("Sentence meaning", c.sentenceMeaning) { c = c.copy(sentenceMeaning = it) }
         }
 
-        if (c.photo.isNotBlank()) {
-            Text("Picture", style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s24, bottom = K.s8))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s12)) {
-                Thumb(store, c.photo, 120.dp)
-                TextButton(onClick = { c = c.copy(photo = "") }) { Text("Don't include the picture") }
-            }
-        }
+        PicturePicker(c, store) { c = it }
 
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s24)) {
             Button(onClick = { store.updateCard(c); onDone() }, enabled = c.word.isNotBlank()) { Text("Save changes") }
@@ -359,4 +353,106 @@ fun furigana(word: String, reading: String): String {
     while (s < w && s < r && word[s] == reading[s] && !(word[s].code in 0x4E00..0x9FFF)) s++
     if (w <= s || r <= s) return word
     return word.substring(0, s) + (if (s > 0) " " else "") + word.substring(s, w) + "[" + reading.substring(s, r) + "]" + word.substring(w)
+}
+
+
+/** The picture a card will send to Anki (its own choice, or Settings → Anki's), small. */
+@Composable
+private fun CardThumb(store: Store, c: Card, size: androidx.compose.ui.unit.Dp) {
+    val ctx = LocalContext.current
+    val def = com.kotobalens.Settings.get(ctx).ankiPicture
+    val bmp by produceState<ImageBitmap?>(null, c.pic, c.webPic, c.photo, def) {
+        value = withContext(Dispatchers.IO) { store.cardPicture(c, def)?.let { com.kotobalens.ui.Thumbs.load(ctx.applicationContext, it) } }
+    }
+    bmp?.let { Image(it, null, contentScale = ContentScale.Crop,
+        modifier = Modifier.size(size).clip(K.control).border(1.dp, K.BorderSubtle, K.control)) }
+}
+
+/** A downloaded web picture's preview. */
+@Composable
+private fun UrlThumb(url: String, chosen: Boolean, onClick: () -> Unit) {
+    val bmp by produceState<ImageBitmap?>(null, url) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 10_000; readTimeout = 15_000
+                    setRequestProperty("User-Agent", "KotobaLens/2 (personal Japanese study app)")
+                }
+                c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    Box(Modifier.size(76.dp).clip(K.control).border(if (chosen) 3.dp else 1.dp, if (chosen) K.Accent else K.BorderSubtle, K.control)
+        .clickable(onClickLabel = "Use this picture") { onClick() }, contentAlignment = Alignment.Center) {
+        bmp?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.size(76.dp)) }
+            ?: androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = K.AccentText)
+    }
+}
+
+/**
+ * The card's picture for Anki: the moment it was made (the clip's photo), one from the web (Wikimedia Commons,
+ * searched by the meaning; tap one of up to 4), or none. "As in Settings" follows Settings → Anki.
+ */
+@Composable
+private fun PicturePicker(c: Card, store: Store, onChange: (Card) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val def = com.kotobalens.Settings.get(ctx).ankiPicture
+    val names = mapOf("moment" to "The moment", "web" to "From the web", "none" to "No picture")
+    var term by remember(c.id) { mutableStateOf(com.kotobalens.anki.WebPictures.searchTerm(c.wordMeaning)) }
+    var found by remember(c.id) { mutableStateOf<List<com.kotobalens.anki.WebPictures.Found>?>(null) }
+    var msg by remember(c.id) { mutableStateOf("") }
+    var picked by remember(c.id) { mutableStateOf("") }
+    fun find() {
+        if (term.isBlank()) { msg = "Type what to search for (in English)."; return }
+        msg = "Searching…"; found = null
+        scope.launch {
+            com.kotobalens.anki.WebPictures.search(term.trim()).onSuccess {
+                found = it; msg = if (it.isEmpty()) "No pictures for \"$term\". Try a simpler word, or keep the moment." else ""
+            }.onFailure { msg = "Couldn't reach Wikimedia: ${it.message}" }
+        }
+    }
+    val mode = c.pic.ifBlank { def }
+    Text("Picture for Anki", style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+        modifier = Modifier.padding(top = K.s24))
+    Choice("", listOf("" to "As in Settings (${names[def]})", "moment" to "The moment", "web" to "From the web",
+        "none" to "No picture"), c.pic) { v ->
+        onChange(c.copy(pic = v))
+        if ((v.ifBlank { def }) == "web" && found == null) find()
+    }
+    when (mode) {
+        "moment" -> if (store.photoFile(c.photo) != null) Thumb(store, c.photo, 120.dp)
+            else Hint("This card has no photo from the moment.")
+        "web" -> {
+            store.webPicFile(c.webPic)?.let { Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(K.s12)) { CardThumb(store, c.copy(pic = "web"), 120.dp); Hint("Chosen") } }
+                ?: Hint("None chosen yet: the first match is used when the card is sent.")
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
+                OutlinedTextField(term, { term = it }, singleLine = true, colors = fieldColors(),
+                    label = { Text("Search (English)") }, modifier = Modifier.weight(1f))
+                TextButton(onClick = { find() }) { Text("Find") }
+            }
+            if (msg.isNotEmpty()) Hint(msg, Modifier.padding(top = K.s4))
+            found?.let { list ->
+                Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                    for (f in list) UrlThumb(f.thumbUrl, picked == f.thumbUrl) {
+                        picked = f.thumbUrl
+                        msg = "Saving…"
+                        scope.launch {
+                            val name = "web_${c.id}_${System.currentTimeMillis() % 100000}." +
+                                (if (f.thumbUrl.lowercase().contains(".png")) "png" else "jpg")
+                            com.kotobalens.anki.WebPictures.download(f.thumbUrl, java.io.File(store.webPics, name))
+                                .onSuccess {
+                                    store.webPicFile(c.webPic)?.delete()
+                                    onChange(c.copy(pic = "web", webPic = name)); msg = ""
+                                }
+                                .onFailure { msg = "Couldn't download it: ${it.message}" }
+                        }
+                    }
+                }
+                if (list.isNotEmpty()) Hint("From Wikimedia Commons: free to reuse. Tap one to use it.", Modifier.padding(top = K.s4))
+            }
+        }
+        else -> Hint("This card is sent without a picture.")
+    }
 }

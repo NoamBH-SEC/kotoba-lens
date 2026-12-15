@@ -224,6 +224,17 @@ fun LearnScreen() {
                 service()?.let { svc -> ankiMsg = "Reading AnkiDroid…"; scope.launch { ankiMsg = svc.ankiProgress.refresh() } }
             }) { Text("Read my deck now") }
             if (ankiMsg.isNotEmpty()) Hint(ankiMsg)
+            // Weak words: the ones Anki says you struggle with, and how often they came up today
+            val ap = service()?.ankiProgress
+            val weak = remember(ankiMsg) { ap?.snapshot()?.weak ?: emptyList() }
+            if (weak.isNotEmpty()) {
+                val used = remember(ankiMsg, cards) { ap?.usedToday() ?: emptyMap() }
+                Hint("Practising ${weak.size} words you struggle with in Anki (answered Again lately, often " +
+                    "forgotten, or low ease). Sentences use one when it fits what's in view.", Modifier.padding(top = K.s8))
+                Text(weak.joinToString("、") { w -> used[w]?.let { "$w ×$it" } ?: w },
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = K.s4))
+                if (used.isNotEmpty()) Hint("×N: used today.")
+            }
         }
 
         NumberSetting("Daily goal (sentences)", s.dailyGoal) { s.dailyGoal = it }

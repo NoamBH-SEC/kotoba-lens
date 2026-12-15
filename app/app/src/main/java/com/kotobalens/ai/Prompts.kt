@@ -46,14 +46,17 @@ object Prompts {
         return "\nThe learner's vocabulary (words they have studied in Anki): " + v.known.joinToString("、") +
             "\nBuild the sentence mostly from these words and simple grammar for the level. Use at most ONE word " +
             "they haven't studied; prefer one of their next words: " + v.next.joinToString("、") +
-            ". If you use a word they haven't studied, make it the flashcard word.\n"
+            ". If you use a word they haven't studied, make it the flashcard word.\n" +
+            (if (v.weak.isNotEmpty()) "Words they keep forgetting in Anki: " + v.weak.joinToString("、") + ". If one of " +
+                "them fits what's in view naturally, use it (at most one, in a form that fits the sentence). Never " +
+                "force one into a sentence that doesn't match the scene.\n" else "")
     }
 
     /** Word-by-word breakdown, shown when you tap a sentence in History. Comes in the same answer, so it's free. */
     private const val WORDS_RULE =
         "- \"words\": every content word in the sentence (skip particles like は, を, に), as " +
             "[{\"w\": as written in the sentence, \"r\": reading in hiragana, \"m\": short English meaning, " +
-            "\"d\": dictionary form}].\n"
+            "\"d\": dictionary form, \"dr\": the dictionary form's reading in hiragana}].\n"
 
     private fun cardRule(s: Settings) =
         if (s.extras && s.flashcards)

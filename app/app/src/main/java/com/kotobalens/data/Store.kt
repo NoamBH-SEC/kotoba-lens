@@ -18,17 +18,18 @@ data class Entry(
     val heard: String = "",
     val model: String = "",
     val photo: String = "",    // file name in photos/, or ""
-    val words: String = "",    // word-by-word breakdown as JSON: [{w, r, m, d}]
+    val words: String = "",    // word-by-word breakdown as JSON: [{w, r, m, d, dr}]
+    val practice: String = "", // a weak Anki word this sentence used on purpose, or ""
 ) {
     fun toJson(): JSONObject = JSONObject().put("time", time).put("kind", kind).put("ja", ja)
         .put("reading", reading).put("en", en).put("note", note).put("heard", heard)
-        .put("model", model).put("photo", photo).put("words", words)
+        .put("model", model).put("photo", photo).put("words", words).put("practice", practice)
 
     companion object {
         fun from(o: JSONObject) = Entry(
             o.optLong("time"), o.optString("kind"), o.optString("ja"), o.optString("reading"),
             o.optString("en"), o.optString("note"), o.optString("heard"), o.optString("model"),
-            o.optString("photo"), o.optString("words"),
+            o.optString("photo"), o.optString("words"), o.optString("practice"),
         )
     }
 }
@@ -45,17 +46,22 @@ data class Card(
     val sentenceMeaning: String,
     val photo: String = "",
     val exported: Boolean = false,
+    /** The picture sent to Anki: "moment" (the clip's photo), "web", "none", or "" for Settings → Anki's choice. */
+    val pic: String = "",
+    /** The chosen web picture, a file name in webpics/ (see WebPictures). */
+    val webPic: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("word", word).put("wordFurigana", wordFurigana)
         .put("wordReading", wordReading).put("wordMeaning", wordMeaning).put("sentence", sentence)
         .put("sentenceFurigana", sentenceFurigana).put("sentenceMeaning", sentenceMeaning)
-        .put("photo", photo).put("exported", exported)
+        .put("photo", photo).put("exported", exported).put("pic", pic).put("webPic", webPic)
 
     companion object {
         fun from(o: JSONObject) = Card(
             o.optLong("id"), o.optString("word"), o.optString("wordFurigana"), o.optString("wordReading"),
             o.optString("wordMeaning"), o.optString("sentence"), o.optString("sentenceFurigana"),
             o.optString("sentenceMeaning"), o.optString("photo"), o.optBoolean("exported"),
+            o.optString("pic"), o.optString("webPic"),
         )
 
         /** Reads a card from the AI's JSON. Returns null if it has no word. */
@@ -85,6 +91,16 @@ class Store(ctx: Context) {
     private val root = ctx.filesDir
     val photos = File(root, "photos").apply { mkdirs() }
     val audio = File(root, "audio").apply { mkdirs() }
+    /** Pictures from the web chosen for flashcards. */
+    val webPics = File(root, "webpics").apply { mkdirs() }
+    fun webPicFile(name: String): File? = if (name.isBlank()) null else File(webPics, name).takeIf { it.exists() }
+
+    /** The file to send to Anki as a card's picture, following the card's choice (or [default]), or null. */
+    fun cardPicture(c: Card, default: String): File? = when (c.pic.ifBlank { default }) {
+        "none" -> null
+        "web" -> webPicFile(c.webPic)
+        else -> photoFile(c.photo)
+    }
     private val history = File(root, "history").apply { mkdirs() }
     private val summaries = File(root, "summaries").apply { mkdirs() }
     private val memoriesFile = File(root, "memories.jsonl")
