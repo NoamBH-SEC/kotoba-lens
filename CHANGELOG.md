@@ -2,6 +2,9 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Settings → AI and free allowance: usage today.** A section shows the day's AI calls against your safety limit, with a bar for each model. Each line shows calls today against its free allowance, calls in the last minute, and whether it's ready, busy for this minute (with how many seconds until it's free) or used up for today. Bars turn amber at 70% and red at 90%. Gemini's voice models are listed too when that voice is on. The section also shows when the allowance starts again in your own time, and refreshes every few seconds while open.
+
 ## 2.0.115
 - **Fixed: "Hi ESP" always recorded the full 10 seconds.** The clip boosts the quiet microphone up to 16x, and that lifts a quiet room's hiss above the level it took for speech. So the room counted as speech, and the end of your question was never found. The clip now learns the room's background while it waits for "Hi ESP", and treats speech as clearly louder than that. A recording ends about 1 second after you stop talking. Needs the new clip firmware.
 - **Fixed: spoken commands and questions weren't understood when Gemini was busy.** Two problems:

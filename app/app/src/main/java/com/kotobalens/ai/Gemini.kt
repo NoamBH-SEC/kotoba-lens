@@ -70,7 +70,14 @@ class Gemini(ctx: Context) {
         model !in missing && !usedUpToday(model) && System.currentTimeMillis() > (minuteBlock[model] ?: 0L)
 
     fun callsToday(): Int = if (quota.getString("day", "") == pacificDay()) quota.getInt("calls", 0) else 0
+    private val recentCalls = HashMap<String, ArrayDeque<Long>>()
     private fun countCall(model: String) {
+        synchronized(recentCalls) {
+            val q = recentCalls.getOrPut(model) { ArrayDeque() }
+            val now = System.currentTimeMillis()
+            q.addLast(now)
+            while (q.isNotEmpty() && now - q.first() > 60_000) q.removeFirst()
+        }
         val day = pacificDay()
         val n = if (quota.getString("day", "") == day) quota.getInt("calls", 0) else 0
         val m = callsToday(model)
@@ -104,6 +111,28 @@ class Gemini(ctx: Context) {
         val left = (visionCallsLeft() * 0.9).toLong()
         if (left <= 0) return Long.MAX_VALUE
         return msUntilDayEnd() / left
+    }
+
+    /** One model's use, for the usage section in Settings. Counts are this app's own calls with your key. */
+    class Usage(val model: String, val voice: Boolean, val used: Int, val limit: Int, val lastMinute: Int,
+                val usedUp: Boolean, val busyMs: Long, val missing: Boolean, val noAudio: Boolean)
+
+    fun usage(): List<Usage> {
+        val now = System.currentTimeMillis()
+        fun one(m: String, voice: Boolean): Usage {
+            val minute = synchronized(recentCalls) { recentCalls[m]?.count { now - it <= 60_000 } ?: 0 }
+            return Usage(m, voice, callsToday(m), settings.limitFor(m), minute, usedUpToday(m),
+                ((minuteBlock[m] ?: 0L) - now).coerceAtLeast(0), m in missing, m in noAudio || m.startsWith("gemma"))
+        }
+        return settings.activeVisionModels().map { one(it, false) } +
+            (if (settings.useGeminiVoice) settings.ttsModelList().map { one(it, true) } else emptyList())
+    }
+
+    /** When the free allowance starts again (midnight Pacific), in the phone's own time, e.g. "09:00". */
+    fun resetsAtLocal(): String {
+        val pac = ZoneId.of("America/Los_Angeles")
+        val next = LocalDate.now(pac).plusDays(1).atStartOfDay(pac).withZoneSameInstant(ZoneId.systemDefault())
+        return "%02d:%02d".format(next.hour, next.minute)
     }
 
     /** Text for the Settings screen. */

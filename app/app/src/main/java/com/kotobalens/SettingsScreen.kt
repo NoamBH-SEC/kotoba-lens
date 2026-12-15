@@ -283,8 +283,10 @@ private fun SettingsPage(id: String, s: Settings) {
             LaunchedEffect(Unit) { quota = service()?.gemini?.quotaSummary() ?: "" }
             TextSetting("Gemini API key", s.apiKey, "Free key from aistudio.google.com/apikey. Keep that project " +
                 "without billing to stay free. Stored only on this phone.", secret = true) { s.apiKey = it }
-            Sub("Free allowance")
-            if (quota.isNotEmpty()) Panel(Modifier.padding(bottom = K.s8)) { Text(quota, style = MaterialTheme.typography.bodySmall) }
+            Sub("Usage today")
+            UsageSection(s)
+            if (quota.isNotEmpty()) Hint(quota.lines().filter { it.startsWith("To last") || it.startsWith("Automatic") }
+                .joinToString("\n"), Modifier.padding(bottom = K.s8))
             SwitchRow("Switch models when one runs out", "On: the most free calls a day. Off: only the first model, " +
                 "so the style stays the same, with fewer calls.", s.modelSwitching) { s.modelSwitching = it }
             SwitchRow("Make the free calls last all day", "Spaces out automatic sentences, keeping 10% spare for " +
@@ -414,3 +416,61 @@ private fun AboutPage(s: Settings) {
 @Composable
 private fun sliderColors() = SliderDefaults.colors(thumbColor = K.Accent, activeTrackColor = K.Accent,
     inactiveTrackColor = K.ElementBg)
+
+
+/**
+ * Settings → AI: how much of the free allowance each model has used today, with a bar per model, how many
+ * calls went out in the last minute, and whether a model is busy for the minute or used up for the day.
+ * Refreshes every few seconds while open.
+ */
+@Composable
+private fun UsageSection(s: Settings) {
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(3000); tick++ } }
+    val g = service()?.gemini
+    if (g == null) { Hint("Shows once the app's service is running."); return }
+    val list = remember(tick) { g.usage() }
+    val total = remember(tick) { g.callsToday() }
+    Panel(Modifier.padding(bottom = K.s8)) {
+        Text("$total AI calls today", style = MaterialTheme.typography.titleSmall)
+        UsageBar(total, s.dailyLimit)
+        Hint("Your own safety limit: ${s.dailyLimit} a day. The free allowance starts again at ${g.resetsAtLocal()} " +
+            "your time (midnight Pacific).", Modifier.padding(top = K.s4))
+        for ((voice, title) in listOf(false to "Sentences, questions and Hi ESP", true to "Gemini's voice")) {
+            val rows = list.filter { it.voice == voice }
+            if (rows.isEmpty()) continue
+            Text(title, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
+            for (u in rows) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = K.s8)) {
+                    Text(u.model, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f))
+                    val (state, color) = when {
+                        u.missing -> "not found" to K.TextMuted
+                        u.usedUp -> "used up today" to K.Red
+                        u.busyMs > 0 -> "busy, free in ${u.busyMs / 1000 + 1} s" to K.Amber
+                        else -> "ready" to K.Green
+                    }
+                    Text(state, style = MaterialTheme.typography.labelSmall, color = color)
+                }
+                UsageBar(if (u.usedUp) u.limit else u.used, u.limit)
+                Text("${u.used} of about ${u.limit} today · ${u.lastMinute} in the last minute" +
+                    (if (!voice && u.noAudio) " · can't take speech" else ""),
+                    style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            }
+        }
+        Hint("Counts are this app's own calls with your key, so they can differ a little from Google's. The " +
+            "limits are the numbers under Advanced (\"Free requests a day per model\"); for the exact ones, see " +
+            "aistudio.google.com → Usage. Each model also has a per-minute limit; \"busy\" means it was reached.",
+            Modifier.padding(top = K.s12))
+    }
+}
+
+@Composable
+private fun UsageBar(used: Int, limit: Int) {
+    val f = if (limit <= 0) 0f else (used.toFloat() / limit).coerceIn(0f, 1f)
+    val color = when { f >= 0.9f -> K.Red; f >= 0.7f -> K.Amber; else -> K.Green }
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(top = K.s4).height(6.dp)
+        .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(K.BorderSubtle)) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(f).height(6.dp).background(color))
+    }
+}
