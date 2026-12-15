@@ -67,10 +67,15 @@ bool wakeRecordingBegin() {
   return true;
 }
 
-// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), and the gain it would apply.
+// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), and the voice engine's gain.
 void voiceFeedRecord(const int16_t *s, int n, float gain) {
   if (!recording || !recFromFeed || recFeedDone) return;
-  for (int i = 0; i < n && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(s[i]);
+  // Sent at the same boosted level the voice engine hears (the raw microphone is very quiet), so Gemini gets
+  // clear speech
+  for (int i = 0; i < n && micLen < MIC_MAX; i++) {
+    int32_t v = (int32_t)(s[i] * gain);
+    micBuf[micLen++] = muLawEncode((int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)));
+  }
   if (vadStep(s, n, gain) || micLen >= MIC_MAX) recFeedDone = true;
 }
 
@@ -99,6 +104,10 @@ void stopRecording() {
       if (micLen > 100) micLen = 100;          // (the app calls it too short, without asking Gemini)
       snprintf(m, sizeof m, "Hi ESP: nothing heard after it (loudest %d)", (int)vadPeak);
     } else snprintf(m, sizeof m, "Hi ESP: speech end not clear (loudest %d); sending 5 s", (int)vadPeak);
+    sendLog(m);
+  } else if (recAuto) {                        // levels, to tune the end-of-speech check if needed
+    char m[96];
+    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d)", micLen / 16000.0f, (int)vadNoise, (int)vadPeak);
     sendLog(m);
   }
   recAuto = false; recFromFeed = false; recFeedDone = false;
