@@ -24,6 +24,27 @@ static uint32_t meanAbsDiff(const uint8_t *a, const uint8_t *b, size_t n) {
   return (uint32_t)(s / n);
 }
 
+// Like meanAbsDiff, but first scales b to a's average brightness, so the camera's exposure or white balance
+// drifting (common in dim light, where it keeps adjusting) doesn't count as a change; something moving or a
+// different view still does. The scale is limited to 4x either way, so a very dark frame isn't blown up into noise.
+static uint32_t meanAbsDiffLevel(const uint8_t *a, const uint8_t *b, size_t n) {
+  if (n == 0) return 0;
+  uint64_t sa = 0, sb = 0;
+  for (size_t i = 0; i < n; i++) { sa += a[i]; sb += b[i]; }
+  if (sb == 0) return meanAbsDiff(a, b, n);
+  uint32_t k = (uint32_t)((sa * 256 + sb / 2) / sb);    // a's brightness / b's, in 1/256ths
+  if (k < 64) k = 64;
+  if (k > 1024) k = 1024;
+  uint64_t s = 0;
+  for (size_t i = 0; i < n; i++) {
+    int32_t bb = (int32_t)((b[i] * k + 128) >> 8);
+    if (bb > 255) bb = 255;
+    int32_t d = (int32_t)a[i] - bb;
+    s += d < 0 ? -d : d;
+  }
+  return (uint32_t)(s / n);
+}
+
 // ---- CRC-32 (the same as java.util.zip.CRC32 in the app) ----------------
 static uint32_t crc32Update(uint32_t crc, const uint8_t *d, size_t n) {
   crc = ~crc;

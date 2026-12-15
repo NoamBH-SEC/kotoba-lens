@@ -38,7 +38,10 @@ void autoCheck() {
   bool away = !secured;
   if (away && !(cfg.sdQueue && sdReady())) return;
   if (paused || !cfg.autoMode || otaActive || recording || vidRun) return;
-  uint32_t every = resting ? cfg.restCheckMin * 60000UL : cfg.checkSec * 1000UL;
+  // A change must show on two checks in a row before it counts (one odd frame, like the camera adjusting its
+  // exposure or a flicker, doesn't). While resting, a first sighting is checked again soon rather than in minutes.
+  static bool changeSeen = false;
+  uint32_t every = (resting && !changeSeen) ? cfg.restCheckMin * 60000UL : cfg.checkSec * 1000UL;
   if (millis() - lastCheckMs < every) return;
   lastCheckMs = millis();
   if (!lastChangeMs) lastChangeMs = millis();
@@ -47,9 +50,11 @@ void autoCheck() {
   if (fb) {
     static uint8_t thumb[THUMB_W * THUMB_H];
     bool ok = makeThumb(fb, thumb);
-    uint32_t diff = (ok && havePrevThumb) ? meanAbsDiff(thumb, prevThumb, sizeof(thumb)) : 255;
+    uint32_t diff = (ok && havePrevThumb) ? meanAbsDiffLevel(thumb, prevThumb, sizeof(thumb)) : 255;
     uint32_t since = (millis() - lastSentMs) / 1000;
-    bool changed = diff >= cfg.threshold;
+    bool over = diff >= cfg.threshold;
+    bool changed = over && (changeSeen || !havePrevThumb);
+    changeSeen = over && !changed;
     if (changed) {
       lastChangeMs = millis();
       if (resting) { resting = false; sendLog("Something changed: looking as usual again"); if (secured) sendStatus(); }
