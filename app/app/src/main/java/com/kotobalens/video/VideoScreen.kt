@@ -173,21 +173,23 @@ fun VideoScreen(onBack: () -> Unit) {
         }
 
         // ---- Voice
-        Title("Voice commands")
-        val phrases = "\"Kotoba start recording\": start video\n\"Kotoba stop recording\": stop video\n" +
-            "\"Kotoba start capturing Japanese\": resume capturing (photos on the card without the phone)\n" +
-            "\"Kotoba stop capturing Japanese\": pause capturing"
-        SwitchRow("Listen for voice commands", when {
-            !s.voiceCommands -> "The clip hears these itself, no phone or internet needed (uses more battery):\n$phrases"
+        Title("Hi ESP (hands-free)")
+        val phrases = "Say \"Hi ESP\", wait for the short rising beep, then a question or a command:\n" +
+            "\"start recording\" / \"stop recording\": video\n\"pause\" / \"resume\": capturing\n" +
+            "\"look now\": a new photo and sentence\n\"say that again\": repeat\n" +
+            "Anything else is a question, answered through Where it plays. It stops listening when you stop speaking."
+        SwitchRow("Listen for \"Hi ESP\"", when {
+            !s.voiceCommands -> "The clip listens for the wake word itself; the phone (with internet) understands " +
+                "what you say after it. Uses more battery.\n$phrases"
             voice == 1 -> phrases
-            voice == 2 -> "The clip needs the speech model: install it below."
+            voice == 2 -> "The clip needs the \"Hi ESP\" model: install it below (it replaces the old voice command model)."
             voice == 5 -> "The speech model on the clip is incomplete: install it again below."
             voice == 3 -> "Not enough memory on the clip right now; trying again shortly."
             voice == 4 -> "Held back: the clip restarted while listening. Turn this off and on to try again (the activity log says why)."
             !ready -> "Starts when the clip connects."
             else -> "Starting…"
         }, s.voiceCommands, enabled = true) { s.voiceCommands = it; service()?.pushClipConfig() }
-        // The speech model goes onto the clip over Wi-Fi (about 2.8 MB, under a minute)
+        // The "Hi ESP" model goes onto the clip over Wi-Fi (about 0.3 MB)
         // Only when the model is missing or incomplete (not after any restart: that isn't the model's fault)
         val modelMsg by AppState.speechModelMsg.collectAsState()
         val modelBusy by AppState.speechModelBusy.collectAsState()
@@ -204,7 +206,7 @@ fun VideoScreen(onBack: () -> Unit) {
                 modelMsg.isNotEmpty() -> modelMsg
                 !canModel -> "Update the clip first (Clip tab → Updates): its firmware can't take the model over Wi-Fi."
                 !ClipVideos.ready() -> "Needs the clip on Wi-Fi (Clip Wi-Fi above)."
-                else -> "About 2.8 MB over Wi-Fi; the clip restarts when it's done."
+                else -> "About 0.3 MB over Wi-Fi; the clip restarts when it's done."
             }, Modifier.padding(top = K.s4))
         }
 

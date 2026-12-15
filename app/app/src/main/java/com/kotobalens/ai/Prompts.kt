@@ -160,6 +160,18 @@ object Prompts {
     }
 
     /** Assistant mode, voice: the wearer pressed three times and spoke. */
+    /** Spoken commands, the same in both modes (said after "Hi ESP", or with Talk). */
+    private const val COMMANDS =
+        "- \"video_start\": they ask to start recording a video (\"start recording\", \"record a video\").\n" +
+        "- \"video_stop\": they ask to stop recording the video (\"stop recording\").\n" +
+        "- \"pause\": they ask to pause or stop capturing, or to stop taking photos for now (\"pause\", " +
+        "\"stop capturing\", \"privacy\").\n" +
+        "- \"resume\": they ask to resume or start capturing, or to take photos again (\"resume\", " +
+        "\"start capturing\").\n" +
+        "- \"look\": they ask you to look now or take a picture now (\"look now\", \"take a photo\"). Not for " +
+        "questions about what they see: those are other intents.\n" +
+        "Use these five only for a clear request to do that thing; for them, \"say\" can be \"\".\n"
+
     fun assistantVoice(s: Settings, recent: List<Entry>, memories: List<Memory>, hasPhoto: Boolean): Pair<String, String> {
         val jobs = StringBuilder()
         jobs.append("- \"question\": they ask something. Answer briefly and helpfully")
@@ -172,6 +184,7 @@ object Prompts {
             "date and place if they said them.\n")
         jobs.append("- \"translate\": they want something translated, to or from any language. Give the " +
             "translation, and how to say it if they ask.\n")
+        jobs.append(COMMANDS)
         val sys = GLASSES + "You get a short voice recording of the wearer speaking" +
             (if (hasPhoto) ", and a photo of what they see" else "") + ".\n" +
             "First write down exactly what they said in \"heard\", in the language they spoke. Then decide which " +
@@ -234,6 +247,7 @@ object Prompts {
             "\"$quizQuestion\" (correct answer: $quizAnswer). Say if they were right (accept any natural correct " +
             "answer), and give the answer in \"say_ja\".\n")
         jobs.append("- \"translate\": they want something translated. Translate it.\n")
+        jobs.append(COMMANDS)
 
         val mem = if (s.summaries && memories.isNotEmpty())
             "Things you were asked to remember:\n" + memories.takeLast(40).joinToString("\n") { "- " + it.text } + "\n\n"

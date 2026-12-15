@@ -1,5 +1,5 @@
 # Two firmware slots so wireless updates can fall back to the old version, and the
-# voice command model (Espressif MultiNet 7 English, about 2.7 MB) for Voice.ino.
+# speech model for Voice.ino (Espressif WakeNet 9 "Hi ESP", about 0.3 MB; was MultiNet 7, 2.7 MB).
 # Changing this layout needs the one-time USB install of firmware-full.bin.
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x9000,   0x5000,

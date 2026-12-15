@@ -31,6 +31,8 @@ class Pipeline(
     private val speech: Speech,
     private val ble: () -> BleClient?,
     private val ankiProgress: com.kotobalens.anki.AnkiProgress,
+    /** Carries out a spoken command ("Hi ESP, start recording"): video_start, video_stop, pause, resume, look. */
+    private val onCommand: (String) -> Unit = {},
 ) {
     private val s = Settings.get(ctx)
     private val busy = Mutex()
@@ -265,21 +267,39 @@ class Pipeline(
     }
 
     // ------------------------------------------------------------ voice
-    suspend fun onVoice(data: ByteArray, rate: Int, codec: Int) {
+    /** [wake]: said after "Hi ESP" (always a command or a question, never a conversation-practice turn). */
+    suspend fun onVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean = false) {
         if (data.size < rate / 4) { AppState.log("Recording too short"); return }
         busy.withLock {
-            try { handleVoice(data, rate, codec) } finally { status("") }
+            try { handleVoice(data, rate, codec, wake) } finally { status("") }
         }
     }
 
-    private suspend fun handleVoice(data: ByteArray, rate: Int, codec: Int) {
+    /** A spoken command: carried out at once, confirmed with the clip's beep and shown in the Talk box. */
+    private suspend fun command(intent: String, heard: String): Boolean {
+        val (done, beepKind) = when (intent) {
+            "video_start" -> "Started recording video" to 5
+            "video_stop" -> "Stopped recording video" to 6
+            "pause" -> "Capturing paused" to Protocol.BEEP_PAUSED
+            "resume" -> "Capturing on" to Protocol.BEEP_READY
+            "look" -> "Looking now" to 0
+            else -> return false
+        }
+        AppState.log("Voice command: $intent")
+        onCommand(intent)
+        if (beepKind != 0) beep(beepKind)
+        AppState.talkAdd(heard, done)
+        return true
+    }
+
+    private suspend fun handleVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean) {
         status("Listening…")
         AppState.talkStepTo("understanding")
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
         if (assistantMode) { assistantVoice(wav, photoFresh); return }
-        if (s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
+        if (!wake && s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
         val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
@@ -296,6 +316,7 @@ class Pipeline(
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
+        if (command(intent, heard)) return
 
         if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly(); return }
 
@@ -343,6 +364,7 @@ class Pipeline(
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
+        if (command(intent, heard)) return
         if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat(); return }
         val remember = o.optString("remember").trim()
         if (s.summaries && remember.isNotEmpty()) {

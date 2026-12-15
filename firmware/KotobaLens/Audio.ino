@@ -22,6 +22,61 @@ void micRelease() {
   if (micUsers > 0 && --micUsers == 0) mic.end();
 }
 
+// ---- "Hi ESP" recordings: they stop by themselves when you stop speaking (no button). During a video the
+// microphone belongs to the video, so the question is taken from the video's sound (via the voice task).
+static bool recAuto = false;                 // stops at the end of speech
+volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord (video running), not recordStep
+volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
+static uint32_t vadNoise = 0, vadLastLoud = 0;
+static int vadLoudBlocks = 0;
+static bool vadHeard = false;
+
+static void vadReset() { vadNoise = 0; vadLastLoud = millis(); vadLoudBlocks = 0; vadHeard = false; }
+
+// True when an automatic recording should end: about 1.2 s quiet after speech, nothing said within 5 s,
+// or 10 s in all. "Loud" is measured against the room's own background level, learned as it goes.
+static bool vadStep(const int16_t *s, int n) {
+  if (n <= 0) return false;
+  int64_t sum = 0;
+  for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
+  uint32_t rms = (uint32_t)sqrtf((float)sum / n);
+  if (vadNoise == 0) vadNoise = rms < 20 ? 20 : rms;
+  bool loud = rms > vadNoise * 3 && rms > 120;
+  if (!loud) vadNoise = rms < vadNoise ? (vadNoise * 7 + rms) / 8 : vadNoise + 1;   // follows quiet down fast, up slowly
+  uint32_t now = millis();
+  if (loud) { vadLastLoud = now; if (++vadLoudBlocks >= 3) vadHeard = true; }
+  uint32_t el = now - recordStart;
+  if (el > 10000) return true;
+  if (!vadHeard) return el > 5000;
+  return now - vadLastLoud > 1200;
+}
+
+// Called by the voice task with the video's sound while an automatic recording runs during a video.
+void voiceFeedRecord(const int16_t *s, int n) {
+  if (!recording || !recFromFeed || recFeedDone) return;
+  for (int i = 0; i < n && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(s[i]);
+  if (vadStep(s, n) || micLen >= MIC_MAX) recFeedDone = true;
+}
+
+// "Hi ESP": record the question that follows, ending when you stop speaking.
+void startWakeRecording() {
+  if (!micOk || !micBuf || recording) return;
+  vadReset();
+  if (vidRec) {                                // the video owns the microphone: take its sound instead
+    micLen = 0;
+    recordStart = millis();
+    recordMaxMs = 10500;
+    recordPurpose = 2;
+    recAuto = true; recFromFeed = true; recFeedDone = false;
+    recording = true;
+    led(true);
+    return;
+  }
+  recAuto = true;
+  startRecording(10500, 2);
+  if (!recording) recAuto = false;
+}
+
 void startRecording(uint16_t maxMs, uint8_t purpose) {
   if (!micOk || !micBuf || recording) return;
   if (vidRec) { sendLog("The microphone is recording video sound: stop the video to talk"); beepKind(3); return; }
@@ -40,7 +95,12 @@ void stopRecording() {
   if (!recording) return;
   recording = false;
   led(false);
-  micRelease();                                // the microphone is off unless someone needs it
+  if (!recFromFeed) micRelease();              // the microphone is off unless someone needs it
+  if (recAuto && !vadHeard) {                  // nothing was said after "Hi ESP": send next to nothing
+    if (micLen > 100) micLen = 100;            // (the app calls it too short, without asking Gemini)
+    sendLog("Hi ESP: no question heard after it");
+  }
+  recAuto = false; recFromFeed = false; recFeedDone = false;
   sendEvent(EV_TALK_END, recordPurpose);
   uint8_t extra[4];
   put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = recordPurpose;
@@ -50,9 +110,10 @@ void stopRecording() {
 
 void recordStep() {
   static int16_t buf[512];
+  if (recFromFeed) { if (recFeedDone || millis() - recordStart >= recordMaxMs + 1000) stopRecording(); return; }
   size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
   for (size_t i = 0; i < got && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(buf[i]);
-  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs) stopRecording();
+  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs || (recAuto && vadStep(buf, (int)got))) stopRecording();
 }
 
 // ---------------------------------------------------------------------
@@ -64,8 +125,14 @@ void setSpkRate(uint32_t rate) {
   i2sRate = rate;
 }
 
+// While the clip's speaker plays (and a moment after), "Hi ESP" isn't listened for, so the clip can't wake itself.
+volatile bool spkBusy = false;
+volatile uint32_t spkQuietUntil = 0;
+static void spkDone() { spkQuietUntil = millis() + 600; spkBusy = false; }
+
 void playBuffer() {
   if (!spkOk || !spkBuf || spkLen == 0) return;
+  spkBusy = true;
   setSpkRate(spkRate);
   const int vol = (int)(cfg.volume * 256);
   int16_t out[512];
@@ -83,10 +150,12 @@ void playBuffer() {
   }
   memset(out, 0, sizeof(out));
   for (int k = 0; k < 4; k++) spk.write((const uint8_t *)out, sizeof(out));
+  spkDone();
 }
 
 void beep(int hz, int ms) {
   if (!spkOk) return;
+  spkBusy = true;
   setSpkRate(16000);
   const int vol = (int)(cfg.volume * 6000);
   int16_t out[320];
@@ -100,6 +169,7 @@ void beep(int hz, int ms) {
     }
     spk.write((const uint8_t *)out, n * 2);
   }
+  spkDone();
 }
 
 void beepKind(uint8_t kind) {
@@ -112,6 +182,7 @@ void beepKind(uint8_t kind) {
     case 6: beep(990, 70); delay(40); beep(660, 70); delay(40); beep(440, 120); break;  // video stopped
     case 7: beep(523, 70); delay(30); beep(659, 70); delay(30); beep(784, 70); delay(30); beep(1047, 140); break;   // voice, phone away: photos on
     case 8: beep(1047, 70); delay(30); beep(784, 70); delay(30); beep(659, 70); delay(30); beep(523, 140); break;   // voice, phone away: photos paused
+    case 9: beep(880, 60); delay(20); beep(1319, 90); break;     // "Hi ESP" heard: listening for your question
     default: beep(880, 60); break;
   }
 }

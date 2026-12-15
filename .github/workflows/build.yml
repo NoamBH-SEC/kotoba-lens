@@ -54,10 +54,10 @@ jobs:
           cp $B/KotobaLens.ino.elf out/firmware.elf                # symbols, to read crash reports
           (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)
 
-      # Voice commands: Espressif's MultiNet 7 English model goes into the "model" flash partition
+      # "Hi ESP": Espressif's WakeNet 9 wake word model goes into the "model" flash partition
       # (partitions.csv, at 0x4D0000) of the full install image. The model version matches the
       # speech library inside the ESP32 board support.
-      - name: Add the voice command model to the full install image
+      - name: Add the Hi ESP wake word model to the full install image
         run: |
           S=$(ls -d ~/.arduino15/packages/esp32/tools/esp32s3-libs/*/ | head -1)
           V=$(grep -i "esp-sr" "$S/versions.txt" | head -1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40}" | head -1 || true)
@@ -68,11 +68,10 @@ jobs:
           # A different board support version must be matched here on purpose, not by guessing.
           [ "$V" = "2.6.2" ] || { echo "esp-sr in the board support is '$V', not 2.6.2: update the pinned commit"; exit 1; }
           git checkout -q 376985dc51ba8f801f524df898f760f5a315ddb3
-          git sparse-checkout set --no-cone '/model/multinet_model/mn7_en/' '/model/multinet_model/fst/' '/model/pack_model.py'
-          # MultiNet 7 needs the "fst" part too (its word list and phrase builder), as Espressif's movemodel.py adds
-          mkdir -p /tmp/srm/mn7_en /tmp/srm/fst
-          cp model/multinet_model/mn7_en/* /tmp/srm/mn7_en/
-          cp model/multinet_model/fst/* /tmp/srm/fst/
+          git sparse-checkout set --no-cone '/model/wakenet_model/wn9_hiesp/' '/model/pack_model.py'
+          # "Hi ESP" (WakeNet 9, trained on real recordings): the only model; about 0.3 MB
+          mkdir -p /tmp/srm/wn9_hiesp
+          cp model/wakenet_model/wn9_hiesp/* /tmp/srm/wn9_hiesp/
           python3 model/pack_model.py -m /tmp/srm -o srmodels.bin
           cd -
           M=/tmp/srm/srmodels.bin

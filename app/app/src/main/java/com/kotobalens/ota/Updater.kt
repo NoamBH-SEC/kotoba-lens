@@ -219,7 +219,7 @@ class Updater(private val ctx: Context) {
                 }.use { resp ->
                     progress("The clip is checking it…")
                     val text = resp.body.readBytes().toString(Charsets.UTF_8).trim()
-                    if (resp.code == 200) "Installed. The clip restarts to use it; voice commands start when it reconnects."
+                    if (resp.code == 200) "Installed. The clip restarts to use it; it listens for \"Hi ESP\" when it reconnects."
                     else "The clip said: $text"
                 }
             }.getOrElse { "Sending failed: ${it.message}" }

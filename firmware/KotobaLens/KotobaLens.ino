@@ -15,10 +15,8 @@
 //
 //    4 presses  = start / stop recording video to the microSD card
 //
-//  Voice commands (switched on in the app): "Kotoba start recording" /
-//  "Kotoba stop recording" and "Kotoba start capturing Japanese" /
-//  "Kotoba stop capturing Japanese".
-//  Recognised on the clip itself (Voice.ino).
+//  "Hi ESP" (switched on in the app): the wake word is recognised on the clip
+//  (Voice.ino); what you say after it is recorded and the phone understands it.
 //
 //  Wi-Fi photo mode (optional): at home, photos go over your Wi-Fi in full
 //  size; the phone switches it on and off. Bluetooth is still used for the rest.
@@ -67,6 +65,8 @@
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
+#include "esp_wn_iface.h"
+#include "esp_wn_models.h"
 #include "model_path.h"
 
 #ifndef FW_VERSION
@@ -111,7 +111,8 @@ QueueHandle_t rxQueue;
 ClipConfig cfg;
 bool paused = false;
 uint8_t pauseAway = 0;         // a pause or resume made on the clip while the phone was away, for the app when it's
-                               // back: 0 none, 1 paused, 2 resumed, 3 resumed by "Kotoba start capturing Japanese"
+                               // back: 0 none, 1 paused, 2 resumed, 3 resumed and capturing in Japanese mode (from 2.0.100
+                               // firmware; no longer set since "Hi ESP")
 uint8_t photoId = 0, micId = 0;
 uint32_t lastCheckMs = 0, lastSentMs = 0;
 uint32_t lastChangeMs = 0;     // the last time the scene changed

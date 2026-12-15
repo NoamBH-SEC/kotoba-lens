@@ -279,7 +279,7 @@ private fun TalkBox() {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
     if (turns.isEmpty() && step.isEmpty()) return
-    if (step != "recording" && step != "understanding" && now - AppState.talkAt > AppState.TALK_KEEP_MS) {
+    if (step != "recording" && step != "wake" && step != "understanding" && now - AppState.talkAt > AppState.TALK_KEEP_MS) {
         LaunchedEffect(AppState.talkAt) { AppState.talkClear() }
         return
     }
@@ -298,11 +298,12 @@ private fun TalkBox() {
         val line = when (step) {
             "" -> ""
             "recording" -> "Recording on the clip… speak now, then tap Stop (it stops by itself after 8 seconds)."
+            "wake" -> "Listening… ask your question or say a command; it stops when you stop speaking."
             "understanding" -> "Understanding what you said…"
             else -> step
         }
         if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall,
-            color = if (step == "recording" || step == "understanding") K.AccentText else K.Red,
+            color = if (step == "recording" || step == "wake" || step == "understanding") K.AccentText else K.Red,
             modifier = Modifier.padding(top = if (turns.isEmpty()) 0.dp else K.s8))
     }
 }

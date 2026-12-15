@@ -105,7 +105,7 @@ class NarratorService : Service(), BleClient.Listener {
         offline = OfflineAi()
         speech = Speech(this, gemini) { ble }
         ankiProgress = com.kotobalens.anki.AnkiProgress(this)
-        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress)
+        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress) { voiceCommand(it) }
         anki = AnkiExport(this, store, speech)
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -320,6 +320,17 @@ class NarratorService : Service(), BleClient.Listener {
 
     // Buttons on the Home screen
     fun captureNow() = scope.launch { ble?.command(Protocol.CMD_CAPTURE) }
+
+    /** "Hi ESP, …" (or Talk): a spoken command the phone understood. */
+    private fun voiceCommand(intent: String) {
+        when (intent) {
+            "video_start" -> videoCommand(Protocol.VIDEO_START)
+            "video_stop" -> videoCommand(Protocol.VIDEO_STOP)
+            "pause" -> if (AppState.capturing.value && !AppState.paused.value) setPaused(true)
+            "resume" -> setCapturing(true)              // starts capturing if it was off, and un-pauses
+            "look" -> captureNow()
+        }
+    }
     /** "Check microSD card now" on the Clip tab. The answer comes back in the clip's status. */
     fun checkSdCard() = scope.launch { ble?.command(Protocol.CMD_SD_CHECK) }
     /** Start or stop recording video on the clip's card, or make a new password for its video page. */
@@ -422,15 +433,27 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int) {
         AppState.log("Recording ${data.size * 1000L / rate} ms")
         talkWatch?.cancel()
-        if (data.size < rate / 4) AppState.talkStepTo("The recording was too short. Tap Talk and speak, then tap Stop.")
+        val wake = purpose == 2
+        if (data.size < rate / 4) AppState.talkStepTo(if (wake) "Didn't hear anything after \"Hi ESP\". Say it again, then your question."
+            else "The recording was too short. Tap Talk and speak, then tap Stop.")
         else AppState.talkStepTo("understanding")
-        work { pipeline.onVoice(data, rate, codec) }
+        work { pipeline.onVoice(data, rate, codec, wake) }
     }
 
     override fun onEvent(ev: Int, arg: Int) {
         when (ev) {
             Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
-            Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)"; AppState.talkStepTo("recording") }
+            Protocol.EV_TALK_START -> {
+                speech.stop()
+                AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
+                AppState.talkStepTo(if (arg == 2) "wake" else "recording")
+                talkWatch?.cancel()
+                talkWatch = scope.launch {
+                    delay(16_000)
+                    if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording")
+                        AppState.talkStepTo("The clip didn't send a recording. Try again.")
+                }
+            }
             Protocol.EV_PAUSE -> {
                 // Resuming on the clip (hold 2 s, or a voice resume made while the phone was away) while not
                 // capturing starts capturing

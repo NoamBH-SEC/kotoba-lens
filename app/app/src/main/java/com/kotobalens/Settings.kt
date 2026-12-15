@@ -182,7 +182,7 @@ class Settings private constructor(ctx: Context) {
         set(v) = edit { putStringSet("videoDownloaded", v.toSet()) }
     /** Live view: scale the picture up to fill the screen (off: shown at its own size, pixel for pixel). */
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
-    /** The clip listens for "Kotoba start recording" / "Kotoba stop recording" (recognised on the clip itself). */
+    /** The clip listens for the "Hi ESP" wake word (recognised on the clip itself). */
     var voiceCommands: Boolean get() = b("voiceCommands", false); set(v) = edit { putBoolean("voiceCommands", v) }
     /** Let the clip join Wi-Fi at all (video list, downloads, live view, Wi-Fi photos). */
     var clipWifi: Boolean get() = b("clipWifi", true); set(v) = edit { putBoolean("clipWifi", v) }
