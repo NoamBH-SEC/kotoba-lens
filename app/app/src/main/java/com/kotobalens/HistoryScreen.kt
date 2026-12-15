@@ -1,0 +1,348 @@
+package com.kotobalens
+
+import android.Manifest
+import android.graphics.BitmapFactory
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.kotobalens.AppState.Conn
+import com.kotobalens.ui.*
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import com.kotobalens.anki.AnkiExport
+import com.kotobalens.audio.Say
+import com.kotobalens.data.Card as FlashCard
+import com.kotobalens.data.Entry
+import com.kotobalens.data.Store
+import com.kotobalens.features.Pipeline
+import com.kotobalens.ota.Updater
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// ====================================================================== History, summaries and memories
+@Composable
+fun HistoryScreen() {
+    var view by Nav.historyView
+    if (view == "photos") {
+        androidx.activity.compose.BackHandler { view = "days" }
+        StorageScreen(onBack = { view = "days" }); return
+    }
+    val ctx = LocalContext.current
+    val s = Settings.get(ctx)
+    s.changes.collectAsState().value
+    val store = remember { Store(ctx) }
+    // Read from storage in the background, so a long history never holds up the screen
+    var days by remember { mutableStateOf(emptyList<String>()) }
+    var daysLoaded by remember { mutableStateOf(false) }
+    var day by remember { mutableStateOf(store.today()) }   // journal and summary
+    LaunchedEffect(Unit) {
+        days = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.days() }
+        days.firstOrNull()?.let { day = it }
+        daysLoaded = true
+    }
+    val range = rememberRangeState("1d")                                            // sentences
+    val allKinds = HistoryKinds.TALK + HistoryKinds.SENTENCES
+    var entries by remember { mutableStateOf(emptyList<Entry>()) }
+    var summary by remember { mutableStateOf(store.summary(day)) }
+    var memories by remember { mutableStateOf(store.memories()) }
+    var newMemory by remember { mutableStateOf("") }
+    var part by remember { mutableStateOf("said") }       // said, journal, summary, memories
+    val last by AppState.last.collectAsState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(day, last) { summary = store.summary(day) }
+    // A new sentence moves "the last hour" forward to now, so it shows up
+    LaunchedEffect(last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
+    LaunchedEffect(range.from, range.to, last) {
+        entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(range.from, range.to, allKinds) }
+    }
+
+    // One lazy list: only the rows on screen are built and their photos loaded, however long the range
+    val sorted = remember(entries) { entries.sortedByDescending { it.time } }
+    androidx.compose.foundation.lazy.LazyColumn(state = Nav.historyList) {
+      item {
+        ScreenHeader("History") {
+            TextButton(onClick = { view = "photos" }) {
+                Text("Photos and storage")
+                Icon(KIcons.ChevronRight, null, Modifier.size(16.dp))
+            }
+        }
+        if (daysLoaded && days.isEmpty()) {
+            EmptyState("Nothing saved yet", "Everything the clip says is kept here by day, with its photo. Start the " +
+                "app on the Home tab and press the clip's button.")
+            return@item
+        }
+        // Sibling views of the same day: what it said (the main one), the journal, and (if on) summary and memories
+        val parts = buildList {
+            add("said" to if (s.mode == "assistant") "What it said" else "Sentences")
+            if (s.mode != "assistant") add("journal" to "Journal")
+            if (s.summaries) { add("summary" to "Summary"); add("memories" to "Memories") }
+        }
+        if (parts.none { it.first == part }) part = "said"
+        Choice("", parts, part) { part = it }
+        // Sentences: any time range. Journal and summary are daily, so they pick a day.
+        when (part) {
+            "said" -> TimeRangePicker(range, "Which time")
+            "journal", "summary" -> DayPicker(day) { day = it }
+        }
+
+        when (part) {
+            "journal" -> JournalSection(day, store)
+            "summary" -> {
+                Title("Summary of $day")
+                if (summary.isNotEmpty() && summary != "Working…") Text(summary)
+                else if (summary.isEmpty()) Hint("No summary yet for this day.")
+                OutlinedButton(onClick = {
+                    val svc = service() ?: return@OutlinedButton
+                    summary = "Working…"
+                    scope.launch { summary = svc.pipeline.summarise(day) }
+                }, loading = summary == "Working…", modifier = Modifier.padding(top = K.s8)) {
+                    Text(if (summary.isEmpty() || summary == "Working…") "Summarise this day" else "Summarise again")
+                }
+            }
+            "memories" -> {
+                Title("Memories")
+                Hint("Things you asked it to remember (press the clip 3 times and say \"remember that…\"). " +
+                    "Assistant mode uses them.")
+                if (memories.isEmpty()) Hint("None yet.", Modifier.padding(top = K.s8))
+                for (m in memories.reversed()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { store.deleteMemory(m.time); memories = store.memories() }) { Text("Delete") }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
+                    OutlinedTextField(newMemory, { newMemory = it }, label = { Text("Add a memory") }, colors = fieldColors(),
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (newMemory.isNotBlank()) { store.addMemory(newMemory.trim()); newMemory = ""; memories = store.memories() }
+                    }) { Text("Add") }
+                }
+            }
+            else -> {
+                Title("What it said (${entries.size})")
+                if (entries.isEmpty()) Hint("Nothing said in ${range.label}.")
+            }
+        }
+      }
+      if (days.isNotEmpty() && part == "said") {
+        val multiDay = range.to - range.from > 86_400_000L || range.isAll
+        items(sorted.size, key = { sorted[it].time }) { i ->
+            val e = sorted[i]
+            // A date line whenever the day changes, since a range can cover several days
+            val d = store.dayOf(e.time)
+            if (multiDay && (i == 0 || store.dayOf(sorted[i - 1].time) != d)) {
+                Text(java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")),
+                    style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+                    modifier = Modifier.padding(top = K.s16, bottom = K.s4))
+            }
+            HistoryRow(e)
+        }
+      }
+      item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+
+/** One word from a sentence's breakdown. */
+class Word(val w: String, val r: String, val m: String, val d: String)
+
+fun parseWords(json: String): List<Word> = runCatching {
+    val a = org.json.JSONArray(json)
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        Word(o.optString("w"), o.optString("r"), o.optString("m"), o.optString("d"))
+    }.filter { it.w.isNotBlank() }
+}.getOrDefault(emptyList())
+
+@Composable
+fun HistoryRow(e: Entry) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<Word?>(null) }
+    val words = remember(e.words) { parseWords(e.words) }
+    var bigPhoto by remember { mutableStateOf(false) }
+    if (bigPhoto) PhotoViewer(File(ctx.filesDir, "photos/" + e.photo)) { bigPhoto = false }
+    // The photo the sentence was about (Settings → Save photos), shown small
+    val thumb = com.kotobalens.ui.rememberThumb(if (e.photo.isBlank()) null else File(ctx.filesDir, "photos/" + e.photo)).value
+    Column(Modifier.fillMaxWidth().padding(top = K.s8)) {
+        Row(verticalAlignment = Alignment.Top) {
+            if (thumb != null) {
+                Image(bitmap = thumb, contentDescription = "Photo (tap to see it bigger)", contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.width(88.dp).height(66.dp).clip(K.control).border(1.dp, K.BorderSubtle, K.control)
+                        .clickable(onClickLabel = "See the photo bigger") { bigPhoto = true })
+                Spacer(Modifier.width(K.s12))
+            }
+            Column(Modifier.weight(1f)) {
+                if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 18.sp,
+                    modifier = androidx.compose.ui.Modifier.clickable { open = !open })
+                if (e.reading.isNotEmpty() && e.reading != e.ja) Hint(e.reading)
+                if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodySmall)
+                if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodySmall, color = K.AccentText)
+                if (e.heard.isNotEmpty()) Hint("You said: " + e.heard)
+                val playingNow by (service()?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+                if (playingNow == "history:" + e.time) Text("Playing…", style = MaterialTheme.typography.labelSmall,
+                    color = K.AccentText, modifier = Modifier.padding(top = 2.dp))
+                else Text(timeFmt.format(Date(e.time)) + "  ·  " + e.kind + if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
+                    style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
+                if (open && words.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (w in words) {
+                            val on = picked == w
+                            Box(Modifier.clip(K.control).background(if (on) K.AccentSubtle else K.Panel)
+                                .border(1.dp, if (on) K.AccentBorder else K.BorderSubtle, K.control)
+                                .clickable { picked = if (on) null else w }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(w.w, fontSize = 16.sp, color = if (on) K.AccentText else K.Text)
+                            }
+                        }
+                    }
+                    picked?.let { w ->
+                        Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
+                            fontWeight = FontWeight.Bold)
+                        if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
+                        TextButton(onClick = {
+                            val word = w.d.ifBlank { w.w }
+                            val furi = if (w.r.isNotBlank() && w.r != word) "$word[${w.r}]" else word
+                            val added = Store(ctx).addCard(com.kotobalens.data.Card(System.currentTimeMillis(), word,
+                                furi, w.r, w.m, e.ja, e.ja, e.en, e.photo))
+                            android.widget.Toast.makeText(ctx, if (added) "Added to flashcards" else "Already in your flashcards",
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text("Add as a flashcard") }
+                    }
+                }
+            }
+            if (e.ja.isNotEmpty() || e.en.isNotEmpty()) {
+                // Play / stop. The id ties the button to this sentence, so only its icon changes.
+                val id = "history:" + e.time
+                val svc = service()
+                val playingId by (svc?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+                val preparing by (svc?.speech?.preparing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+                val mine = playingId == id
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    if (mine && preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp),
+                        strokeWidth = 2.dp, color = K.AccentText)
+                    else IconAction(if (mine) KIcons.Pause else KIcons.Play, if (mine) "Stop" else "Play", {
+                        val s2 = service() ?: return@IconAction
+                        if (!mine && s2.speech.volumeOff()) android.widget.Toast.makeText(ctx,
+                            "Your media volume is off", android.widget.Toast.LENGTH_SHORT).show()
+                        s2.speech.toggle(s2.scope, id, if (e.ja.isNotEmpty()) listOf(Say(e.ja, false)) else listOf(Say(e.en, true)))
+                    })
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(top = K.s8), color = K.BorderSubtle)
+    }
+}
+
+/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. */
+@Composable
+fun JournalSection(day: String, store: Store) {
+    val scope = rememberCoroutineScope()
+    var entry by remember(day) { mutableStateOf(store.journal(day)) }
+    var text by remember(day) { mutableStateOf(entry?.optString("ja") ?: "") }
+    var msg by remember(day) { mutableStateOf("") }
+    Title("Journal")
+    val e = entry
+    if (e == null) Hint("A short diary entry about this day, in Japanese at your level, written from what the " +
+        "clip saw. You can rewrite it in your own words and have it checked.")
+    else {
+        OutlinedTextField(text, { text = it }, label = { Text("Your diary (edit it in your own words)") }, colors = fieldColors(),
+            modifier = Modifier.fillMaxWidth())
+        if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
+        if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
+        e.optJSONArray("notes")?.let { notes ->
+            for (i in 0 until notes.length()) Row(Modifier.padding(top = K.s4), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(KIcons.Edit, null, Modifier.size(14.dp).padding(top = 2.dp), tint = K.AccentText)
+                Text(notes.optString(i), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@Button }
+            msg = "Writing…"
+            scope.launch {
+                val (o, err) = svc.pipeline.writeJournal(day)
+                if (o != null) { entry = o; text = o.optString("ja"); msg = "" } else msg = err
+            }
+        }, loading = msg == "Writing…") { Text(if (e == null) "Write this day's journal" else "Write again") }
+        if (e != null) OutlinedButton(onClick = {
+            val svc = service() ?: return@OutlinedButton
+            msg = "Checking…"
+            scope.launch {
+                val (o, err) = svc.pipeline.checkJournal(day, text)
+                if (o != null) { entry = o; text = o.optString("ja"); msg = "Checked: corrections are listed above." } else msg = err
+            }
+        }) { Text("Check my changes") }
+        if (e != null) IconAction(KIcons.Play, "Read the diary aloud", {
+            service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
+        })
+    }
+    if (msg.isNotEmpty()) Hint(msg)
+}
