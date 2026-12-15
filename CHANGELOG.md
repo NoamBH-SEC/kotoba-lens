@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.92
 
 - **Code reorganised, no change in behaviour.** The clip's firmware is now one file per job (Bluetooth, commands, button, camera, capture, card, Wi-Fi, audio, updates, power, diagnostics, video, voice) instead of one 1,600-line file, and the app's main file is split into one file per screen. Checked line by line: the same code, only moved.
 - The clip's limits (settings text, status text, log lines, timeouts) now have names in config.h, and the clip logs a warning if the settings text is ever cut off or the status no longer fits one Bluetooth packet.
