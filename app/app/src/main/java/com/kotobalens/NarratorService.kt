@@ -408,7 +408,8 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> { speech.stop(); AppState.busy.value = "Recording… (press once to stop)" }
             Protocol.EV_PAUSE -> {
-                // Resuming on the clip (hold 2 s) while not capturing starts capturing
+                // Resuming on the clip (hold 2 s, or a voice resume made while the phone was away) while not
+                // capturing starts capturing
                 if (arg == 0 && !AppState.capturing.value) { setCapturing(true); return }
                 if (arg == 1 && !AppState.capturing.value) return
                 val changed = AppState.paused.value != (arg == 1)
@@ -423,9 +424,10 @@ class NarratorService : Service(), BleClient.Listener {
                 setCapturing(true)
                 AppState.log("Voice: start capturing (Japanese)")
             } else {
-                // "Kotoba stop capturing Japanese": the same as Home → Stop capturing
-                setCapturing(false)
-                AppState.log("Voice: stop capturing")
+                // "Kotoba stop capturing Japanese" (clip firmware 2.0.98): a pause, like Home → Pause.
+                // Later firmware pauses on the clip and sends EV_PAUSE instead.
+                if (AppState.capturing.value && !AppState.paused.value) setPaused(true)
+                AppState.log("Voice: pause capturing")
             }
             Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
             Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")

@@ -2,9 +2,10 @@
 //  Voice commands, on the clip itself (no phone, no internet)
 //
 //  Say "Kotoba start recording" and "Kotoba stop recording" (video), and
-//  "Kotoba start capturing Japanese" / "Kotoba stop capturing Japanese" (the
-//  app's Start capturing, in Japanese mode, and Stop capturing; both need the
-//  phone connected). Only
+//  "Kotoba start capturing Japanese" / "Kotoba stop capturing Japanese":
+//  with the phone, resume (or start) capturing in Japanese mode, and pause it;
+//  without it, resume and pause the clip's own photos on the microSD card,
+//  with their own sound, and the app follows when it's back. Only
 //  these phrases: the name in front keeps everyday talk from setting it off. Uses Espressif's MultiNet 7 English command recogniser,
 //  which runs on the ESP32-S3 and needs its model in the flash "model"
 //  partition. That partition comes with the one-time USB install of
@@ -376,9 +377,26 @@ void voiceLoop() {
   char msg[60];
   snprintf(msg, sizeof msg, "Heard \"Kotoba %s\" (%.0f%%)", SAID[cmd <= 6 ? cmd : 0], voiceHeardProb * 100);
   sendLog(msg);
-  if (cmd == 5 || cmd == 6) {                       // the phone does the capturing, so it needs to be connected
-    if (secured) { sendEvent(EV_CAPTURE, cmd == 5 ? 1 : 0); beepKind(cmd == 5 ? 1 : 2); }
-    else beepKind(3);
+  if (cmd == 5 || cmd == 6) {
+    bool stop = cmd == 6;
+    if (secured) {                                  // the phone does the capturing: it pauses or resumes
+      if (stop) setPausedFromClip(true);            // a pause; capturing stays on in the app
+      else { sendEvent(EV_CAPTURE, 1); beepKind(1); }   // start or resume capturing, in Japanese mode
+      return;
+    }
+    // The phone is away: pause or resume the clip's own photos (kept on the microSD card). Its own sound (four
+    // notes up or down) says it worked; the app follows when the phone is back.
+    bool canKeep = cfg.sdQueue && sdReady();
+    if (paused != stop) {
+      paused = stop;
+      prefs.putBool("paused", paused);
+      if (paused) cameraStop();
+      else { lastChangeMs = millis(); if (resting) resting = false; }   // you're wearing it: look as usual
+    }
+    setPauseAway(stop ? 1 : 3);
+    beepKind(stop ? 8 : (canKeep ? 7 : 3));
+    sendLog(stop ? "Voice, phone away: photos paused" : canKeep ? "Voice, phone away: taking photos, kept on the card"
+                 : "Voice, phone away: resumed, but there's no microSD card to keep photos on");
     return;
   }
   if (cmd != 1 && cmd != 2) return;

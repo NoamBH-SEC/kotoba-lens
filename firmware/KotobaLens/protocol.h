@@ -57,7 +57,7 @@
 #define EV_SLEEPING      7   // going to deep sleep
 #define EV_VIDEO         8   // arg: 1 recording started, 0 stopped, 2 stopped because the card is full,
                              //      3 couldn't start (no card / camera), 4 card error while recording
-#define EV_CAPTURE       9   // voice command: arg 1 = start capturing in Japanese mode, 0 = stop capturing
+#define EV_CAPTURE       9   // voice command: arg 1 = start or resume capturing in Japanese mode (0 from 2.0.98 only: pause)
 
 // Photo reasons
 #define REASON_AUTO      0

@@ -17,6 +17,8 @@ bool applyConfig(const uint8_t *d, size_t n) {
   }
   memcpy(js, d, n);
   js[n] = 0;
+  const uint16_t oldLook[] = {cfg.checkSec, cfg.minGapSec, cfg.maxQuietSec, cfg.threshold, cfg.autoMode,
+                              cfg.restMin, cfg.restCheckMin};
   cfg.checkSec = (uint16_t)jsonNum(js, "checkSec", cfg.checkSec);
   cfg.minGapSec = (uint16_t)jsonNum(js, "minGapSec", cfg.minGapSec);
   cfg.maxQuietSec = (uint16_t)jsonNum(js, "maxQuietSec", cfg.maxQuietSec);
@@ -51,6 +53,14 @@ bool applyConfig(const uint8_t *d, size_t n) {
     settimeofday(&tv, nullptr);
   }
   if (cfg.checkSec < 1) cfg.checkSec = 1;
+  const uint16_t newLook[] = {cfg.checkSec, cfg.minGapSec, cfg.maxQuietSec, cfg.threshold, cfg.autoMode,
+                              cfg.restMin, cfg.restCheckMin};
+  if (memcmp(oldLook, newLook, sizeof newLook)) {   // kept for a restart without the phone (only when changed)
+    prefs.putUShort("chk", cfg.checkSec); prefs.putUShort("gap", cfg.minGapSec);
+    prefs.putUShort("quiet", cfg.maxQuietSec); prefs.putUChar("thr", cfg.threshold);
+    prefs.putBool("auto", cfg.autoMode); prefs.putUShort("rest", cfg.restMin);
+    prefs.putUShort("restchk", cfg.restCheckMin);
+  }
   if (cfg.volume < 0) cfg.volume = 0;
   if (cfg.volume > 1) cfg.volume = 1;
   if (!cfg.camSleep) cameraStart();
@@ -73,6 +83,16 @@ void handleCommand(const uint8_t *d, size_t n) {
       break;
     case CMD_CAPTURE: captureNow(REASON_REQUEST); break;
     case CMD_PAUSE:
+      if (pauseAway) {
+        // The phone is back after a pause or resume made on the clip (voice or button) while it was away. The
+        // clip's choice wins: it keeps its state and tells the app, which follows it, instead of the other way round.
+        uint8_t k = pauseAway;
+        setPauseAway(0);
+        if (k == 3) sendEvent(EV_CAPTURE, 1);       // start capturing, in Japanese mode
+        else sendEvent(EV_PAUSE, k == 1 ? 1 : 0);
+        sendStatus();
+        break;
+      }
       paused = n > 1 && d[1];
       prefs.putBool("paused", paused);         // kept through a restart (privacy: never wake up unpaused)
       if (paused) cameraStop();

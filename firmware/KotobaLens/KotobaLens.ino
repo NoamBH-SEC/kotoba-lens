@@ -110,6 +110,8 @@ QueueHandle_t rxQueue;
 
 ClipConfig cfg;
 bool paused = false;
+uint8_t pauseAway = 0;         // a pause or resume made on the clip while the phone was away, for the app when it's
+                               // back: 0 none, 1 paused, 2 resumed, 3 resumed by "Kotoba start capturing Japanese"
 uint8_t photoId = 0, micId = 0;
 uint32_t lastCheckMs = 0, lastSentMs = 0;
 uint32_t lastChangeMs = 0;     // the last time the scene changed
@@ -281,6 +283,18 @@ void setup() {
   cfg.sdQueue = prefs.getBool("sdq", cfg.sdQueue);
   cfg.awayMin = prefs.getUShort("away", cfg.awayMin);
   paused = prefs.getBool("paused", false);
+  pauseAway = prefs.getUChar("pawy", 0);
+  // When to look and when to rest: kept, so they also apply after a restart without the phone (waking from
+  // deep sleep, an update), not just once the phone has sent them again.
+  cfg.checkSec = prefs.getUShort("chk", cfg.checkSec);
+  cfg.minGapSec = prefs.getUShort("gap", cfg.minGapSec);
+  cfg.maxQuietSec = prefs.getUShort("quiet", cfg.maxQuietSec);
+  cfg.threshold = prefs.getUChar("thr", cfg.threshold);
+  cfg.autoMode = prefs.getBool("auto", cfg.autoMode);
+  cfg.restMin = prefs.getUShort("rest", cfg.restMin);
+  cfg.restCheckMin = prefs.getUShort("restchk", cfg.restCheckMin);
+  if (cfg.checkSec < 1) cfg.checkSec = 1;
+  if (cfg.restCheckMin < 1) cfg.restCheckMin = 1;
   wifiSsid = prefs.getString("wssid", "");
   wifiPass = prefs.getString("wpass", "");
   bool f = prefs.getBool("flip", CAMERA_UPSIDE_DOWN);   // from 2.0.50, before the two switches

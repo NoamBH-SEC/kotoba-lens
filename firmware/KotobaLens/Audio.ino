@@ -110,6 +110,8 @@ void beepKind(uint8_t kind) {
     case 4: beep(990, 80); break;                               // your turn (quiz)
     case 5: beep(660, 70); delay(40); beep(990, 70); delay(40); beep(990, 70); break;   // video started
     case 6: beep(990, 70); delay(40); beep(660, 70); delay(40); beep(440, 120); break;  // video stopped
+    case 7: beep(523, 70); delay(30); beep(659, 70); delay(30); beep(784, 70); delay(30); beep(1047, 140); break;   // voice, phone away: photos on
+    case 8: beep(1047, 70); delay(30); beep(784, 70); delay(30); beep(659, 70); delay(30); beep(523, 140); break;   // voice, phone away: photos paused
     default: beep(880, 60); break;
   }
 }

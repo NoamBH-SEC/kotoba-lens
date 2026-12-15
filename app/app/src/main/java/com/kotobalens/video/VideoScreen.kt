@@ -175,7 +175,8 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- Voice
         Title("Voice commands")
         val phrases = "\"Kotoba start recording\": start video\n\"Kotoba stop recording\": stop video\n" +
-            "\"Kotoba start capturing Japanese\": start capturing\n\"Kotoba stop capturing Japanese\": stop capturing"
+            "\"Kotoba start capturing Japanese\": resume capturing (photos on the card without the phone)\n" +
+            "\"Kotoba stop capturing Japanese\": pause capturing"
         SwitchRow("Listen for voice commands", when {
             !s.voiceCommands -> "The clip hears these itself, no phone or internet needed (uses more battery):\n$phrases"
             voice == 1 -> phrases

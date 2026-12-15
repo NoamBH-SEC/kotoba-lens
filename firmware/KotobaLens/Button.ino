@@ -34,7 +34,15 @@ ButtonEvent readButton() {
 
 // Pause or resume taking photos from the clip itself (button hold, voice). Video isn't affected.
 // The app hears about it (EV_PAUSE), so its screens, the watch and the location privacy pause follow.
+// Remembers a pause or resume made while the phone is away (kept through a restart), so the app follows it later.
+void setPauseAway(uint8_t k) {
+  if (pauseAway == k) return;
+  pauseAway = k;
+  prefs.putUChar("pawy", k);
+}
+
 void setPausedFromClip(bool p) {
+  if (!secured) setPauseAway(p ? 1 : 2);
   if (paused == p) { beepKind(p ? 2 : 1); sendEvent(EV_PAUSE, p ? 1 : 0); return; }   // already so: just confirm
   paused = p;
   prefs.putBool("paused", paused);
