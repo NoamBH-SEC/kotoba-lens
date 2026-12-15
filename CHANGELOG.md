@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Fixed: "Hi ESP" always recorded the full 10 seconds.** The clip boosts the quiet microphone up to 16x, and that lifts a quiet room's hiss above the level it took for speech. So the room counted as speech, and the end of your question was never found. The clip now learns the room's background while it waits for "Hi ESP", and treats speech as clearly louder than that. A recording ends about 1 second after you stop talking. Needs the new clip firmware.
+- **Fixed: spoken commands and questions weren't understood when Gemini was busy.** Two problems:
+  - The free Gemini models answered "too many requests". The app then tried the Gemma models, which can't take speech at all, and retried each one 6 times. Speech now only goes to models that can hear it.
+  - If those models are only busy for the current minute, the app waits for them (up to 35 s, shown in the Talk box) instead of giving up.
+  The app also now reads Google's details to tell a per-minute limit from a used-up day. The message was identical for both, so a used-up day was being retried every minute.
+
 ## 2.0.113
 - **Fixed: "Hi ESP" always said "Recording too short".** After "Hi ESP", the clip judged whether you were speaking against the microphone's raw level, which is too quiet on this clip. It also took its first moment of sound as "background", so speaking straight away never counted. It now measures speech at the same boosted level the wake word engine hears. Recording also starts the instant "Hi ESP" is heard, from the same sound, so "Hi ESP start recording" in one breath works and the start of your words isn't cut off. If it can't tell when you stopped, it sends 5 seconds rather than nothing. Only real silence is dropped. The log shows the loudest level when that happens. Your words are also sent to Gemini at that boosted level, not the very quiet raw one, and each recording logs its length and levels. Needs the new clip firmware.
 - **Clip tab: the clip's Wi-Fi at a glance, with Connect and Retry.** A small Wi-Fi icon next to "Connected" shows the clip's Wi-Fi: green on, amber joining, red a problem, grey off. Under the Clip Wi-Fi switch, a line says which network it's on (or what's wrong), with these buttons:

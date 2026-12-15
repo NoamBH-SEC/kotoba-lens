@@ -119,6 +119,12 @@ static void voiceTask(void *) {
     // The clip's own speaker is playing (or just stopped): don't listen, so it can't wake itself
     if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { voiceCooldownUntil = millis() + 2000; continue; }
     voiceLevel(buf, chunk);
+    {                                               // the room's background (boosted level), for wakeRecordingBegin
+      int64_t sum = 0;
+      for (int i = 0; i < chunk; i++) sum += (int32_t)buf[i] * buf[i];
+      float g = sqrtf((float)sum / chunk);
+      voiceBg = g < voiceBg ? voiceBg * 0.8f + g * 0.2f : voiceBg + (g - voiceBg) / 300;   // down fast, up over ~10 s
+    }
     vstep(72);
     int st = wnIface->detect(wnData, buf);
     vstep(73);

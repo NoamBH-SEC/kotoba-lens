@@ -29,6 +29,9 @@ static bool recAuto = false;                 // stops at the end of speech
 volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord, not recordStep
 volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
 static float vadNoise = 0, vadPeak = 0;
+// The room's background at the boosted level, learned by the voice task while it listens for "Hi ESP". The
+// boost (up to 16x) lifts a quiet room's hiss to about 1000, so speech is judged against this, not a fixed level.
+volatile float voiceBg = 600;
 static uint32_t vadLastLoud = 0;
 static int vadLoudBlocks = 0;
 static bool vadHeard = false;
@@ -42,9 +45,11 @@ static bool vadStep(const int16_t *s, int n, float gain) {
   for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
   float g = sqrtf((float)sum / n) * gain;
   if (g > vadPeak) vadPeak = g;
-  float floorLevel = vadNoise * 2.5f > 900 ? vadNoise * 2.5f : 900;
+  float floorLevel = vadNoise * 2.2f > 600 ? vadNoise * 2.2f : 600;
   bool loud = g > floorLevel;
-  if (!loud) vadNoise = g < vadNoise ? (vadNoise * 3 + g) / 4 : vadNoise + (g - vadNoise) / 64;
+  // Follows the background down quickly and up slowly, also while "loud", so it can never get stuck below a
+  // noisy room and take the room for speech forever (which kept every recording going for the full 10 s)
+  vadNoise = g < vadNoise ? (vadNoise * 3 + g) / 4 : vadNoise + (g - vadNoise) / (loud ? 1500 : 64);
   uint32_t now = millis();
   if (loud) { vadLastLoud = now; if (++vadLoudBlocks >= 2) vadHeard = true; }
   uint32_t el = now - recordStart;
@@ -56,7 +61,7 @@ static bool vadStep(const int16_t *s, int n, float gain) {
 // Voice task, on "Hi ESP": start recording from the very next sound.
 bool wakeRecordingBegin() {
   if (!micOk || !micBuf || recording) return false;
-  vadNoise = 300; vadPeak = 0; vadLoudBlocks = 0; vadHeard = false;
+  vadNoise = voiceBg < 100 ? 100 : voiceBg; vadPeak = 0; vadLoudBlocks = 0; vadHeard = false;
   micLen = 0;
   recordStart = millis();
   vadLastLoud = recordStart;

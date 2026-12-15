@@ -37,6 +37,7 @@ class Gemini(ctx: Context) {
     private val dropped = HashMap<String, Int>()
     private val missing = HashSet<String>()
     private val minuteBlock = HashMap<String, Long>()
+    private val noAudio = HashSet<String>()          // answered "Audio input modality is not enabled"
 
     companion object {
         const val OPT_RES = 1
@@ -216,13 +217,17 @@ class Gemini(ctx: Context) {
         return true
     }
 
-    private fun handleLimit(model: String, msg: String) {
-        val m = msg.lowercase()
-        if ("per day" in m || "perday" in m || "daily" in m || "requests_per_day" in m || "per_day" in m) markUsedUp(model)
-        else {
-            minuteBlock[model] = System.currentTimeMillis() + 60_000
-            AppState.log("$model: too many requests this minute, trying the next model")
-        }
+    /**
+     * A "429". Google's message is the same for every limit ("You exceeded your current quota"), so the kind is
+     * read from the details it sends with it: the quota's name (…PerDay… or …PerMinute…) and how long to wait.
+     */
+    private fun handleLimit(model: String, msg: String, body: String = "") {
+        val m = (msg + " " + body).lowercase()
+        if ("per day" in m || "perday" in m || "daily" in m || "requests_per_day" in m || "per_day" in m) { markUsedUp(model); return }
+        val wait = Regex("\"retrydelay\"\\s*:\\s*\"(\\d+(?:\\.\\d+)?)s\"").find(m)?.groupValues?.get(1)?.toDoubleOrNull()
+        val ms = ((wait ?: 60.0) * 1000).toLong().coerceIn(2_000, 60_000)
+        minuteBlock[model] = System.currentTimeMillis() + ms
+        AppState.log("$model: too many requests this minute (free again in ${ms / 1000} s), trying the next model")
     }
 
     /**
@@ -240,9 +245,25 @@ class Gemini(ctx: Context) {
         if (settings.apiKey.isBlank()) return AiResult(false, "", "", "No Gemini API key yet: add it in Settings")
         if (callsToday() >= settings.dailyLimit) return AiResult(false, "", "", "Daily safety limit reached (Settings)")
         // Search works best on Gemini models, so try those first when searching.
-        val order = if (search) models.sortedBy { if (it.startsWith("gemma")) 1 else 0 } else models
+        val hasAudio = parts.any { it is Part.Audio }
+        // Gemma models can't take sound: a voice recording only goes to models that can
+        val order = (if (search) models.sortedBy { if (it.startsWith("gemma")) 1 else 0 } else models)
+            .filter { !hasAudio || (!it.startsWith("gemma") && it !in noAudio) }
         var lastError = "all free models are used up for today"
         var triedAny = false
+        // Something you said (a question, "Hi ESP, start recording"): if every model that can take sound is only
+        // busy for this minute, wait for the first to be free again (up to 35 s) instead of giving up
+        if (hasAudio && order.none { available(it) }) {
+            val wait = order.filter { it !in missing && !usedUpToday(it) }
+                .minOfOrNull { (minuteBlock[it] ?: 0L) - System.currentTimeMillis() } ?: -1L
+            if (wait in 1..35_000) {
+                AppState.log("Voice: waiting ${wait / 1000 + 1} s for Gemini's per-minute limit")
+                if (AppState.talkStep.value == "understanding" || AppState.talkStep.value.startsWith("Waiting"))
+                    AppState.talkStepTo("Waiting ${wait / 1000 + 1} s for Gemini's per-minute limit…")
+                kotlinx.coroutines.delay(wait + 500)
+                if (AppState.talkStep.value.startsWith("Waiting")) AppState.talkStepTo("understanding")
+            }
+        }
         for (model in order) {
             if (!available(model)) continue
             triedAny = true
@@ -276,15 +297,19 @@ class Gemini(ctx: Context) {
                     h.code < 0 -> return AiResult(false, "", model, "No internet connection", noConnection = true)
                     (h.code == 400 && "api key" in msg.lowercase()) || h.code == 401 || h.code == 403 ->
                         return AiResult(false, "", model, "The API key was refused: check it in Settings")
-                    h.code == 429 -> { handleLimit(model, msg); break }
+                    h.code == 429 -> { handleLimit(model, msg, h.body); break }
                     h.code == 404 -> { missing.add(model); AppState.log("$model not found, skipping it"); break }
+                    // A model that can't take sound (Gemma): leaving settings out won't change that
+                    h.code == 400 && "modality" in msg.lowercase() -> { noAudio.add(model); break }
                     h.code == 400 && dropNext(model, msg, search) ->
                         AppState.log("$model rejected a setting, retrying without it")
                     else -> break
                 }
             }
         }
-        if (!triedAny) lastError = "all free models are used up for today (they reset at midnight Pacific)"
+        if (!triedAny) lastError = if (hasAudio) "the Gemini models that understand speech are used up for now " +
+            "(per minute or for today; Gemma models can't take speech)" else
+            "all free models are used up for today (they reset at midnight Pacific)"
         return AiResult(false, "", "", lastError)
     }
 
@@ -331,7 +356,7 @@ class Gemini(ctx: Context) {
                 when {
                     h.code < 0 -> return null
                     h.code == 401 || h.code == 403 -> return null
-                    h.code == 429 -> { handleLimit(model, msg); break }
+                    h.code == 429 -> { handleLimit(model, msg, h.body); break }
                     h.code == 404 -> { missing.add(model); break }
                     h.code == 400 && d and 1 == 0 -> { d = d or 1; dropped[model] = d }
                     h.code == 400 && d and 2 == 0 -> { d = d or 2; dropped[model] = d }
