@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +70,7 @@ fun ClipScreen() {
                 StatusDot(if (ready) K.Green else if (conn == Conn.OFF) K.Solid else K.Amber)
                 Text(when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
                     Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Off" }, style = MaterialTheme.typography.titleSmall)
+                if (ready) { Spacer(Modifier.width(K.s4)); WifiIcon(wifiState) }
             }
             Fact("Battery", if (battery >= 0) "$battery%  ($mv mV)" else "Not wired (two resistors, see the guide)")
             Fact("microSD card", if (sd) "In use" + (if (queued > 0) ", $queued photos waiting" else "") else "None (optional)")
@@ -102,6 +105,7 @@ fun ClipScreen() {
         SwitchRow("Clip Wi-Fi", if (s.clipWifi) "The clip joins Wi-Fi when it's useful: Wi-Fi photos at home, and the " +
             "Video screen (home Wi-Fi or your hotspot)." else "Off: the clip never joins Wi-Fi. Everything goes over Bluetooth.",
             s.clipWifi) { s.clipWifi = it; if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged() }
+        ClipWifiControls(ready, wifiState, ip)
 
         // ---- Video
         Title("Video")
@@ -174,4 +178,67 @@ private fun Fact(label: String, value: String, mono: Boolean = false) {
         Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
             fontFamily = if (mono) FontFamily.Monospace else null)
     }
+}
+
+
+/** The clip's Wi-Fi as a small icon: green connected, amber joining, red a problem, grey off. */
+@Composable
+private fun WifiIcon(state: String) {
+    val (icon, tint, label) = when (state) {
+        "ready" -> Triple(KIcons.Wifi, K.Green, "Clip on Wi-Fi")
+        "connecting" -> Triple(KIcons.Wifi, K.Amber, "Clip joining Wi-Fi")
+        "failed", "unreachable" -> Triple(KIcons.WifiOff, K.Red, "Clip Wi-Fi problem")
+        else -> Triple(KIcons.WifiOff, K.TextMuted, "Clip Wi-Fi off")
+    }
+    Icon(icon, label, Modifier.size(16.dp), tint = tint)
+}
+
+/** Clip tab: the clip's Wi-Fi now, with Connect / Disconnect and Retry. (The network list stays in Settings.) */
+@Composable
+private fun ClipWifiControls(ready: Boolean, state: String, ip: String) {
+    val s = Settings.get(LocalContext.current)
+    val net by AppState.clipWifiNetwork.collectAsState()
+    var why by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val wifi = service()?.wifi
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
+        modifier = Modifier.padding(top = K.s8)) {
+        WifiIcon(if (ready) state else "off")
+        Text(when {
+            !ready -> "Wi-Fi: connect the clip first"
+            !s.clipWifi -> "Wi-Fi: switched off"
+            state == "ready" -> "On Wi-Fi" + (if (net.isNotEmpty()) " \"$net\"" else "") + (if (ip.isNotEmpty()) " ($ip)" else "")
+            state == "connecting" -> "Joining Wi-Fi" + (if (net.isNotEmpty()) " \"$net\"" else "") + "…"
+            state == "failed" -> "Couldn't join" + (if (net.isNotEmpty()) " \"$net\"" else "") + " (check its password in Settings)"
+            state == "unreachable" -> "On Wi-Fi, but the phone can't reach it (a VPN, or a router that keeps devices apart)"
+            state == "no network saved" -> "No network saved for the clip yet (Settings → The clip → Wi-Fi)"
+            else -> "Not on Wi-Fi now"
+        }, style = MaterialTheme.typography.bodySmall)
+    }
+    if (ready && s.clipWifi) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+        if (state == "ready" || state == "connecting" || state == "unreachable") {
+            if (wifi?.manual == true) OutlinedButton(onClick = { why = ""; wifi.disconnectNow() }) { Text("Disconnect") }
+        } else OutlinedButton(onClick = {
+            val w = service()?.wifi ?: return@OutlinedButton
+            w.connectNow()
+            why = "Connecting…"
+            scope.launch {
+                kotlinx.coroutines.delay(4000)
+                why = when (AppState.clipWifi.value) {
+                    "ready", "connecting" -> ""
+                    "no network saved" -> "Save a network for the clip first: Settings → The clip → Wi-Fi."
+                    "failed" -> "The clip couldn't join. Check the password in Settings → The clip → Wi-Fi, then Retry."
+                    else -> if (AppState.clipWifiNetwork.value.isEmpty())
+                        "The phone isn't on a network saved for the clip, and isn't on mobile data with its hotspot " +
+                            "added. Join a saved network, or add it in Settings → The clip → Wi-Fi."
+                    else "Still waiting for the clip; tap Retry."
+                }
+            }
+        }, loading = why == "Connecting…") { Text("Connect to Wi-Fi") }
+        if (state == "failed" || state == "unreachable" || state == "connecting")
+            OutlinedButton(onClick = { why = ""; service()?.wifi?.retryNow() }, icon = KIcons.Repeat) { Text("Retry") }
+    }
+    if (why.isNotEmpty() && why != "Connecting…") Hint(why, Modifier.padding(top = K.s4))
+    if (ready && s.clipWifi && wifi?.manual == true && state == "ready")
+        Hint("Stays on Wi-Fi for 10 minutes after Connect, then only when something needs it.", Modifier.padding(top = K.s4))
 }

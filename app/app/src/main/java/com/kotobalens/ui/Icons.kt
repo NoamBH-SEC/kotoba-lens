@@ -46,4 +46,7 @@ object KIcons {
     val Search = icon("search", "M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M20 20l-4.4-4.4")
     val Edit = icon("edit", "M4.5 19.5h4l10-10-4-4-10 10z")
     val Close = icon("close", "M6.5 6.5l11 11", "M17.5 6.5l-11 11")
+    val Wifi = icon("wifi", "M2.5 9a14 14 0 0 1 19 0", "M5.5 12.5a9.5 9.5 0 0 1 13 0", "M8.7 16a5 5 0 0 1 6.6 0", "M12 19.5h.01")
+    val WifiOff = icon("wifi_off", "M2.5 9a14 14 0 0 1 19 0", "M5.5 12.5a9.5 9.5 0 0 1 13 0", "M8.7 16a5 5 0 0 1 6.6 0",
+        "M12 19.5h.01", "M4 4l16 16")
 }

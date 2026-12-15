@@ -48,6 +48,13 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     @Volatile private var videoHoldUntil = 0L
     private val VIDEO_HOLD_MS = 10 * 60_000L
 
+    /** "Connect" on the Clip tab: keep the clip on Wi-Fi for the next 10 minutes, even if nothing else needs it. */
+    @Volatile var manualUntil = 0L
+        private set
+    val manual get() = System.currentTimeMillis() < manualUntil
+    fun connectNow() { manualUntil = System.currentTimeMillis() + VIDEO_HOLD_MS; retryNow() }
+    fun disconnectNow() { manualUntil = 0; videoHoldUntil = 0; scope.launch { evaluate() } }
+
     /** Forget earlier failures and try Wi-Fi again now (opening the Video screen, the switch, "Try again"). */
     fun retryNow() {
         retryAfter = 0
@@ -182,19 +189,20 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         // Nothing needs the clip on Wi-Fi: don't look up the network's name at all (Android counts that as
         // using your location)
         val maybe = s.clipWifi && !AppState.clipUpdating.value &&
-            (s.wifiPhotos || videoWanted || System.currentTimeMillis() < videoHoldUntil)
+            (s.wifiPhotos || videoWanted || System.currentTimeMillis() < videoHoldUntil || manual)
         val net = if (maybe) network() else null
         AppState.clipWifiNetwork.value = net?.ssid ?: ""
         val photos = s.wifiPhotos && net != null
         val video = net != null && (videoWanted || System.currentTimeMillis() < videoHoldUntil)
-        val wanted = s.clipWifi && (photos || video) && !AppState.clipUpdating.value
+        val asked = net != null && manual
+        val wanted = s.clipWifi && (photos || video || asked) && !AppState.clipUpdating.value
         if (wanted) sendCredentials()
         if (wanted == sentWanted) return
         if (wanted) sendCredentials()
         if (b.command(Protocol.CMD_WIFI, if (wanted) 1 else 0)) {
             sentWanted = wanted
             AppState.log("Wi-Fi: clip Wi-Fi " + (if (wanted) "on (" + listOfNotNull(if (photos) "photos" else null,
-                if (video) "video" else null).joinToString(", ") + ")" else "off" +
+                if (video) "video" else null, if (asked) "Connect" else null).joinToString(", ") + ")" else "off" +
                 (if (!s.clipWifi) " (switched off)" else if (AppState.clipUpdating.value) " (updating)" else " (not needed now)")))
         }
     }
