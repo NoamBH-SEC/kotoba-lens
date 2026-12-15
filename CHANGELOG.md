@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.117
 - **Settings → AI and free allowance: usage today.** A section shows the day's AI calls against your safety limit, with a bar for each model. Each line shows calls today against its free allowance, calls in the last minute, and whether it's ready, busy for this minute (with how many seconds until it's free) or used up for today. Bars turn amber at 70% and red at 90%. Gemini's voice models are listed too when that voice is on. The section also shows when the allowance starts again in your own time, and refreshes every few seconds while open.
 
 ## 2.0.115
