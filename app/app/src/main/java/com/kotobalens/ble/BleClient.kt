@@ -151,12 +151,32 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         gatt = device.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
     }
 
+    private var failedTries = 0            // connection attempts the clip didn't answer, since the last success
+    private var wasReady = false           // the link was up when it dropped (a real disconnect, always logged)
+
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 scope.launch { setUp(g) }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                AppState.log("Clip disconnected (status $status)")
+                // Status 147 (0x93) = the clip didn't answer: it's off, in deep sleep or out of range. The app
+                // keeps trying; that's logged once, then counted, instead of a line every 13 seconds.
+                if (status == 147 && wasReady.not()) {
+                    failedTries++
+                    if (failedTries == 1) AppState.log("Clip not answering (off, asleep or out of range); still trying")
+                } else {
+                    if (failedTries > 1) AppState.log("…tried $failedTries times before that")
+                    failedTries = if (status == 147) 1 else 0
+                    AppState.log("Clip disconnected (" + when (status) {
+                        8 -> "out of range or switched off"
+                        19 -> "the clip ended the connection"
+                        22 -> "the phone ended the connection"
+                        133 -> "Bluetooth error 133; Android often recovers from it on the next try"
+                        147 -> "it stopped answering; still trying"
+                        else -> "status $status"
+                    } + ")")
+                }
+                wasReady = false
                 pending?.complete(-1)
                 g.close()
                 if (gatt == g) gatt = null
@@ -253,6 +273,9 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         settings.deviceAddress = dev.address
         AppState.conn.value = Conn.READY
         AppState.connDetail.value = "Connected"
+        if (failedTries > 1) AppState.log("Clip answered after $failedTries tries")
+        failedTries = 0
+        wasReady = true
         AppState.log("Clip ready (firmware ${AppState.clipFirmware.value}, MTU $mtu)")
         listener.onReady()
     }

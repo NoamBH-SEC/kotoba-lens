@@ -102,6 +102,9 @@ fun UpdatesSection() {
                 svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
             }, enabled = ready) { Text("Install ${release!!.version}") }
         }) else null)
+    // Progress (downloading 45%…) straight under the Install buttons, where you just tapped, not after the changes
+    if (progress.isNotEmpty() && progress != "Checking…") Text(progress, style = MaterialTheme.typography.bodySmall,
+        color = K.AccentText, modifier = Modifier.padding(top = K.s4))
 
     Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
         OutlinedButton(onClick = { checkForUpdates(ctx) }, loading = progress == "Checking…") { Text("Check for updates") }
@@ -112,5 +115,4 @@ fun UpdatesSection() {
             else "Connect the clip to install its update.", Modifier.padding(top = K.s4))
         if (appOld && clipOld) Hint("Update both: the app first, then the clip.", Modifier.padding(top = K.s4))
     }
-    if (progress.isNotEmpty() && progress != "Checking…") Hint(progress, Modifier.padding(top = K.s8))
 }

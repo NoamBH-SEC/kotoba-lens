@@ -462,6 +462,7 @@ fun FlipSwitches(s: Settings, dark: Boolean = false) {
  */
 @Composable
 fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
+    s.changes.collectAsState().value          // redraw when it changes (the chosen size shows at once)
     val cam by AppState.clipCamera.collectAsState()
     // Frame rates are for the OV3660 (the XIAO Sense's camera); other cameras differ, so they show sizes only
     val fps = cam.isEmpty() || cam == "OV3660"

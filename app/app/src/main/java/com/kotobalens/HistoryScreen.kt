@@ -272,17 +272,44 @@ fun HistoryRow(e: Entry) {
                         Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
                             fontWeight = FontWeight.Bold)
                         if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
-                        TextButton(onClick = {
-                            // The card is the dictionary form (飾る), so it takes that form's reading (かざる), not
-                            // the sentence's (かざって). Older sentences have no such reading: then it's left for
-                            // Jisho in the card editor rather than guessed wrong.
+                        // The card is the dictionary form (飾る), so it takes that form's reading (かざる), not the
+                        // sentence's (かざって). Older sentences have no such reading: then it's left for Jisho in the
+                        // card editor rather than guessed wrong.
+                        fun makeCard(): com.kotobalens.data.Card {
                             val word = w.d.ifBlank { w.w }
                             val reading = if (word == w.w) w.r else w.dr
-                            val added = Store(ctx).addCard(com.kotobalens.data.Card(System.currentTimeMillis(), word,
-                                furigana(word, reading), reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo))
-                            android.widget.Toast.makeText(ctx, if (added) "Added to flashcards" else "Already in your flashcards",
-                                android.widget.Toast.LENGTH_SHORT).show()
-                        }) { Text("Add as a flashcard") }
+                            return com.kotobalens.data.Card(System.currentTimeMillis(), word, furigana(word, reading),
+                                reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo)
+                        }
+                        fun toast(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show()
+                        Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                            // Adds it to Learn → flashcards, to check and send to Anki later (several at once)
+                            TextButton(onClick = {
+                                val store = Store(ctx)
+                                val c = makeCard()
+                                val have = store.cards().firstOrNull { it.word == c.word }
+                                toast(when {
+                                    have?.exported == true -> "${c.word} was already sent to Anki."
+                                    have != null -> "${c.word} is already waiting in Learn → flashcards. It goes to Anki when you send it from there."
+                                    store.addCard(c) -> "Added to Learn → flashcards. It goes to Anki when you send it from there."
+                                    else -> "Couldn't add it."
+                                })
+                            }) { Text("Add to flashcards") }
+                            // Straight into AnkiDroid
+                            TextButton(onClick = {
+                                val svc = service() ?: run { toast("Start the app on the Home tab first."); return@TextButton }
+                                val store = svc.store
+                                val made = makeCard()
+                                val have = store.cards().firstOrNull { it.word == made.word }
+                                if (have?.exported == true) { toast("${made.word} was already sent to Anki."); return@TextButton }
+                                val c = have ?: made.also { store.addCard(it) }
+                                toast("Sending ${c.word} to Anki…")
+                                svc.scope.launch {
+                                    val msg = svc.anki.export(listOf(c))
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(msg) }
+                                }
+                            }) { Text("Send to Anki now") }
+                        }
                     }
                 }
             }
