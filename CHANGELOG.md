@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.105
 - **Fixed: the clip kept making sentences in a room where nothing was happening, and never rested.** In dim light the camera keeps adjusting its exposure and colour, so each check looked different from the last. Each of those counted as a change, which also restarted the rest timer, so "Rest after nothing changes" never started. The clip now evens out the brightness of the two pictures before comparing them, and a change has to show on two checks in a row to count. Something moving or a new view is still noticed, about one check (4 s) later. Needs the new clip firmware.
 - **Talk shows what it's doing, and what you said.** Tapping Talk now opens a small box under the sentence. It shows that the clip is recording (the button turns into Stop), then what it heard you say, so you can check it understood you, and the answer under it. If something goes wrong, it says what instead of doing nothing: no microphone, the clip not answering, no recording arriving, no internet or a Gemini error. The box is only for this session: it's gone when you open the app again, or 30 minutes after you last talked.
 - **Tapping a word under a sentence says it aloud** (Home's Last hour and History), in the phone's own voice only, so it uses none of the Gemini allowance. Tapping it again while it's still being said does nothing, so quick taps never overlap or repeat; tapping another word switches to that one. Tapping the shown word again no longer hides its meaning.
