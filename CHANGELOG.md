@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.107
 - **"Hi ESP" replaces the "Kotoba …" voice commands.** The clip now listens only for Espressif's free "Hi ESP" wake word, using WakeNet. That model was trained on real recordings, has fewer false wake-ups, and needs about a quarter of the old engine's work and about 0.3 MB instead of 2.9 MB of memory. After "Hi ESP" and a short rising beep, say a command or a question. The clip stops recording when you stop speaking, and the phone works out what you meant. The commands are start/stop recording, pause/resume, look now and say that again. Anything else is answered through Where it plays and shown in the Talk box. It works during a video too, taking your words from the video's sound. It doesn't listen while the clip's own speaker plays, so it can't wake itself. Without the phone, "Hi ESP" gives the error beep, and the button does pause/resume and video. Install the new model from the Video screen (over Wi‑Fi, about 0.3 MB): it replaces the old one. Needs the new clip firmware and app.
 
 ## 2.0.105
