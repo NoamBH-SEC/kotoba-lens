@@ -43,5 +43,24 @@
 // A new firmware is kept only after it has run this long with the phone connected; before that, a crash
 // or restart rolls it back to the previous one.
 #define CONFIRM_AFTER_MS          (3UL * 60 * 1000)
+// ---- Limits (named so a change in one place can't quietly break another) ----
+// The settings text the app sends (CMD_SET_CONFIG). The app's is about 330 bytes; longer is cut off and
+// the clip logs a warning, so raise this before adding many more settings.
+#define CONFIG_JSON_MAX           400
+// Room for the status text the clip sends. The text itself must fit one Bluetooth packet (MTU 517 - 3 =
+// 514 bytes; it's about 450 today): the clip logs a warning if it doesn't.
+#define STATUS_JSON_MAX           700
+#define LOG_LINE_MAX              290        // one activity log line sent to the phone
+#define LOG_KEEP                  30         // log lines kept while the phone is away
+#define LOG_KEEP_LEN              120        // ...each cut to this length
+#define NOTIFY_RETRIES            200        // a full Bluetooth buffer is retried this many times...
+#define NOTIFY_RETRY_MS           3          // ...this far apart (600 ms at most)
+#define PAIRING_WINDOW_MS         120000UL   // holding the button 6 s opens pairing for this long
+#define SD_QUEUE_MAX              400        // photos kept on the card while the phone is away
+#define SD_PHOTO_MAX              400000     // a queued photo bigger than this is treated as damaged
+#define OTA_ACK_EVERY             16384      // the clip confirms an update's progress every this many bytes
+#define WIFI_JOIN_TIMEOUT_MS      15000UL    // joining a network takes longer than this: try again later
+#define WIFI_PHOTO_FETCH_MS       20000UL    // the phone must fetch a Wi-Fi photo within this time
+
 #define CPU_MHZ                   80   // 80 saves power; 160 or 240 if anything feels slow
 #define SLEEP_AFTER_DISCONNECT_MIN 10  // deep sleep if no phone for this long; button wakes it

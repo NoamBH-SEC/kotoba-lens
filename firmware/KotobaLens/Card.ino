@@ -58,7 +58,7 @@ bool sdReady() {
 }
 
 void sdSave(camera_fb_t *fb) {
-  if (!sdReady() || sdQueued >= 400) return;
+  if (!sdReady() || sdQueued >= SD_QUEUE_MAX) return;
   char path[48];
   snprintf(path, sizeof path, "/kotoba/%010lu_%08lu.jpg", (unsigned long)nowEpoch(), (unsigned long)millis());
   File f = card().open(path, FILE_WRITE);
@@ -86,7 +86,7 @@ void sdSendOne() {
   if (!f) { dir.close(); sdQueued = 0; return; }
   String name = String("/kotoba/") + f.name();
   size_t len = f.size();
-  uint8_t *buf = (len > 0 && len < 400000) ? (uint8_t *)ps_malloc(len) : nullptr;
+  uint8_t *buf = (len > 0 && len < SD_PHOTO_MAX) ? (uint8_t *)ps_malloc(len) : nullptr;
   bool ok = buf && f.read(buf, len) == len;
   f.close();
   dir.close();
@@ -103,7 +103,7 @@ void sdSendOne() {
     ok = sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, buf, len, extra, 6);
   }
   free(buf);
-  if (ok || len == 0 || len >= 400000) {
+  if (ok || len == 0 || len >= SD_PHOTO_MAX) {
     card().remove(name);
     if (sdQueued) sdQueued--;
   }

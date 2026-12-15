@@ -101,7 +101,7 @@ void bleInit() {
 
 void openPairing() {
   NimBLEDevice::deleteAllBonds();
-  pairingUntil = millis() + 120000;            // 2 minutes to pair a phone
+  pairingUntil = millis() + PAIRING_WINDOW_MS;  // 2 minutes to pair a phone
   if (connected) server->disconnect(connHandle);
   Serial.println("Pairing mode: pair from the app within 2 minutes");
 }

@@ -5,10 +5,10 @@
 // Sends one notification, waiting briefly if Bluetooth buffers are full.
 bool sendRaw(const uint8_t *d, size_t n) {
   if (!secured || !txChar) return false;
-  for (int tries = 0; tries < 200; tries++) {
+  for (int tries = 0; tries < NOTIFY_RETRIES; tries++) {
     if (!secured) return false;
     if (txChar->notify(d, n, connHandle)) return true;
-    delay(3);
+    delay(NOTIFY_RETRY_MS);
   }
   return false;
 }
@@ -41,8 +41,7 @@ void sendEvent(uint8_t ev, uint8_t arg) {
 
 // Messages while the phone isn't connected are kept (the last 30, with how long ago) and sent when it
 // connects again, so the activity log also shows what happened while you were away.
-#define LOG_KEEP 30
-static char logKeep[LOG_KEEP][120];
+static char logKeep[LOG_KEEP][LOG_KEEP_LEN];
 static uint32_t logKeepAt[LOG_KEEP];
 static uint8_t logKeepHead = 0, logKeepCount = 0;
 static portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
@@ -79,9 +78,9 @@ void sendKeptLogs() {
 }
 
 void sendLogNow(const char *text) {
-  uint8_t buf[300];
+  uint8_t buf[LOG_LINE_MAX + 1];
   size_t n = strlen(text);
-  if (n > 290) n = 290;
+  if (n > LOG_LINE_MAX) n = LOG_LINE_MAX;
   buf[0] = MSG_LOG;
   memcpy(buf + 1, text, n);
   sendRaw(buf, n + 1);
@@ -89,7 +88,7 @@ void sendLogNow(const char *text) {
 }
 
 void sendStatus() {
-  char js[700];
+  char js[STATUS_JSON_MAX];
   String ip = wifiReady() ? WiFi.localIP().toString() : String("");
   snprintf(js, sizeof js,
            "{\"proto\":%d,\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
@@ -106,8 +105,15 @@ void sendStatus() {
   used = strlen(js) - 1;
   js[used] = 0;
   voiceStatusJson(js + used, sizeof(js) - used);
-  uint8_t buf[710];
+  uint8_t buf[STATUS_JSON_MAX + 1];
   size_t n = strlen(js);
+  static bool toldBig = false;
+  if (!toldBig && n + 1 > maxPayload()) {      // a notification can't be longer than one packet
+    toldBig = true;
+    char m[90];
+    snprintf(m, sizeof m, "Warning: status text is %u bytes, more than one Bluetooth packet (%u)", (unsigned)n + 1, maxPayload());
+    sendLogNow(m);
+  }
   buf[0] = MSG_STATUS;
   memcpy(buf + 1, js, n);
   sendRaw(buf, n + 1);

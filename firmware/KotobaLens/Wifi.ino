@@ -94,7 +94,7 @@ void wifiStep() {
         sendLog(m);
       }
       sendStatus();
-    } else if (millis() - wifiStartedAt > 15000) {
+    } else if (millis() - wifiStartedAt > WIFI_JOIN_TIMEOUT_MS) {
       wifiOff(WS_FAILED);
       wifiRetryAt = millis() + WIFI_RETRY_MS;
       if (wifiTries++ % 6 == 0) {              // say so the first time, then once a minute
@@ -121,7 +121,7 @@ void wifiStep() {
     return;
   }
   web->handleClient();
-  if (readyBuf && millis() - readyAt > 20000) {   // the phone never fetched it
+  if (readyBuf && millis() - readyAt > WIFI_PHOTO_FETCH_MS) {   // the phone never fetched it
     dropReady();                                  // (a photo from the card stays on the card)
     if (++wifiMisses == 3)
       sendLog("The phone can't reach the clip over Wi-Fi: photos go over Bluetooth; Wi-Fi stays on for video");

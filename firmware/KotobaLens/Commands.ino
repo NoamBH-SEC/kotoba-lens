@@ -7,8 +7,14 @@
 // ---------------------------------------------------------------------
 // Returns true if a hardware setting changed (the clip then restarts to use it).
 bool applyConfig(const uint8_t *d, size_t n) {
-  char js[400];
-  if (n >= sizeof(js)) n = sizeof(js) - 1;
+  char js[CONFIG_JSON_MAX];
+  if (n >= sizeof(js)) {                       // cut off: the last settings would be lost without a word
+    char m[96];
+    snprintf(m, sizeof m, "Warning: settings text too long (%u bytes, room for %u); raise CONFIG_JSON_MAX",
+             (unsigned)n, (unsigned)sizeof(js) - 1);
+    sendLog(m);
+    n = sizeof(js) - 1;
+  }
   memcpy(js, d, n);
   js[n] = 0;
   cfg.checkSec = (uint16_t)jsonNum(js, "checkSec", cfg.checkSec);

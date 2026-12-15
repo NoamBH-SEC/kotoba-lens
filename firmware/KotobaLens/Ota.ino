@@ -54,7 +54,7 @@ void otaChunk(const uint8_t *d, size_t n) {
   memcpy(otaBuf + otaReceived, data, len);
   otaReceived += len;
   otaLastNack = 0xFFFFFFFF;
-  if (otaReceived - otaLastAck >= 16384 || otaReceived == otaSize) {
+  if (otaReceived - otaLastAck >= OTA_ACK_EVERY || otaReceived == otaSize) {
     sendOtaAck(otaReceived, OTA_RECEIVING);
     otaLastAck = otaReceived;
   }
