@@ -1,16 +1,20 @@
 // Kotoba Lens frame generation (see framegen.h).
 #include "framegen.h"
 
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "rife.h"
 #include "gpu.h"
 
 namespace {
+// ncnn's GPU instance is shared by every FrameGen: created with the first, destroyed with the last.
+std::mutex gpuLock;
 int gpuUsers = 0;
 
 struct FrameGen {
-    RIFE *rife = nullptr;
+    std::unique_ptr<RIFE> rife;
     bool gpu = false;
     std::vector<uint8_t> rgbA, rgbB, rgbOut;
 };
@@ -26,25 +30,27 @@ void rgbaToRgb(const uint8_t *src, int w, int h, int stride, std::vector<uint8_t
 }  // namespace
 
 extern "C" void *fg_create(const char *modelDir, int gpu, int threads) {
-    auto *f = new FrameGen();
+    if (!modelDir) return nullptr;
+    std::unique_ptr<FrameGen> f(new FrameGen());
     int gpuId = -1;
     if (gpu) {
+        std::lock_guard<std::mutex> g(gpuLock);
         if (gpuUsers == 0) ncnn::create_gpu_instance();
         if (ncnn::get_gpu_count() > 0) {
             gpuId = ncnn::get_default_gpu_index();
             gpuUsers++;
             f->gpu = true;
         } else if (gpuUsers == 0) {
-            ncnn::destroy_gpu_instance();
+            ncnn::destroy_gpu_instance();     // no Vulkan GPU: the CPU does it
         }
     }
     // gpuid, tta, tta temporal, uhd, threads, rife v2, rife v4
-    f->rife = new RIFE(gpuId, false, false, false, threads > 0 ? threads : 4, false, true);
+    f->rife.reset(new RIFE(gpuId, false, false, false, threads > 0 ? threads : 4, false, true));
     if (f->rife->load(std::string(modelDir)) != 0) {
-        fg_destroy(f);
+        fg_destroy(f.release());
         return nullptr;
     }
-    return f;
+    return f.release();
 }
 
 extern "C" int fg_interpolate(void *p, const uint8_t *a, const uint8_t *b, int w, int h, int stride, float t, uint8_t *out) {
@@ -73,7 +79,10 @@ extern "C" int fg_uses_gpu(void *p) { return p && ((FrameGen *)p)->gpu ? 1 : 0; 
 extern "C" void fg_destroy(void *p) {
     auto *f = (FrameGen *)p;
     if (!f) return;
-    delete f->rife;
-    if (f->gpu && --gpuUsers == 0) ncnn::destroy_gpu_instance();
+    f->rife.reset();                          // its GPU objects go before the shared instance
+    if (f->gpu) {
+        std::lock_guard<std::mutex> g(gpuLock);
+        if (--gpuUsers == 0) ncnn::destroy_gpu_instance();
+    }
     delete f;
 }

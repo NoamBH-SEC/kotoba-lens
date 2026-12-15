@@ -6,6 +6,7 @@
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_kotobalens_video_FrameGen_nativeCreate(JNIEnv *env, jclass, jstring dir, jboolean gpu, jint threads) {
     const char *d = env->GetStringUTFChars(dir, nullptr);
+    if (!d) return 0;                          // out of memory: Java sees a null handle
     void *fg = fg_create(d, gpu ? 1 : 0, threads);
     env->ReleaseStringUTFChars(dir, d);
     return (jlong)fg;

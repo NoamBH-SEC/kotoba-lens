@@ -273,6 +273,17 @@ class VideoService : Service() {
         return androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
     }
 
+    /**
+     * Android 15 and later allow these kinds of background work about 6 hours a day; when that runs out the
+     * service must stop within seconds or the app is closed. The job stops cleanly (it can be started again).
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        AppState.log("Video: Android's daily limit for background video work was reached; stopping the job")
+        VideoJobs.cancelCurrent()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         if (running) VideoJobs.cancelCurrent()      // only if Android stops the service mid-job
         super.onDestroy()

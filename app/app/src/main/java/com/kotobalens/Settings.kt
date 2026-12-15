@@ -17,12 +17,29 @@ class Settings private constructor(ctx: Context) {
         changes.value = changes.value + 1
     }
     private fun s(k: String, d: String) = p.getString(k, d) ?: d
+
+    // Secrets are stored encrypted with a key in Android's Keystore (data/SecretBox.kt), and kept decrypted
+    // in memory only. A value saved by an older version (plain text) is encrypted the first time it's read.
+    private val secrets = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun secret(k: String): String = secrets.getOrPut(k) {
+        val stored = s(k, "")
+        val plain = com.kotobalens.data.SecretBox.open(stored)
+        if (plain.isNotEmpty() && !com.kotobalens.data.SecretBox.isSealed(stored)) {
+            val sealed = com.kotobalens.data.SecretBox.seal(plain)
+            if (sealed != plain) edit { putString(k, sealed) }
+        }
+        plain
+    }
+    private fun setSecret(k: String, v: String) {
+        secrets[k] = v
+        edit { putString(k, com.kotobalens.data.SecretBox.seal(v)) }
+    }
     private fun i(k: String, d: Int) = p.getInt(k, d)
     private fun f(k: String, d: Float) = p.getFloat(k, d)
     private fun b(k: String, d: Boolean) = p.getBoolean(k, d)
 
     // ---- Gemini ----
-    var apiKey: String get() = s("apiKey", ""); set(v) = edit { putString("apiKey", v.trim()) }
+    var apiKey: String get() = secret("apiKey"); set(v) = setSecret("apiKey", v.trim())
     var visionModels: String
         get() = s("visionModels", DEFAULT_VISION_MODELS); set(v) = edit { putString("visionModels", v.trim()) }
     var ttsModels: String
@@ -185,7 +202,7 @@ class Settings private constructor(ctx: Context) {
     // ---- Updates ----
     /** Your GitHub repository, like "noam/kotoba-lens". */
     var githubRepo: String get() = s("githubRepo", ""); set(v) = edit { putString("githubRepo", v.trim().removePrefix("https://github.com/").trim('/')) }
-    var githubToken: String get() = s("githubToken", ""); set(v) = edit { putString("githubToken", v.trim()) }
+    var githubToken: String get() = secret("githubToken"); set(v) = setSecret("githubToken", v.trim())
 
     // ---- The paired clip ----
     var deviceAddress: String get() = s("deviceAddress", ""); set(v) = edit { putString("deviceAddress", v) }

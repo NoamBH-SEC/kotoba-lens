@@ -398,11 +398,18 @@ fun HistoryScreen() {
     val s = Settings.get(ctx)
     s.changes.collectAsState().value
     val store = remember { Store(ctx) }
-    val days = remember { store.days() }
-    var day by remember { mutableStateOf(days.firstOrNull() ?: store.today()) }   // journal and summary
+    // Read from storage in the background, so a long history never holds up the screen
+    var days by remember { mutableStateOf(emptyList<String>()) }
+    var daysLoaded by remember { mutableStateOf(false) }
+    var day by remember { mutableStateOf(store.today()) }   // journal and summary
+    LaunchedEffect(Unit) {
+        days = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.days() }
+        days.firstOrNull()?.let { day = it }
+        daysLoaded = true
+    }
     val range = rememberRangeState("1d")                                            // sentences
     val allKinds = HistoryKinds.TALK + HistoryKinds.SENTENCES
-    var entries by remember { mutableStateOf(store.entriesIn(range.from, range.to, allKinds)) }
+    var entries by remember { mutableStateOf(emptyList<Entry>()) }
     var summary by remember { mutableStateOf(store.summary(day)) }
     var memories by remember { mutableStateOf(store.memories()) }
     var newMemory by remember { mutableStateOf("") }
@@ -426,7 +433,7 @@ fun HistoryScreen() {
                 Icon(KIcons.ChevronRight, null, Modifier.size(16.dp))
             }
         }
-        if (days.isEmpty()) {
+        if (daysLoaded && days.isEmpty()) {
             EmptyState("Nothing saved yet", "Everything the clip says is kept here by day, with its photo. Start the " +
                 "app on the Home tab and press the clip's button.")
             return@item

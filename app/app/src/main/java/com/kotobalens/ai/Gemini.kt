@@ -251,7 +251,7 @@ class Gemini(ctx: Context) {
                 val t0 = System.currentTimeMillis()
                 val h = post(model, body)
                 countCall(model)
-                AppState.log("$model: HTTP ${h.code} in ${System.currentTimeMillis() - t0} ms")
+                if (h.code == 200) AppState.log("$model: answered in ${System.currentTimeMillis() - t0} ms")   // failures: post()
                 if (h.code == 200) {
                     val text = runCatching {
                         val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)

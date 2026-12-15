@@ -9,6 +9,9 @@ import java.nio.ByteOrder
  * The clip's video files: AVI with MJPEG frames and 16 kHz mono sound (see firmware/KotobaLens/avi.h).
  * An empty video chunk means "show the previous frame again", so time stays right when frames were skipped.
  */
+/** The biggest frame or sound chunk accepted from a file (a 1080p JPEG is well under 1 MB). */
+private const val MAX_CHUNK = 4_000_000
+
 class AviFile private constructor(
     val file: File,
     val width: Int,
@@ -73,7 +76,10 @@ class AviFile private constructor(
                     while (i + 16 <= buf.size) {
                         val id = String(buf, i, 4, Charsets.ISO_8859_1)
                         val off = (bb.getInt(i + 8).toLong() and 0xFFFFFFFFL) + moviStart + 8   // past the chunk header
-                        val size = bb.getInt(i + 12)
+                        // A damaged index (power cut, bad card) must not point outside the file: such an entry
+                        // becomes an empty slot (the previous frame is shown again) instead of a huge read
+                        val raw = bb.getInt(i + 12)
+                        val size = if (raw < 0 || raw > MAX_CHUNK || off + raw > len) 0 else raw
                         if (id.endsWith("dc") || id.endsWith("db")) slots += off to size
                         else if (id.endsWith("wb")) sound += off to size
                         i += 16
