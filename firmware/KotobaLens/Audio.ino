@@ -22,59 +22,56 @@ void micRelease() {
   if (micUsers > 0 && --micUsers == 0) mic.end();
 }
 
-// ---- "Hi ESP" recordings: they stop by themselves when you stop speaking (no button). During a video the
-// microphone belongs to the video, so the question is taken from the video's sound (via the voice task).
+// ---- "Hi ESP" recordings: started by the voice task the moment it hears "Hi ESP" and filled from the same
+// sound it listens to, so nothing between "Hi ESP" and your words is lost ("Hi ESP start recording" in one go
+// works). They stop by themselves when you stop speaking. During a video that sound is the video's.
 static bool recAuto = false;                 // stops at the end of speech
-volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord (video running), not recordStep
+volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord, not recordStep
 volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
-static uint32_t vadNoise = 0, vadLastLoud = 0;
+static float vadNoise = 0, vadPeak = 0;
+static uint32_t vadLastLoud = 0;
 static int vadLoudBlocks = 0;
 static bool vadHeard = false;
 
-static void vadReset() { vadNoise = 0; vadLastLoud = millis(); vadLoudBlocks = 0; vadHeard = false; }
-
-// True when an automatic recording should end: about 1.2 s quiet after speech, nothing said within 5 s,
-// or 10 s in all. "Loud" is measured against the room's own background level, learned as it goes.
-static bool vadStep(const int16_t *s, int n) {
+// Levels are measured after the voice task's automatic gain, which brings speech to about 2000-6000 whatever
+// the microphone's distance; the room's background is learned as it goes, starting from a low guess (so
+// speaking straight away still counts as speech).
+static bool vadStep(const int16_t *s, int n, float gain) {
   if (n <= 0) return false;
   int64_t sum = 0;
   for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
-  uint32_t rms = (uint32_t)sqrtf((float)sum / n);
-  if (vadNoise == 0) vadNoise = rms < 20 ? 20 : rms;
-  bool loud = rms > vadNoise * 3 && rms > 120;
-  if (!loud) vadNoise = rms < vadNoise ? (vadNoise * 7 + rms) / 8 : vadNoise + 1;   // follows quiet down fast, up slowly
+  float g = sqrtf((float)sum / n) * gain;
+  if (g > vadPeak) vadPeak = g;
+  float floorLevel = vadNoise * 2.5f > 900 ? vadNoise * 2.5f : 900;
+  bool loud = g > floorLevel;
+  if (!loud) vadNoise = g < vadNoise ? (vadNoise * 3 + g) / 4 : vadNoise + (g - vadNoise) / 64;
   uint32_t now = millis();
-  if (loud) { vadLastLoud = now; if (++vadLoudBlocks >= 3) vadHeard = true; }
+  if (loud) { vadLastLoud = now; if (++vadLoudBlocks >= 2) vadHeard = true; }
   uint32_t el = now - recordStart;
-  if (el > 10000) return true;
-  if (!vadHeard) return el > 5000;
-  return now - vadLastLoud > 1200;
+  if (el > 10000) return true;                 // 10 s at most
+  if (!vadHeard) return el > 5000;             // nothing said within 5 s
+  return now - vadLastLoud > 1000;             // 1 s quiet after speaking
 }
 
-// Called by the voice task with the video's sound while an automatic recording runs during a video.
-void voiceFeedRecord(const int16_t *s, int n) {
+// Voice task, on "Hi ESP": start recording from the very next sound.
+bool wakeRecordingBegin() {
+  if (!micOk || !micBuf || recording) return false;
+  vadNoise = 300; vadPeak = 0; vadLoudBlocks = 0; vadHeard = false;
+  micLen = 0;
+  recordStart = millis();
+  vadLastLoud = recordStart;
+  recordMaxMs = 10500;
+  recordPurpose = 2;
+  recAuto = true; recFeedDone = false; recFromFeed = true;
+  recording = true;
+  return true;
+}
+
+// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), and the gain it would apply.
+void voiceFeedRecord(const int16_t *s, int n, float gain) {
   if (!recording || !recFromFeed || recFeedDone) return;
   for (int i = 0; i < n && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(s[i]);
-  if (vadStep(s, n) || micLen >= MIC_MAX) recFeedDone = true;
-}
-
-// "Hi ESP": record the question that follows, ending when you stop speaking.
-void startWakeRecording() {
-  if (!micOk || !micBuf || recording) return;
-  vadReset();
-  if (vidRec) {                                // the video owns the microphone: take its sound instead
-    micLen = 0;
-    recordStart = millis();
-    recordMaxMs = 10500;
-    recordPurpose = 2;
-    recAuto = true; recFromFeed = true; recFeedDone = false;
-    recording = true;
-    led(true);
-    return;
-  }
-  recAuto = true;
-  startRecording(10500, 2);
-  if (!recording) recAuto = false;
+  if (vadStep(s, n, gain) || micLen >= MIC_MAX) recFeedDone = true;
 }
 
 void startRecording(uint16_t maxMs, uint8_t purpose) {
@@ -96,9 +93,13 @@ void stopRecording() {
   recording = false;
   led(false);
   if (!recFromFeed) micRelease();              // the microphone is off unless someone needs it
-  if (recAuto && !vadHeard) {                  // nothing was said after "Hi ESP": send next to nothing
-    if (micLen > 100) micLen = 100;            // (the app calls it too short, without asking Gemini)
-    sendLog("Hi ESP: no question heard after it");
+  if (recAuto && !vadHeard) {
+    char m[96];
+    if (vadPeak < 600) {                       // silence after "Hi ESP": send next to nothing
+      if (micLen > 100) micLen = 100;          // (the app calls it too short, without asking Gemini)
+      snprintf(m, sizeof m, "Hi ESP: nothing heard after it (loudest %d)", (int)vadPeak);
+    } else snprintf(m, sizeof m, "Hi ESP: speech end not clear (loudest %d); sending 5 s", (int)vadPeak);
+    sendLog(m);
   }
   recAuto = false; recFromFeed = false; recFeedDone = false;
   sendEvent(EV_TALK_END, recordPurpose);
@@ -113,7 +114,7 @@ void recordStep() {
   if (recFromFeed) { if (recFeedDone || millis() - recordStart >= recordMaxMs + 1000) stopRecording(); return; }
   size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
   for (size_t i = 0; i < got && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(buf[i]);
-  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs || (recAuto && vadStep(buf, (int)got))) stopRecording();
+  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs) stopRecording();
 }
 
 // ---------------------------------------------------------------------

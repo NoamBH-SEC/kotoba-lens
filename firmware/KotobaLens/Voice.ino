@@ -115,7 +115,7 @@ static void voiceTask(void *) {
     have += got;
     if (have < chunk) continue;
     have = 0;
-    if (recording && recFromFeed) { voiceFeedRecord(buf, chunk); continue; }   // a question during a video
+    if (recording && recFromFeed) { voiceFeedRecord(buf, chunk, voiceGain); continue; }   // what follows "Hi ESP"
     // The clip's own speaker is playing (or just stopped): don't listen, so it can't wake itself
     if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { voiceCooldownUntil = millis() + 2000; continue; }
     voiceLevel(buf, chunk);
@@ -129,6 +129,7 @@ static void voiceTask(void *) {
     }
     if (st > 0) {                                   // WAKENET_DETECTED: "Hi ESP"
       if ((int32_t)(millis() - voiceCooldownUntil) >= 0 && !recording) {
+        if (secured) wakeRecordingBegin();         // record from the very next sound, no gap
         voiceWake = true;
         voiceCooldownUntil = millis() + 2500;      // one at a time
       }
@@ -327,17 +328,15 @@ void voiceLoop() {
   if (!voiceWanted && (voiceState == 2 || voiceState == 4 || voiceState == 5)) voiceState = 0;
   if (!voiceWake) return;
   voiceWake = false;
-  if (recording) return;
-  if (!secured) {                                   // the phone understands what you say
-    sendLog("Heard \"Hi ESP\", but the phone isn't connected");
+  if (!(recording && recFromFeed && recordPurpose == 2)) {   // the voice task couldn't start the recording
+    sendLog(secured ? "Heard \"Hi ESP\", but the microphone is busy" : "Heard \"Hi ESP\", but the phone isn't connected");
     beepKind(3);
     return;
   }
   sendLog("Heard \"Hi ESP\": listening");
-  beepKind(9);
+  led(true);
   sendEvent(EV_TALK_START, 2);
-  startWakeRecording();
-  if (!recording) beepKind(3);
+  beepKind(9);                                      // (if a speaker is fitted; recorded too, which is harmless)
 }
 
 void voiceStopAll() { voiceStop(); }
