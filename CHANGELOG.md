@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.109
 - **Fixed: the clip crashed and restarted when it heard "Hi ESP".** The crash came from resetting WakeNet after a wake-up, in a mode meant for WakeNet 10. The clip now uses the mode Espressif tests WakeNet 9 with, at the same strictness (threshold 0.63), and never resets it. After a recording or the clip's speaker, wake-ups are ignored for 2 seconds so it can't wake twice. Needs the new clip firmware.
 - **Fixed: a successful speech model install said "Sending failed: Read timed out".** The app no longer waits for the rest of the clip's answer, since the clip restarts straight after answering.
 
