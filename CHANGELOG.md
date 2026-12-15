@@ -2,6 +2,19 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+From the pre-release review, plus the voice commands log of 15 December.
+
+- **Voice commands no longer run the clip out of memory.** The log showed the clip's ordinary memory falling to 8 KB once the speech engine was set up, until opening a file on the card failed and the clip restarted (and Wi-Fi dropped). The engine's many small allocations now go to the large memory chip while it's set up, and its sound buffer lives there too.
+- **"Install the speech model" only appears when the model is missing or incomplete.** After a voice restart the message no longer sends you to reinstall it. The install keeps going if you leave the screen.
+- **Privacy pause survives a restart:** the clip remembers it was paused, photos kept on its card wait while paused, and the app (not the clip) decides whether it's paused. Card photos that arrive while paused or not capturing are dropped.
+- **Updates fail safe:** every download is size-checked, and the firmware and speech model need their published checksum to match, or nothing is installed.
+- **New firmware is kept only after 3 minutes** connected to the phone; a firmware that crashes sooner goes back to the previous one by itself.
+- Gemini key and GitHub token are stored encrypted (Android Keystore).
+- Sturdier: damaged video indexes, Android 15's limit on long background video work, History loading off the main thread, speaker data bounds, the card mounted from one place only, safer stopping of voice commands.
+- Behind the scenes: build versions pinned, tests for the protocol and parsers, and lint run before every release.
+
 ## 2.0.83
 
 - **Photos while voice commands are on:** the camera now gets its memory before the speech engine takes its share, and stays set up while voice commands run. Before, with voice commands on, the camera often couldn't start, so capturing showed as on but no photos or sentences came.
