@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.100
 - **Voice commands pause and resume capturing, with or without the phone.** With the phone connected, "Kotoba stop capturing Japanese" now pauses capturing (it used to stop it), and "Kotoba start capturing Japanese" resumes or starts it in Japanese mode. Without the phone, they pause and resume the clip's own photos, which wait on the microSD card. The clip's speaker plays four notes going up (photos on) or down (paused) so you know it heard you. The error beep means there's no microSD card to keep photos on. When the phone is back, the app follows what you chose on the clip instead of overriding it. The same goes for a button hold (2 s) made while the phone was away.
 - **The clip keeps your "when to look" and "rest" settings through a restart.** They used to come back only once the phone reconnected, so after waking from deep sleep without the phone the clip used its defaults (resting after 5 minutes instead of your setting).
 
