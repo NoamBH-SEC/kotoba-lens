@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.121
 - **History: "Add to flashcards" and "Send to Anki now".** The old "Add as a flashcard" only added the word to the app's own list (Learn → flashcards), but it read as if it went to Anki. Now "Add to flashcards" says where the card went, and "Send to Anki now" puts it straight into AnkiDroid and says whether it worked.
 - **Fixed: the video Picture size buttons didn't show the size you picked.** The setting changed, but the choice didn't redraw.
 - **The update progress (downloading 45%…) shows right under the Install buttons**, not after the list of changes.
