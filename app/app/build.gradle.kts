@@ -60,10 +60,16 @@ android {
     }
     buildFeatures { compose = true }
     lint {
-        // The AnkiDroid library adds lint rules meant for AnkiDroid's own code; they don't apply here.
+        // Run by CI before a release (gradle lintRelease): errors stop the release. The AnkiDroid library adds
+        // rules meant for AnkiDroid's own code, so only Android's own checks count here.
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        checkDependencies = false
+        xmlReport = false
+        textReport = true
+        textOutput = File("stdout")   // printed in the build log
     }
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 kotlin {
@@ -71,6 +77,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // Android's org.json is only a stub in unit tests
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))

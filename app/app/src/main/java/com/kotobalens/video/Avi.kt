@@ -5,13 +5,13 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** The biggest frame or sound chunk accepted from a file (a 1080p JPEG is well under 1 MB). */
+private const val MAX_CHUNK = 4_000_000
+
 /**
  * The clip's video files: AVI with MJPEG frames and 16 kHz mono sound (see firmware/KotobaLens/avi.h).
  * An empty video chunk means "show the previous frame again", so time stays right when frames were skipped.
  */
-/** The biggest frame or sound chunk accepted from a file (a 1080p JPEG is well under 1 MB). */
-private const val MAX_CHUNK = 4_000_000
-
 class AviFile private constructor(
     val file: File,
     val width: Int,
