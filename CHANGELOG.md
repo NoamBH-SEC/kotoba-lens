@@ -2,6 +2,9 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Fixed: Check for updates sometimes stopped working until the app was restarted.** Leaving the screen while a check was running left the button spinning and unusable, and after Disconnect the button (and the app's Install button) did nothing at all. Checks now finish whatever screen you're on and work without the clip connected. "Up to date" also shows when the last check ran, so a check that finds nothing new is visible.
+
 ## 2.0.96
 - **Clip Wi-Fi: one setting.** The clip now joins the Wi-Fi your phone is on. The first time the phone is on a network the clip doesn't know, type its password once (Settings → The clip → Wi-Fi, or on the Video screen); after that the clip follows the phone on its own. When the phone is on mobile data it uses the phone's hotspot, if you've added it. The separate home Wi-Fi, hotspot and "the clip joins, for video" settings are gone; what you had entered is moved into the new list.
 - **Fixed: the clip's Wi-Fi dropped for a moment when switching screens.** Opening or leaving the Video screen could move the clip between your hotspot and home Wi-Fi, or switch its Wi-Fi off and on. The network no longer depends on the screen, and after leaving the Video screen the clip stays on Wi-Fi for 10 minutes. A moment where Android doesn't say the network's name no longer turns the clip's Wi-Fi off.

@@ -10,17 +10,48 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import com.kotobalens.ota.Updater
 import com.kotobalens.ui.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** The newest release, shared so a check on the Clip tab also shows in Settings and back. */
 private val latestRelease = mutableStateOf<Updater.Release?>(null)
+/** When the last check finished (HH:mm), so a check that finds nothing new still shows it ran. */
+private val checkedAt = mutableStateOf("")
+
+/**
+ * Update checks and app downloads run here, not in the screen's scope: leaving the screen mid-check used to
+ * cancel the check and leave the button spinning ("Checking…") until the app restarted. They also don't need
+ * the background service, which isn't running after Disconnect (the button used to do nothing then).
+ */
+private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+private var checkJob: Job? = null
+
+private fun checkForUpdates(ctx: android.content.Context) {
+    if (checkJob?.isActive == true) return
+    AppState.update.value = "Checking…"
+    checkJob = updateScope.launch {
+        try {
+            Updater(ctx.applicationContext).latest()
+                .onSuccess {
+                    latestRelease.value = it
+                    checkedAt.value = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                    AppState.update.value = ""
+                }
+                .onFailure { AppState.update.value = it.message ?: "Couldn't check" }
+        } finally {
+            if (AppState.update.value == "Checking…") AppState.update.value = ""
+        }
+    }
+}
 
 /**
  * App and clip updates together: one check, then a row for the app and a row for the clip, each with its own
@@ -29,7 +60,6 @@ private val latestRelease = mutableStateOf<Updater.Release?>(null)
 @Composable
 fun UpdatesSection() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val progress by AppState.update.collectAsState()
     val fw by AppState.clipFirmware.collectAsState()
     val conn by AppState.conn.collectAsState()
@@ -53,16 +83,17 @@ fun UpdatesSection() {
         }
     }
 
-    Line("App", appVersion, when { release == null -> ""; appOld -> "${release.version} is out"; else -> "Up to date" },
+    val upToDate = "Up to date" + if (checkedAt.value.isNotEmpty()) " (checked ${checkedAt.value})" else ""
+    Line("App", appVersion, when { release == null -> ""; appOld -> "${release.version} is out"; else -> upToDate },
         if (appOld) ({
             Button(onClick = {
-                val svc = service() ?: return@Button
                 val r = latestRelease.value ?: return@Button
-                svc.scope.launch { AppState.update.value = svc.updater.updateApp(r) { AppState.update.value = it } }
+                val app = ctx.applicationContext
+                updateScope.launch { AppState.update.value = Updater(app).updateApp(r) { AppState.update.value = it } }
             }) { Text("Install ${release!!.version}") }
         }) else null)
     Line("Clip firmware", fw.ifEmpty { "Unknown until connected" },
-        when { release == null -> ""; clipOld && fw.isNotEmpty() -> "${release.version} is out"; clipOld -> ""; else -> "Up to date" },
+        when { release == null -> ""; clipOld && fw.isNotEmpty() -> "${release.version} is out"; clipOld -> ""; else -> upToDate },
         if (clipOld) ({
             Button(onClick = {
                 val svc = service() ?: return@Button
@@ -73,14 +104,7 @@ fun UpdatesSection() {
         }) else null)
 
     Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-        OutlinedButton(onClick = {
-            val svc = service() ?: return@OutlinedButton
-            AppState.update.value = "Checking…"
-            scope.launch {
-                svc.updater.latest().onSuccess { latestRelease.value = it; AppState.update.value = "" }
-                    .onFailure { AppState.update.value = it.message ?: "Couldn't check" }
-            }
-        }, loading = progress == "Checking…") { Text("Check for updates") }
+        OutlinedButton(onClick = { checkForUpdates(ctx) }, loading = progress == "Checking…") { Text("Check for updates") }
     }
     if (release != null && (appOld || clipOld)) {
         if (release.notes.isNotBlank()) Hint("What's new:\n" + release.notes.take(600), Modifier.padding(top = K.s8))

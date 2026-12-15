@@ -129,8 +129,7 @@ fun ClipScreen() {
         Title("Earlier firmware")
         Hint("Every build is kept on GitHub. If a new firmware doesn't behave as expected, put an earlier one back.")
         if (older.isEmpty()) TextButton(onClick = {
-            val svc = service() ?: return@TextButton
-            scope.launch { svc.updater.recent().onSuccess { older = it }.onFailure { AppState.update.value = it.message ?: "Couldn't load" } }
+            scope.launch { Updater(ctx).recent().onSuccess { older = it }.onFailure { AppState.update.value = it.message ?: "Couldn't load" } }
         }, modifier = Modifier.padding(top = K.s4)) { Text("Show earlier versions") }
         for (r in older) {
             Panel(Modifier.padding(vertical = K.s4)) {
