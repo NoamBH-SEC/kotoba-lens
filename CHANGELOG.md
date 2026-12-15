@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.123
 - **Fixed: the clip's video list stayed on "Loading…", then "The clip didn't answer in time".** After the clip starts, it counts its card's free space once. On a big card that can take a minute or more, and the count holds the card the whole time. The 2.0.94 fix moved the count to the background, but the list still waited behind it, past the app's 40 s limit. The app also sent a new list request every time the clip's status changed, so requests queued up and all timed out. Now:
   - While the count runs, the clip answers at once with "checking the card". The app shows that and asks again every 5 seconds, and the list appears by itself.
   - The app sends one list request at a time.
