@@ -139,6 +139,9 @@ class Settings private constructor(ctx: Context) {
     /** A Wi-Fi network the clip may join: one the phone uses (the clip follows the phone) or the phone's hotspot. */
     class ClipNet(val ssid: String, val pass: String, val hotspot: Boolean = false)
 
+    /** The last saved network the clip was sent (used when Android won't say which Wi-Fi the phone is on). */
+    var lastClipSsid: String get() = s("lastClipSsid", ""); set(v) = edit { putString("lastClipSsid", v) }
+
     /**
      * The networks the clip knows, saved encrypted (passwords included). The clip joins the one the phone is
      * on; when the phone isn't on Wi-Fi, the phone's hotspot (if saved). Replaces the separate home Wi-Fi,

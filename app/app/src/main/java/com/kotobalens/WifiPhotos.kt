@@ -55,6 +55,51 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     fun connectNow() { manualUntil = System.currentTimeMillis() + VIDEO_HOLD_MS; retryNow() }
     fun disconnectNow() { manualUntil = 0; videoHoldUntil = 0; scope.launch { evaluate() } }
 
+    fun hasLocation(): Boolean = androidx.core.content.ContextCompat.checkSelfPermission(ctx,
+        android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun locationOn(): Boolean = runCatching {
+        ctx.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled ?: true
+    }.getOrDefault(true)
+
+    /**
+     * Retry / Try again: tries now, then says in plain words what happened or what's in the way, so the button
+     * always shows a result. Waits up to about 8 s for the clip.
+     */
+    suspend fun retryAndExplain(): String {
+        val b = ble()
+        if (b == null || !b.ready) return "Connect the clip first (Bluetooth)."
+        if (!s.clipWifi) return "Clip Wi-Fi is switched off."
+        val nets = s.clipNetworks
+        if (nets.isEmpty()) return "No network is saved for the clip yet: Settings → The clip → Wi-Fi."
+        val onWifi = wifiNetwork() != null
+        val name = currentSsid()
+        manualUntil = maxOf(manualUntil, System.currentTimeMillis() + VIDEO_HOLD_MS)   // something to join for
+        retryNow()
+        val hint = when {
+            !onWifi && nets.none { it.hotspot } -> return "The phone isn't on Wi-Fi, and no hotspot is saved for the clip " +
+                "(Settings → The clip → Wi-Fi → Add the phone's hotspot)."
+            onWifi && name == null && !hasLocation() -> "The app isn't allowed to see which Wi-Fi the phone is on (Location " +
+                "isn't allowed: a \"Only this time\" permission runs out when the app closes). Allow Location below, " +
+                "choosing \"While using the app\". Meanwhile the clip tries \"${s.lastClipSsid.ifEmpty { "your saved network" }}\". "
+            onWifi && name == null && !locationOn() -> "Location is switched off on the phone, so Android won't say which Wi-Fi it's on. " +
+                "Switch Location on. Meanwhile the clip tries \"${s.lastClipSsid.ifEmpty { "your saved network" }}\". "
+            onWifi && name != null && nets.none { it.ssid == name } -> return "The phone is on \"$name\", which isn't saved for the " +
+                "clip: type its password in Settings → The clip → Wi-Fi."
+            else -> ""
+        }
+        for (i in 0 until 16) {
+            kotlinx.coroutines.delay(500)
+            if (AppState.clipWifi.value == "ready") return hint + "Connected: the clip is on \"${AppState.clipWifiNetwork.value}\"."
+        }
+        return hint + when (AppState.clipWifi.value) {
+            "connecting" -> "The clip is still joining \"${AppState.clipWifiNetwork.value}\"…"
+            "failed" -> "The clip couldn't join \"${AppState.clipWifiNetwork.value}\": check its password in Settings → The clip → Wi-Fi."
+            "unreachable" -> "The clip joined, but the phone can't reach it (a VPN, or a router that keeps devices apart)."
+            else -> if (AppState.clipWifiNetwork.value.isEmpty()) "Nothing was sent to the clip: no saved network matches." +
+                " Check Settings → The clip → Wi-Fi." else "The clip hasn't answered yet; it retries every 10 seconds."
+        }
+    }
+
     /** Forget earlier failures and try Wi-Fi again now (opening the Video screen, the switch, "Try again"). */
     fun retryNow() {
         retryAfter = 0
@@ -155,7 +200,11 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         val pick = when {
             // Android sometimes doesn't say the name for a moment: keep the last answer rather than turning the
             // clip's Wi-Fi off and on (with Location off it never says, so nothing is kept for long)
+            // Android won't say at all (Location not allowed, e.g. a "Only this time" permission that ran out, or
+            // Location switched off): the phone is still on Wi-Fi, so try the network it was on last, or the only
+            // saved one. Worst case the clip tries a network that isn't here and the screen says it couldn't join.
             now == null -> lastNet?.takeIf { l -> nets.any { it.ssid == l.ssid } && System.currentTimeMillis() - lastNetAt < 60_000 }
+                ?: nets.filter { !it.hotspot }.let { home -> home.firstOrNull { it.ssid == s.lastClipSsid } ?: home.singleOrNull() }
             now.isNotEmpty() -> nets.firstOrNull { it.ssid == now }   // the phone's network (null: not saved yet)
             else -> nets.firstOrNull { it.hotspot }              // the phone is on mobile data: its hotspot
         }
@@ -179,6 +228,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         val m = byteArrayOf(Protocol.CMD_WIFI_SET.toByte(), ssid.size.toByte()) + ssid + byteArrayOf(pass.size.toByte()) + pass
         if (b.write(m)) {
             sentCreds = key
+            if (!net.hotspot) s.lastClipSsid = name
             AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
         }
     }

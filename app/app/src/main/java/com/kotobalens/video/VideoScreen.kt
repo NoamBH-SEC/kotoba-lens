@@ -152,8 +152,14 @@ fun VideoScreen(onBack: () -> Unit) {
             s.clipWifi = it
             if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()
         }
+        var tryMsg by remember { mutableStateOf("") }
         if (s.clipWifi && wifi in setOf("failed", "unreachable", "off", "no network saved") && ready)
-            TextButton(onClick = { service()?.wifi?.retryNow() }) { Text("Try again now") }
+            TextButton(onClick = {
+                val w = service()?.wifi ?: return@TextButton
+                tryMsg = "Trying…"
+                scope.launch { tryMsg = w.retryAndExplain() }
+            }) { Text(if (tryMsg == "Trying…") "Trying…" else "Try again now") }
+        if (tryMsg.isNotEmpty() && tryMsg != "Trying…") Hint(tryMsg)
 
         // ---- Record on the clip's card
         Title("Record on the clip")

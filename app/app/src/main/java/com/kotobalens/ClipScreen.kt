@@ -220,23 +220,26 @@ private fun ClipWifiControls(ready: Boolean, state: String, ip: String) {
             if (wifi?.manual == true) OutlinedButton(onClick = { why = ""; wifi.disconnectNow() }) { Text("Disconnect") }
         } else OutlinedButton(onClick = {
             val w = service()?.wifi ?: return@OutlinedButton
-            w.connectNow()
             why = "Connecting…"
-            scope.launch {
-                kotlinx.coroutines.delay(4000)
-                why = when (AppState.clipWifi.value) {
-                    "ready", "connecting" -> ""
-                    "no network saved" -> "Save a network for the clip first: Settings → The clip → Wi-Fi."
-                    "failed" -> "The clip couldn't join. Check the password in Settings → The clip → Wi-Fi, then Retry."
-                    else -> if (AppState.clipWifiNetwork.value.isEmpty())
-                        "The phone isn't on a network saved for the clip, and isn't on mobile data with its hotspot " +
-                            "added. Join a saved network, or add it in Settings → The clip → Wi-Fi."
-                    else "Still waiting for the clip; tap Retry."
-                }
-            }
+            scope.launch { why = w.retryAndExplain() }
         }, loading = why == "Connecting…") { Text("Connect to Wi-Fi") }
         if (state == "failed" || state == "unreachable" || state == "connecting")
-            OutlinedButton(onClick = { why = ""; service()?.wifi?.retryNow() }, icon = KIcons.Repeat) { Text("Retry") }
+            OutlinedButton(onClick = {
+                val w = service()?.wifi ?: return@OutlinedButton
+                why = "Connecting…"
+                scope.launch { why = w.retryAndExplain() }
+            }, icon = KIcons.Repeat, loading = why == "Connecting…") { Text("Retry") }
+    }
+    // Without Location, Android won't tell the app which Wi-Fi the phone is on
+    val askLoc = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        service()?.wifi?.locationAllowed(); why = ""
+    }
+    if (ready && s.clipWifi && wifi != null && !wifi.hasLocation()) {
+        Hint("The app can't see which Wi-Fi the phone is on: Location isn't allowed. Choose \"While using the app\" " +
+            "(\"Only this time\" runs out when the app closes, and the clip then stops joining).", Modifier.padding(top = K.s8))
+        OutlinedButton(onClick = { askLoc.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.padding(top = K.s4)) { Text("Allow Location") }
     }
     if (why.isNotEmpty() && why != "Connecting…") Hint(why, Modifier.padding(top = K.s4))
     if (ready && s.clipWifi && wifi?.manual == true && state == "ready")

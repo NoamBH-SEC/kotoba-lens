@@ -229,7 +229,7 @@ private fun SettingsPage(id: String, s: Settings) {
                     s.geminiVoiceFor = it
                 }
                 Hint("Gemini's voices have only about 10 free requests a day each. \"What I play myself\": ▶ in History " +
-                    "and Home, repeat and repeat slowly use it; automatic sentences use the phone's voice, so the " +
+                    "and Home's Last hour, repeat slowly and the card editor use it; automatic sentences use the phone's voice, so the " +
                     "free requests last for when you're listening closely. A sentence played once in Gemini's voice " +
                     "is kept, so playing it again is free.")
             }
