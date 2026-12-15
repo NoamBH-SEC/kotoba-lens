@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.127
 - **Fixed: the clip stopped joining Wi-Fi when the app couldn't see the phone's Wi-Fi name.** Android only tells apps which Wi-Fi the phone is on while Location is allowed, and an "Only this time" permission runs out when the app closes. Without the name the app sent the clip nothing. Now, when the phone is on Wi-Fi but the name is hidden, the clip tries the network it was last sent, or your only saved one. The Clip tab says Location isn't allowed, with an **Allow Location** button.
 - **Connect, Retry and "Try again now" show what happened.** They used to try quietly. Now they show a spinner, then a plain result after a few seconds: connected (and to which network), still joining, wrong password, the phone can't reach the clip, the phone's network not saved, or Location not allowed.
 - **The usage bars show the real limits of Gemini's voice models: about 10 a day, not 500.** Google's free tier for its speech models allows about 10 requests a day each. The app assumed 500, so the bars looked nearly empty when the models were already used up.
