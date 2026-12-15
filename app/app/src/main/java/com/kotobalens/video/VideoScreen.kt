@@ -111,7 +111,13 @@ fun VideoScreen(onBack: () -> Unit) {
     LaunchedEffect(wifi, changed, tick) {
         if (!ClipVideos.ready()) { listing = null; return@LaunchedEffect }
         listMsg = "Loading…"
-        listing = withContext(Dispatchers.IO) { runCatching { ClipVideos.list(ctx) }.onFailure { listMsg = it.message ?: "Couldn't load" }.getOrNull() }
+        listing = withContext(Dispatchers.IO) { runCatching { ClipVideos.list(ctx) }.onFailure {
+            listMsg = when (it) {
+                is java.net.SocketTimeoutException -> "The clip didn't answer in time (it may be busy with a download, or a big card is being checked). Try Refresh in a moment."
+                else -> it.message ?: "Couldn't load"
+            }
+            com.kotobalens.AppState.log("Video: the clip's list failed: $it")
+        }.getOrNull() }
         if (listing != null) listMsg = ""
     }
     // While recording, count the seconds between the clip's status updates

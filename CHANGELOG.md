@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+
+- **The clip's video list no longer times out.** Working out the card's free space can take many seconds on a big card after the clip stopped uncleanly (a crash or a flat battery), and the list waited for it, so the app gave up with "Read timed out". The clip now counts free space in the background (when the card is found, and after a delete), and the list answers straight away. The app also waits longer, explains a timeout, and logs it; the clip logs a list that took more than 3 seconds.
+
 ## 2.0.92
 
 - **Code reorganised, no change in behaviour.** The clip's firmware is now one file per job (Bluetooth, commands, button, camera, capture, card, Wi-Fi, audio, updates, power, diagnostics, video, voice) instead of one 1,600-line file, and the app's main file is split into one file per screen. Checked line by line: the same code, only moved.

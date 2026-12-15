@@ -25,7 +25,8 @@ object ClipVideos {
 
     fun list(ctx: Context): Listing {
         if (!ready()) throw IOException("The clip isn't on Wi-Fi")
-        val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}")
+        // The clip answers one request at a time on this port, so a download in progress delays the list
+        val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}", readMs = 40_000)
         if (code != 200) throw IOException("The clip answered $code")
         val o = JSONObject(String(body))
         val arr = o.optJSONArray("files")

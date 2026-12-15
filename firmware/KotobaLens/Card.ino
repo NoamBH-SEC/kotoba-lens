@@ -42,6 +42,7 @@ bool sdReady() {
   }
   if (ok) {
     sdMounted = true;
+    cardFreeRefresh();                 // free space, counted in the background (slow on a big card)
     if (!card().exists("/kotoba")) card().mkdir("/kotoba");
     if (!card().exists("/video")) card().mkdir("/video");
     sdQueued = 0;                    // count photos left from before

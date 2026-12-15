@@ -65,6 +65,20 @@ static volatile uint32_t recFileBytes = 0;
 static uint64_t recFreeStart = 0;
 static uint32_t recStartMs = 0, lastVidStatus = 0;
 static int32_t cardFreeMb = -1;
+// Free space on the card, worked out in the background. After an unclean stop (a crash or a flat battery)
+// the card's free-space note is invalid and FAT has to count every cluster: on a big card that takes many
+// seconds, so the video list must never wait for it (it did, and the app gave up: "Read timed out").
+static volatile bool cardFreeBusy = false;
+static void cardFreeTask(void *) {
+  if (sdMounted) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
+  cardFreeBusy = false;
+  vTaskDelete(nullptr);
+}
+void cardFreeRefresh() {
+  if (cardFreeBusy || !sdMounted) return;
+  cardFreeBusy = true;
+  if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 1, nullptr, 0) != pdPASS) cardFreeBusy = false;
+}
 static bool wasLive = false;
 static bool vidRolling = false;        // starting the next file of the same recording (no beep)
 
@@ -588,7 +602,8 @@ static esp_err_t hList(httpd_req_t *r) {
     for (int i = 0; i < 80 && sdMountRequest; i++) delay(50);
   }
   if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
-  if (!vidRec) cardFreeMb = (int32_t)(cardFreeBytes() / 1048576ULL);
+  if (!vidRec && cardFreeMb < 0) cardFreeRefresh();   // unknown yet: the app shows it on the next refresh
+  uint32_t t0 = millis();
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +
               (vidRec ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (long)cardFreeMb) + ",\"files\":[";
   File dir = card().open("/video");
@@ -612,6 +627,11 @@ static esp_err_t hList(httpd_req_t *r) {
     f.close();
   }
   if (dir) dir.close();
+  if (millis() - t0 > 3000) {                    // slow card: say so in the activity log
+    char m[80];
+    snprintf(m, sizeof m, "Video list took %lu s (%d files)", (unsigned long)((millis() - t0) / 1000), count);
+    sendLog(m);
+  }
   js += "],\"card\":true}";
   return httpd_resp_send(r, js.c_str(), js.length());
 }
@@ -683,6 +703,7 @@ static esp_err_t hDelete(httpd_req_t *r) {
   String path = String("/video/") + n;
   if (vidRec && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
   bool ok = card().remove(path);
+  if (ok) cardFreeMb = -1;                      // worked out again in the background on the next list
   return httpd_resp_sendstr(r, ok ? "deleted" : "not found");
 }
 

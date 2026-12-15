@@ -96,8 +96,8 @@ object ClipHttp {
         }
     }
 
-    fun get(ctx: Context, ip: String, port: Int, path: String): Pair<Int, ByteArray> =
-        request(ctx, ip, port, "GET", path).use { r -> r.code to r.body.readBytes() }
+    fun get(ctx: Context, ip: String, port: Int, path: String, readMs: Int = 15000): Pair<Int, ByteArray> =
+        request(ctx, ip, port, "GET", path, readMs = readMs).use { r -> r.code to r.body.readBytes() }
 
     /** One header or body line, without the line break. Null at the end of the stream. */
     fun readLine(inp: InputStream): String? {
