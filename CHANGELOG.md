@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## NEXT
+## 2.0.129
 - **Asking always works like the assistant, in both modes.** "Hi ESP", Talk, the Ask box and 3 presses give a command or one plain answer. In Japanese mode the answer is in English, and any Japanese in it (a translation, "how do I say…") is said after it in a Japanese voice, with its reading in the Talk box and History. A spoken question no longer makes a flashcard by itself; cards come from sentences.
 - **Practice only when you start it: Learn → Practice.** "Start a conversation" or "Check my pronunciation" (it says the last sentence; say it back for a score and a tip). While practice is open, Talk and 3 presses go to it, and Home says so with an End button. "Hi ESP" still asks as usual. Practice ends with End, or after 10 minutes without talking. The "Talk in conversations", "Pronunciation practice" and "How do I say…?" switches are gone; the buttons replace them. An open quiz question still takes Talk and 3 presses as its answer.
 - **Home puts immersion first.** The last sentence now has its words under it (tap to hear one, then add it to flashcards or send it to Anki) and a ▶ button. Talk, the Talk box and the Ask box moved into one Ask card further down.
