@@ -11,3 +11,10 @@ __pycache__/
 app/app/src/main/cpp/ncnn/
 app/app/src/main/assets/rife-v4.6/
 app/app/.cxx/
+# Signing keys never go in the repository (release signing comes from CI secrets)
+*.keystore
+*.keystore.b64
+*.jks
+*.p12
+*.pem
+signing.properties
