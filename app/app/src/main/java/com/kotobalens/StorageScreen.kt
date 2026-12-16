@@ -310,7 +310,7 @@ fun StorageScreen(onBack: () -> Unit) {
                                 "Deleted $d photos" + (if (k > 0) " (kept $k on flashcards)." else ".")
                             }
                             "talk" -> {
-                                if (all) AppState.conversation.value = emptyList()
+                                if (all) { AppState.conversation.value = emptyList(); AppState.practice.value = "" }
                                 "Deleted ${store.deleteEntries(from, to, HistoryKinds.TALK)} talk history items."
                             }
                             else -> "Deleted ${store.deleteEntries(from, to, HistoryKinds.SENTENCES)} sentences."

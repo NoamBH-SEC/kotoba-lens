@@ -53,6 +53,13 @@ object AppState {
     val quizQuestion = MutableStateFlow("")
     /** The current practice conversation, as (who, text) lines: "You" or "Partner". */
     val conversation = MutableStateFlow(listOf<Pair<String, String>>())
+    /**
+     * Practice started from Learn: "conversation", "pronunciation" or "" (none). While it's open, Talk and 3 presses
+     * go to it; "Hi ESP" never does. It ends with End, or [PRACTICE_KEEP_MS] after the last turn.
+     */
+    val practice = MutableStateFlow("")
+    @Volatile var practiceAt = 0L
+    const val PRACTICE_KEEP_MS = 10 * 60_000L
 
     // ---- Talk: what you said and the answer, shown on Home for this session only (cleared when the app is
     // opened again, or 30 minutes after the last talk)

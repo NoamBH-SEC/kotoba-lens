@@ -2,6 +2,16 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## NEXT
+- **Asking always works like the assistant, in both modes.** "Hi ESP", Talk, the Ask box and 3 presses give a command or one plain answer. In Japanese mode the answer is in English, and any Japanese in it (a translation, "how do I say…") is said after it in a Japanese voice, with its reading in the Talk box and History. A spoken question no longer makes a flashcard by itself; cards come from sentences.
+- **Practice only when you start it: Learn → Practice.** "Start a conversation" or "Check my pronunciation" (it says the last sentence; say it back for a score and a tip). While practice is open, Talk and 3 presses go to it, and Home says so with an End button. "Hi ESP" still asks as usual. Practice ends with End, or after 10 minutes without talking. The "Talk in conversations", "Pronunciation practice" and "How do I say…?" switches are gone; the buttons replace them. An open quiz question still takes Talk and 3 presses as its answer.
+- **Home puts immersion first.** The last sentence now has its words under it (tap to hear one, then add it to flashcards or send it to Anki) and a ▶ button. Talk, the Talk box and the Ask box moved into one Ask card further down.
+- **Settings regrouped:** Learning (level, Anki), Talking (new Listening page, and Speaking), The clip (camera, away, Wi-Fi, hardware, earbuds and watch), AI and privacy, App (look, battery, history, updates, advanced, tips). Listening has the "Hi ESP" switch and speech model install (moved from the Video screen, which now links to it), what you can say, Search and ask, and Summaries and memories (moved from AI).
+- Fixed: Settings → Offline AI → Keep screen on only took effect after reopening the app.
+- Fixed: in conversation practice, the suggested better phrasing was labelled "You".
+- Fixed: a conversation whose first reply failed left Learn showing "Starting…"; deleting all talk history left practice open.
+- Fixed: "Allow access to AnkiDroid first (button above)" in History, where there's no such button; it now says where the button is.
+
 ## 2.0.127
 - **Fixed: the clip stopped joining Wi-Fi when the app couldn't see the phone's Wi-Fi name.** Android only tells apps which Wi-Fi the phone is on while Location is allowed, and an "Only this time" permission runs out when the app closes. Without the name the app sent the clip nothing. Now, when the phone is on Wi-Fi but the name is hidden, the clip tries the network it was last sent, or your only saved one. The Clip tab says Location isn't allowed, with an **Allow Location** button.
 - **Connect, Retry and "Try again now" show what happened.** They used to try quietly. Now they show a spinner, then a plain result after a few seconds: connected (and to which network), still joining, wrong password, the phone can't reach the clip, the phone's network not saved, or Location not allowed.

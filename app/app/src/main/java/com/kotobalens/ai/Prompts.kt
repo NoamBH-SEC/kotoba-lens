@@ -162,7 +162,6 @@ object Prompts {
         return sys to recentAnswers(recent)
     }
 
-    /** Assistant mode, voice: the wearer pressed three times and spoke. */
     /** Spoken commands, the same in both modes (said after "Hi ESP", or with Talk). */
     private const val COMMANDS =
         "- \"video_start\": they ask to start recording a video (\"start recording\", \"record a video\").\n" +
@@ -175,7 +174,9 @@ object Prompts {
         "questions about what they see: those are other intents.\n" +
         "Use these five only for a clear request to do that thing; for them, \"say\" can be \"\".\n"
 
-    fun assistantVoice(s: Settings, recent: List<Entry>, memories: List<Memory>, hasPhoto: Boolean): Pair<String, String> {
+    /** [japanese]: Japanese mode, where questions are answered like this too, in English with the Japanese apart. */
+    fun assistantVoice(s: Settings, recent: List<Entry>, memories: List<Memory>, hasPhoto: Boolean,
+                       japanese: Boolean = false): Pair<String, String> {
         val jobs = StringBuilder()
         jobs.append("- \"question\": they ask something. Answer briefly and helpfully")
         jobs.append(if (s.search) " (use Google Search for facts, news, prices, opening hours or anything current).\n" else ".\n")
@@ -192,10 +193,17 @@ object Prompts {
             (if (hasPhoto) ", and a photo of what they see" else "") + ".\n" +
             "First write down exactly what they said in \"heard\", in the language they spoke. Then decide which " +
             "of these they want:\n" + jobs + "\n" + memoryText(s, memories, 40) + GLASSES_RULES +
-            "- Answer in the language they spoke to you in. Keep it short: it's heard through earbuds while " +
-            "walking around.\n" +
+            (if (japanese) "- They are learning Japanese (level: " + levelText(s.level) + "). Answer in English. If " +
+                "the answer includes Japanese (a translation, how to say something, what a word or sign means), " +
+                "keep \"say\" in English with no Japanese script, and put the Japanese in \"say_ja\" (natural, " +
+                "at their level" + (if (s.polite) ", polite form" else ", casual form") + ") with its reading in " +
+                "hiragana in \"reading\"; it is spoken in a Japanese voice right after \"say\". Otherwise leave " +
+                "both empty.\n"
+            else "- Answer in the language they spoke to you in.\n") +
+            "- Keep it short: it's heard through earbuds while walking around.\n" +
             "\nReply only with JSON: {\"intent\": one of the names above, \"heard\": string, \"say\": what to " +
-            "say out loud, \"remember\": string}"
+            "say out loud, " + (if (japanese) "\"say_ja\": string, \"reading\": string, " else "") +
+            "\"remember\": string}"
         return sys to (recentAnswers(recent) + "\nHere is what they said.")
     }
 
@@ -222,7 +230,8 @@ object Prompts {
     }
 
     /**
-     * Voice: the learner pressed three times and spoke. One request works out what they want and answers it.
+     * Voice in Japanese mode while practising (pronunciation, started in Learn) or answering an open quiz
+     * question: one request works out what they want and answers it.
      */
     fun voice(
         s: Settings,
@@ -231,6 +240,8 @@ object Prompts {
         quizQuestion: String,
         quizAnswer: String,
         hasPhoto: Boolean,
+        /** Pronunciation practice (started in Learn): the sentence they're saying back, or null. */
+        pronounce: String? = null,
     ): Pair<String, String> {
         val jobs = StringBuilder()
         jobs.append("- \"question\": they ask something (in English or Japanese). Answer briefly and helpfully")
@@ -242,8 +253,8 @@ object Prompts {
             "with the date and place if they said them.\n")
         if (s.extras && s.howToSay) jobs.append("- \"how_to_say\": they ask how to say something in Japanese. " +
             "Give the most natural way a native speaker would say it, at their level.\n")
-        if (s.extras && s.pronunciation) jobs.append("- \"pronunciation\": they are repeating a Japanese sentence " +
-            "(usually the last one) to practise. Judge their pronunciation from the audio: give a score 0-100, and in " +
+        if (pronounce != null) jobs.append("- \"pronunciation\": they are repeating the Japanese sentence " +
+            "\"$pronounce\" to practise (this is the most likely intent). Judge their pronunciation from the audio: give a score 0-100, and in " +
             "\"say_en\" one or two specific, kind tips (a sound, long vowel, double consonant or pitch). If it was " +
             "good, say so. Put the correct sentence in \"say_ja\".\n")
         if (quizQuestion.isNotBlank()) jobs.append("- \"quiz_answer\": they answer the quiz question " +

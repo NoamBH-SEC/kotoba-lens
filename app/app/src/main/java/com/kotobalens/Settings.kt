@@ -85,12 +85,9 @@ class Settings private constructor(ctx: Context) {
     var summaries: Boolean get() = b("summaries", false); set(v) = edit { putBoolean("summaries", v) }
     var search: Boolean get() = b("search", false); set(v) = edit { putBoolean("search", v) }
     var extras: Boolean get() = b("extras", false); set(v) = edit { putBoolean("extras", v) }
-    var pronunciation: Boolean get() = b("pronunciation", true); set(v) = edit { putBoolean("pronunciation", v) }
     var howToSay: Boolean get() = b("howToSay", true); set(v) = edit { putBoolean("howToSay", v) }
     var readSigns: Boolean get() = b("readSigns", true); set(v) = edit { putBoolean("readSigns", v) }
     var flashcards: Boolean get() = b("flashcards", true); set(v) = edit { putBoolean("flashcards", v) }
-    /** Conversation practice: talking to the clip (3 presses) becomes a chat in Japanese instead of commands. */
-    var conversation: Boolean get() = b("conversation", false); set(v) = edit { putBoolean("conversation", v) }
     /** Progress on the Learn tab. */
     var dailyGoal: Int get() = i("dailyGoal", 50); set(v) = edit { putInt("dailyGoal", v.coerceAtLeast(1)) }
     var showStreaks: Boolean get() = b("showStreaks", false); set(v) = edit { putBoolean("showStreaks", v) }
@@ -100,13 +97,13 @@ class Settings private constructor(ctx: Context) {
     var useGeminiVoice: Boolean get() = b("useGeminiVoice", true); set(v) = edit { putBoolean("useGeminiVoice", v) }
     var voiceName: String get() = s("voiceName", "Kore"); set(v) = edit { putString("voiceName", v.trim()) }
     var androidRate: Float get() = f("androidRate", 0.9f); set(v) = edit { putFloat("androidRate", v) }
-    /** "auto", "phone" (phone speaker or earbuds) or "clip" (the clip's own speaker). */
     // ---- Earbud controls ----
     /** Let earbud gestures control Kotoba Lens when no music is playing. */
     var budsControl: Boolean get() = b("budsControl", false); set(v) = edit { putBoolean("budsControl", v) }
     var budsPlayPause: String get() = s("budsPlayPause", "describe"); set(v) = edit { putString("budsPlayPause", v) }
     var budsNext: String get() = s("budsNext", "repeat"); set(v) = edit { putString("budsNext", v) }
     var budsPrevious: String get() = s("budsPrevious", "talk"); set(v) = edit { putString("budsPrevious", v) }
+    /** "auto", "phone" (phone speaker or earbuds) or "clip" (the clip's own speaker). */
     var output: String get() = s("output", "auto"); set(v) = edit { putString("output", v) }
     var clipVolume: Float get() = f("clipVolume", 0.3f); set(v) = edit { putFloat("clipVolume", v) }
 

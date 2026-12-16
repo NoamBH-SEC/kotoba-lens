@@ -268,7 +268,11 @@ class Pipeline(
     }
 
     // ------------------------------------------------------------ voice
-    /** [wake]: said after "Hi ESP" (always a command or a question, never a conversation-practice turn). */
+    /**
+     * Something said to the clip. [wake]: after "Hi ESP". Asking is always assistant-style (commands, or one
+     * plain answer). Only practice started from Learn (or an open quiz question) takes Talk and 3 presses
+     * instead; "Hi ESP" never goes to practice.
+     */
     suspend fun onVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean = false) {
         if (data.size < rate / 4) { AppState.log("Recording too short"); return }
         busy.withLock {
@@ -299,9 +303,13 @@ class Pipeline(
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
-        if (assistantMode) { assistantVoice(wav, photoFresh); return }
-        if (!wake && s.extras && s.conversation) { conversationTurn(Part.Audio(wav), opening = false); return }
-        val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh)
+        val practice = if (wake || assistantMode) "" else practiceOpen()
+        if (practice == "conversation") { conversationTurn(Part.Audio(wav), opening = false); return }
+        val learner = practice == "pronunciation" || (!wake && !assistantMode && s.extras && quizQuestion.isNotEmpty())
+        if (!learner) { assistantVoice(wav, photoFresh); return }
+        if (practice == "pronunciation") AppState.practiceAt = System.currentTimeMillis()
+        val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
+            pronounce = if (practice == "pronunciation") pronounceTarget else null)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
         if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
@@ -347,9 +355,13 @@ class Pipeline(
         speech.speak(says)
     }
 
-    /** Assistant mode: answer what the wearer said, in their language. */
+    /**
+     * A question or command, answered like the assistant in both modes. In Japanese mode the answer is in
+     * English, and any Japanese in it (a translation, how to say something) is spoken after it in a Japanese voice.
+     */
     private suspend fun assistantVoice(wav: ByteArray, photoFresh: Boolean) {
-        val (sys, user) = Prompts.assistantVoice(s, store.recent(5), store.memories(), photoFresh)
+        val japanese = !assistantMode
+        val (sys, user) = Prompts.assistantVoice(s, store.recent(5), store.memories(), photoFresh, japanese)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
         if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
@@ -366,43 +378,91 @@ class Pipeline(
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
         if (command(intent, heard)) return
-        if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat(); return }
+        if (intent == "repeat") {
+            if (japanese) { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly() }
+            else { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat() }
+            return
+        }
         val remember = o.optString("remember").trim()
         if (s.summaries && remember.isNotEmpty()) {
             store.addMemory(remember)
             AppState.log("Remembered: $remember")
         }
-        val say = o.optString("say").trim().ifEmpty { if (remember.isNotEmpty()) "OK, I'll remember that." else "" }
-        AppState.talkAdd(heard, say.ifEmpty { "(no answer)" })
-        if (say.isEmpty()) return
-        val e = Entry(System.currentTimeMillis(), "voice", "", "", say, "", heard, r.model)
+        val ja = if (japanese) o.optString("say_ja").trim() else ""
+        val reading = if (ja.isEmpty()) "" else o.optString("reading").trim()
+        val say = o.optString("say").trim().ifEmpty { if (remember.isNotEmpty() && ja.isEmpty()) "OK, I'll remember that." else "" }
+        AppState.talkAdd(heard, say.ifEmpty { ja.ifEmpty { "(no answer)" } },
+            if (say.isNotEmpty() && ja.isNotEmpty()) ja + (if (reading.isNotEmpty() && reading != ja) "  ($reading)" else "") else "")
+        if (say.isEmpty() && ja.isEmpty()) return
+        // A spoken question doesn't make a flashcard: cards come from sentences
+        val e = Entry(System.currentTimeMillis(), "voice", ja, reading, say, "", heard, r.model)
         store.add(e)
         AppState.last.value = e
         status("Speaking…")
-        speech.speak(listOf(Say(say, true)))
+        speech.speak(listOfNotNull(Say(say, true).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
     }
 
     // ------------------------------------------------------------ learning screen
-    // ------------------------------------------------------------ conversation practice
-    private var convAt = 0L
+    // ------------------------------------------------------------ practice (started from Learn only)
+    /** The open practice ("conversation", "pronunciation" or ""), ending it if it's been left alone for 10 minutes. */
+    fun practiceOpen(): String {
+        val p = AppState.practice.value
+        if (p.isNotEmpty() && System.currentTimeMillis() - AppState.practiceAt > AppState.PRACTICE_KEEP_MS) {
+            AppState.log("Practice ended (10 minutes without talking)")
+            endPractice()
+            return ""
+        }
+        return p
+    }
+
+    fun endPractice() {
+        AppState.practice.value = ""
+        AppState.conversation.value = emptyList()
+    }
+
+    /** The sentence pronunciation practice is about. */
+    private var pronounceTarget = ""
+
+    private fun openPractice(kind: String) {
+        AppState.practiceAt = System.currentTimeMillis()
+        AppState.practice.value = kind
+    }
 
     /** Starts a new conversation: the partner asks the first question (about what you see, if a photo is fresh). */
-    suspend fun startConversation() = busy.withLock {
+    suspend fun startConversation(): String = busy.withLock {
         AppState.conversation.value = emptyList()
+        openPractice("conversation")
         try { conversationTurn(null, opening = true) } finally { status("") }
+        if (AppState.conversation.value.isEmpty()) { endPractice(); "Couldn't start the conversation (the activity log says why)." }
+        else ""
     }
 
     /** A typed reply, for when you can't speak out loud. */
     suspend fun conversationTyped(text: String) = busy.withLock {
+        if (practiceOpen() != "conversation") { AppState.log("The conversation had ended; start a new one in Learn"); return@withLock }
         try { conversationTurn(Part.Text("They typed: " + text), opening = false, typed = text) } finally { status("") }
     }
 
-    fun endConversation() { AppState.conversation.value = emptyList() }
+    fun endConversation() = endPractice()
+
+    /**
+     * Pronunciation practice: says the last sentence slowly; then Talk or 3 presses and saying it back gets a
+     * score and a tip. Returns what to show, or why it can't start.
+     */
+    suspend fun startPronunciation(): String {
+        val recent = store.recent(30)
+        val last = (recent.lastOrNull { it.ja.isNotBlank() && (it.kind == "narrate" || it.kind == "sign") }
+            ?: recent.lastOrNull { it.ja.isNotBlank() })
+            ?: return "There's no Japanese sentence yet to practise. Capture for a moment first."
+        pronounceTarget = last.ja
+        AppState.conversation.value = emptyList()
+        openPractice("pronunciation")
+        busy.withLock { status("Speaking…"); try { speech.speak(listOf(Say(last.ja, false))) } finally { status("") } }
+        return "Say it back: ${last.ja}"
+    }
 
     private suspend fun conversationTurn(input: Part?, opening: Boolean, typed: String = "") {
-        // A conversation left alone for 10 minutes starts fresh
-        if (System.currentTimeMillis() - convAt > 600_000) AppState.conversation.value = emptyList()
-        convAt = System.currentTimeMillis()
+        AppState.practiceAt = System.currentTimeMillis()
         status("Thinking of a reply…")
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
         val history = AppState.conversation.value
@@ -441,7 +501,7 @@ class Pipeline(
         }
         status("Speaking…")
         speech.speak(says.filter { it.text.isNotBlank() })
-        if (o.optBoolean("end")) endConversation() else beep(Protocol.BEEP_QUIZ)
+        if (o.optBoolean("end")) endPractice() else beep(Protocol.BEEP_QUIZ)
     }
 
     class Recap(val ja: String, val reading: String, val en: String, val cards: Int, val error: String = "")
@@ -516,9 +576,9 @@ class Pipeline(
     /** "Ask" box in the app: type a question instead of speaking it. */
     suspend fun askTyped(question: String): String {
         val r = gemini.generate(
+            // Assistant-style in both modes; in Japanese mode any Japanese gets its reading
             if (assistantMode) Prompts.ASSISTANT_ASK
-            else "Answer briefly for a Japanese learner. If useful, include how to say it in natural Japanese with the " +
-                "reading in hiragana. Plain text, no markdown.",
+            else Prompts.ASSISTANT_ASK + " If the answer includes Japanese, add its reading in hiragana in brackets.",
             listOf(Part.Text(question)), json = false, search = s.search, temperature = 0.5,
         )
         return if (r.ok) r.text.trim() else r.error

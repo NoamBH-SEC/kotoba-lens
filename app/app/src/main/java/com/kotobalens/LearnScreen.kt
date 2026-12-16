@@ -110,10 +110,10 @@ fun LearnScreen() {
         ScreenHeader("Learn")
         // The feature's main switch first; its modes and options appear only while it's on
         Panel {
-            SwitchRow("Learning extras", "Flashcards, recap, quiz, conversation, pronunciation, \"How do I say…?\" " +
-                "and reading signs.", s.extras) { s.extras = it }
+            SwitchRow("Learning extras", "Flashcards, recap, quiz, reading signs, and practice (conversation and " +
+                "pronunciation) when you start it.", s.extras) { s.extras = it }
             if (s.extras) SwitchRow("Quiz mode", "The clip asks what things are called instead of narrating. Answer by " +
-                "pressing 3 times; press twice to hear the answer.", s.quiz) { s.quiz = it }
+                "tapping Talk or pressing 3 times; press twice to hear the answer.", s.quiz) { s.quiz = it }
         }
         ProgressSection(store, s)
         if (!s.extras) {
@@ -166,50 +166,15 @@ fun LearnScreen() {
         }
 
 
-        Title("Conversation practice")
-        SwitchRow("Talk in conversations", "While on, talking to the clip (3 presses) is a chat in Japanese at " +
-            "your level instead of questions and commands, with gentle corrections. Leave it off while you " +
-            "aren't speaking; you can also type your replies below.", s.conversation) { s.conversation = it }
-        if (s.conversation) {
-            val conv by AppState.conversation.collectAsState()
-            var reply by remember { mutableStateOf("") }
-            for ((who, text) in conv) Column(Modifier.padding(vertical = K.s4)) {
-                Text(if (who == "Partner") "Partner" else "You", style = MaterialTheme.typography.labelSmall,
-                    color = if (who == "Partner") K.AccentText else K.TextMuted)
-                Text(text, style = MaterialTheme.typography.bodyMedium)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { service()?.let { svc -> svc.scope.launch { svc.pipeline.startConversation() } } }) {
-                    Text(if (conv.isEmpty()) "Start a conversation" else "Start again")
-                }
-                if (conv.isNotEmpty()) OutlinedButton(onClick = { service()?.pipeline?.endConversation() }) { Text("End") }
-            }
-            if (conv.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(reply, { reply = it }, label = { Text("Type your reply (Japanese or English)") }, colors = fieldColors(),
-                    modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    val t = reply.trim(); reply = ""
-                    if (t.isNotEmpty()) service()?.let { svc -> svc.scope.launch { svc.pipeline.conversationTyped(t) } }
-                }) { Text("Send") }
-            }
-        }
+        PracticeSection()
 
-
-        Title("Practice with the clip")
-        for ((what, how) in listOf(
-            "Pronunciation" to "After it says a sentence, press 3 times and say it back. It scores you and gives a tip.",
-            "How do I say…?" to "Press 3 times and ask, e.g. \"How do I say 'where is the station'?\"",
-            "Signs and menus" to "Point at Japanese text and press once; it reads and explains it.")) {
-            Column(Modifier.padding(vertical = K.s4)) {
-                Text(what, style = MaterialTheme.typography.bodyMedium)
-                Hint(how)
-            }
-        }
+        Title("Asking")
+        Hint("Questions are always answered like the assistant: say \"Hi ESP\" (or tap Talk, or press the clip 3 " +
+            "times) and ask, e.g. \"How do I say 'where is the station'?\" The answer comes in English, with the " +
+            "Japanese said after it in a Japanese voice. For signs and menus, point the clip and press once.")
 
         // Options last: set once, rarely changed
         Title("Options")
-        SwitchRow("Pronunciation practice", "", s.pronunciation) { s.pronunciation = it }
-        SwitchRow("How do I say…?", "", s.howToSay) { s.howToSay = it }
         SwitchRow("Read signs and menus", "", s.readSigns) { s.readSigns = it }
         SwitchRow("Make flashcards as you go", "", s.flashcards) { s.flashcards = it }
         SwitchRow("Use my Anki progress", "Builds sentences mostly from the words you've studied in your " +
@@ -300,5 +265,83 @@ fun CardRow(c: FlashCard, onDelete: () -> Unit) {
             if (c.sentence.isNotEmpty()) OneLine(c.sentence + "  " + c.sentenceMeaning, muted = true)
         }
         TextButton(onClick = onDelete) { Text("Delete") }
+    }
+}
+
+/**
+ * Practice, only when you start it here: a conversation in Japanese, or saying the last sentence back for a
+ * pronunciation score. While it's open, Talk and 3 presses go to it ("Hi ESP" never does); it ends with End,
+ * or after 10 minutes without talking.
+ */
+@Composable
+private fun PracticeSection() {
+    val practice by AppState.practice.collectAsState()
+    val conv by AppState.conversation.collectAsState()
+    val talkStep by AppState.talkStep.collectAsState()
+    val conn by AppState.conn.collectAsState()
+    val busy by AppState.busy.collectAsState()
+    var reply by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    var starting by remember { mutableStateOf(false) }
+    // Ends a practice left alone for 10 minutes, even while nobody talks
+    LaunchedEffect(practice) {
+        while (practice.isNotEmpty()) { service()?.pipeline?.practiceOpen(); kotlinx.coroutines.delay(15_000) }
+    }
+    Title("Practice")
+    Hint("Only when you start it. While it's open, Talk and 3 presses go to it (\"Hi ESP\" still asks as usual). " +
+        "It ends with End, or after 10 minutes without talking.")
+    if (practice.isEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            OutlinedButton(onClick = {
+                val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@OutlinedButton }
+                msg = ""; starting = true
+                svc.scope.launch { try { msg = svc.pipeline.startConversation() } finally { starting = false } }
+            }, loading = starting) { Text("Start a conversation") }
+            OutlinedButton(onClick = {
+                val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@OutlinedButton }
+                msg = ""; starting = true
+                svc.scope.launch { try { msg = svc.pipeline.startPronunciation() } finally { starting = false } }
+            }, enabled = !starting) { Text("Check my pronunciation") }
+        }
+        if (msg.isNotEmpty()) Hint(msg, Modifier.padding(top = K.s4))
+        return
+    }
+    Panel(Modifier.padding(top = K.s8)) {
+        Text(if (practice == "conversation") "Conversation open" else "Pronunciation practice open",
+            style = MaterialTheme.typography.titleSmall)
+        if (practice == "pronunciation") Hint(msg.ifEmpty { "Say the last sentence back." } +
+            "\nTap Talk below (or press the clip 3 times), say it, then tap Stop. You get a score and a tip.",
+            Modifier.padding(top = K.s4))
+        for ((who, text) in conv) Column(Modifier.padding(vertical = K.s4)) {
+            Text(if (who == "Partner") "Partner" else if (who == "Better") "Better" else "You",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (who == "Partner") K.AccentText else K.TextMuted)
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (practice == "conversation" && conv.isEmpty()) BusyLine(busy.ifEmpty { "Starting…" })
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            if (talkStep == "recording") Button(onClick = { service()?.stopTalking() }, icon = KIcons.Mic) { Text("Stop") }
+            else OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == AppState.Conn.READY,
+                icon = KIcons.Mic) { Text("Talk") }
+            if (practice == "pronunciation") OutlinedButton(onClick = {
+                val svc = service() ?: return@OutlinedButton
+                svc.scope.launch { msg = svc.pipeline.startPronunciation() }
+            }) { Text("Hear it again") }
+            TextButton(onClick = { service()?.pipeline?.endPractice(); msg = "" }) { Text("End") }
+        }
+        if (conn != AppState.Conn.READY) Hint("Talk works once the clip is connected; you can type below.",
+            Modifier.padding(top = K.s4))
+        TalkBox()
+        if (practice == "conversation") Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(reply, { reply = it }, label = { Text("Type your reply (Japanese or English)") },
+                colors = fieldColors(), modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+                val t = reply.trim()
+                val svc = service() ?: return@TextButton
+                if (t.isEmpty()) return@TextButton
+                reply = ""
+                svc.scope.launch { svc.pipeline.conversationTyped(t) }
+            }, enabled = reply.isNotBlank()) { Text("Send") }
+        }
     }
 }

@@ -102,9 +102,6 @@ fun HomeScreen() {
     val quiz by AppState.quizQuestion.collectAsState()
     val running by AppState.running.collectAsState()
     val capturing by AppState.capturing.collectAsState()
-    var question by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
     ver.hashCode()
 
     val reduced = reducedMotion()
@@ -154,35 +151,46 @@ fun HomeScreen() {
             if (how.isNotEmpty()) Hint(how, Modifier.padding(top = K.s4))
         }
 
+        // Immersion first: the last sentence, its words (tap to hear, add to Anki) and play
         Spacer(Modifier.height(K.s12))
         Panel {
-            // Signature moment 1: a new sentence fades and rises in, 200 ms (fade only with reduced motion)
-            AnimatedContent(
-                targetState = last,
-                contentKey = { it?.time },
-                transitionSpec = {
-                    (fadeIn(tween(200, easing = K.EaseOut)) +
-                        slideInVertically(tween(200, easing = K.EaseOut)) { if (reduced) 0 else it / 10 }) togetherWith
-                        fadeOut(tween(120))
-                },
-                label = "sentence",
-            ) { e ->
-                Column(Modifier.fillMaxWidth()) {
-                    if (e == null) EmptyState(if (s.mode == "assistant") "Nothing yet" else "No sentences yet",
-                        "Press the clip's button once, or tap Look now. What it says appears here.")
-                    else {
-                        if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}", Modifier.padding(bottom = K.s4))
-                        if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 26.sp, lineHeight = 36.sp)
-                        if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, fontSize = 16.sp, color = K.TextMuted)
-                        if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8))
-                        if (e.note.isNotEmpty()) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(KIcons.Info, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.AccentText)
-                            Text(e.note, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.Top) {
+                // Signature moment 1: a new sentence fades and rises in, 200 ms (fade only with reduced motion)
+                AnimatedContent(
+                    targetState = last,
+                    contentKey = { it?.time },
+                    transitionSpec = {
+                        (fadeIn(tween(200, easing = K.EaseOut)) +
+                            slideInVertically(tween(200, easing = K.EaseOut)) { if (reduced) 0 else it / 10 }) togetherWith
+                            fadeOut(tween(120))
+                    },
+                    label = "sentence",
+                    modifier = Modifier.weight(1f),
+                ) { e ->
+                    Column(Modifier.fillMaxWidth()) {
+                        if (e == null) EmptyState(if (s.mode == "assistant") "Nothing yet" else "No sentences yet",
+                            "Press the clip's button once, or tap Look now. What it says appears here.")
+                        else {
+                            if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}", Modifier.padding(bottom = K.s4))
+                            if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 26.sp, lineHeight = 36.sp)
+                            if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, fontSize = 16.sp, color = K.TextMuted)
+                            if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8))
+                            if (e.note.isNotEmpty()) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(KIcons.Info, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.AccentText)
+                                Text(e.note, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Text(timeFmt.format(Date(e.time)) + "  ·  " + e.model, style = MaterialTheme.typography.labelSmall,
+                                color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
                         }
-                        Text(timeFmt.format(Date(e.time)) + "  ·  " + e.model, style = MaterialTheme.typography.labelSmall,
-                            color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
                     }
                 }
+                last?.let { e -> if (e.ja.isNotEmpty() || e.en.isNotEmpty()) PlayEntryButton(e) }
+            }
+            val e = last
+            val words = remember(e?.time, e?.words) { if (e == null) emptyList() else parseWords(e.words) }
+            if (e != null && words.isNotEmpty()) {
+                Hint("Tap a word to hear it, then add it to your flashcards or send it to Anki.", Modifier.padding(top = K.s8))
+                WordTaps(e, words)
             }
             if (quiz.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = K.s12), color = K.BorderSubtle)
@@ -190,18 +198,13 @@ fun HomeScreen() {
                     Icon(KIcons.Question, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.AccentText)
                     Text(quiz, style = MaterialTheme.typography.bodyMedium)
                 }
-                Hint("Press the clip 3 times and answer, or twice to hear the answer.", Modifier.padding(top = K.s4))
+                Hint("Tap Talk below or press the clip 3 times and answer; press twice to hear the answer.", Modifier.padding(top = K.s4))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
                 Button(onClick = { service()?.captureNow() }, enabled = conn == Conn.READY, icon = KIcons.Look) { Text("Look now") }
                 OutlinedButton(onClick = { service()?.repeatLast() }, enabled = last != null, icon = KIcons.Repeat) { Text("Repeat") }
-                val talkStep by AppState.talkStep.collectAsState()
-                if (talkStep == "recording")
-                    Button(onClick = { service()?.stopTalking() }, icon = KIcons.Mic) { Text("Stop") }
-                else OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
             }
             if (conn != Conn.READY && running) Hint("Look now and Talk work once the clip is connected.", Modifier.padding(top = K.s8))
-            TalkBox()
         }
 
         // The mode is changed often, so it lives here rather than in Settings
@@ -210,10 +213,50 @@ fun HomeScreen() {
         Hint(if (s.mode == "assistant") "A smart-glasses assistant: tells you what things are, reads and translates " +
             "text in any language, answers questions and remembers what you tell it. In English, with no language " +
             "learning."
-        else "Japanese practice: one natural Japanese sentence about what you're doing, at your level, plus the " +
-            "learning features.")
+        else "Japanese immersion: one natural Japanese sentence about what you're doing, at your level. Questions " +
+            "are answered like the assistant, in English.")
 
-        Title("Ask")
+        AskCard(s, conn, running)
+
+        LastHour(last)
+
+        Spacer(Modifier.height(K.s24))
+    }
+}
+
+/**
+ * Home → Ask: "Hi ESP", Talk and typed questions, all answered like the assistant (commands work too), with
+ * the Talk box showing what it heard and the answer. Practice from Learn, while open, takes Talk instead.
+ */
+@Composable
+private fun AskCard(s: Settings, conn: Conn, running: Boolean) {
+    var question by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val talkStep by AppState.talkStep.collectAsState()
+    val practice by AppState.practice.collectAsState()
+    LaunchedEffect(practice) {
+        while (practice.isNotEmpty()) { service()?.pipeline?.practiceOpen(); kotlinx.coroutines.delay(15_000) }
+    }
+    Title("Ask")
+    Panel {
+        Hint((if (s.voiceCommands) "Say \"Hi ESP\", tap Talk" else "Tap Talk") + " or press the clip 3 times, then " +
+            "ask a question or say a command (start or stop recording, pause, resume, look now, say that again)." +
+            (if (s.mode != "assistant") " Answers are in English, with any Japanese said after it." else ""))
+        val showPractice = practice.isNotEmpty() && s.mode != "assistant"
+        if (showPractice) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
+            Text((if (practice == "conversation") "Conversation practice" else "Pronunciation practice") +
+                " is open: Talk and 3 presses go to it.", style = MaterialTheme.typography.bodySmall,
+                color = K.AccentText, modifier = Modifier.weight(1f))
+            TextButton(onClick = { service()?.pipeline?.endPractice() }) { Text("End") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            if (talkStep == "recording")
+                Button(onClick = { service()?.stopTalking() }, icon = KIcons.Mic) { Text("Stop") }
+            else OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
+        }
+        TalkBox()
+        HorizontalDivider(Modifier.padding(vertical = K.s12), color = K.BorderSubtle)
         OutlinedTextField(value = question, onValueChange = { question = it }, colors = fieldColors(),
             label = { Text(if (s.mode == "assistant") "Type a question" else "Type a question, e.g. How do I say \"I'm tired\"?") },
             modifier = Modifier.fillMaxWidth())
@@ -228,12 +271,8 @@ fun HomeScreen() {
                 svc.scope.launch { svc.speech.speak(listOf(Say(answer, true))) }
             }, icon = KIcons.Play) { Text("Read it out") }
         }
-        if (answer.isNotEmpty() && answer != "…") Text(answer, modifier = Modifier.padding(vertical = K.s8))
-        if (!running) Hint("Start the app above to ask questions.")
-
-        LastHour(last)
-
-        Spacer(Modifier.height(K.s24))
+        if (answer.isNotEmpty() && answer != "…") Text(answer, modifier = Modifier.padding(top = K.s8))
+        if (!running) Hint("Start the app above to ask questions.", Modifier.padding(top = K.s4))
     }
 }
 
@@ -273,7 +312,7 @@ fun LastHour(last: Entry?) {
  * session: it's gone when the app is opened again, or 30 minutes after the last talk.
  */
 @Composable
-private fun TalkBox() {
+fun TalkBox() {
     val turns by AppState.talk.collectAsState()
     val step by AppState.talkStep.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }

@@ -168,7 +168,7 @@ fun HistoryScreen() {
             }
             "memories" -> {
                 Title("Memories")
-                Hint("Things you asked it to remember (press the clip 3 times and say \"remember that…\"). " +
+                Hint("Things you asked it to remember (say \"Hi ESP, remember that…\", or tap Talk). " +
                     "Assistant mode uses them.")
                 if (memories.isEmpty()) Hint("None yet.", Modifier.padding(top = K.s8))
                 for (m in memories.reversed()) {
@@ -225,7 +225,6 @@ fun parseWords(json: String): List<Word> = runCatching {
 fun HistoryRow(e: Entry) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    var picked by remember { mutableStateOf<Word?>(null) }
     val words = remember(e.words) { parseWords(e.words) }
     var bigPhoto by remember { mutableStateOf(false) }
     if (bigPhoto) PhotoViewer(File(ctx.filesDir, "photos/" + e.photo)) { bigPhoto = false }
@@ -253,84 +252,9 @@ fun HistoryRow(e: Entry) {
                     (if (e.practice.isNotEmpty()) "  ·  practice: " + e.practice else "") +
                     if (words.isNotEmpty() && !open) "  ·  tap for words" else "",
                     style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
-                if (open && words.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (w in words) {
-                            val on = picked == w
-                            Box(Modifier.clip(K.control).background(if (on) K.AccentSubtle else K.Panel)
-                                .border(1.dp, if (on) K.AccentBorder else K.BorderSubtle, K.control)
-                                .clickable {
-                                    picked = w
-                                    // Said in the phone's own voice; the reading, so a single kanji is read as in the sentence
-                                    service()?.let { svc -> svc.speech.sayWord(svc.scope, "word:" + e.time + ":" + w.w, w.r.ifBlank { w.w }) }
-                                }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                Text(w.w, fontSize = 16.sp, color = if (on) K.AccentText else K.Text)
-                            }
-                        }
-                    }
-                    picked?.let { w ->
-                        Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
-                            fontWeight = FontWeight.Bold)
-                        if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
-                        // The card is the dictionary form (飾る), so it takes that form's reading (かざる), not the
-                        // sentence's (かざって). Older sentences have no such reading: then it's left for Jisho in the
-                        // card editor rather than guessed wrong.
-                        fun makeCard(): com.kotobalens.data.Card {
-                            val word = w.d.ifBlank { w.w }
-                            val reading = if (word == w.w) w.r else w.dr
-                            return com.kotobalens.data.Card(System.currentTimeMillis(), word, furigana(word, reading),
-                                reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo)
-                        }
-                        fun toast(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show()
-                        Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-                            // Adds it to Learn → flashcards, to check and send to Anki later (several at once)
-                            TextButton(onClick = {
-                                val store = Store(ctx)
-                                val c = makeCard()
-                                val have = store.cards().firstOrNull { it.word == c.word }
-                                toast(when {
-                                    have?.exported == true -> "${c.word} was already sent to Anki."
-                                    have != null -> "${c.word} is already waiting in Learn → flashcards. It goes to Anki when you send it from there."
-                                    store.addCard(c) -> "Added to Learn → flashcards. It goes to Anki when you send it from there."
-                                    else -> "Couldn't add it."
-                                })
-                            }) { Text("Add to flashcards") }
-                            // Straight into AnkiDroid
-                            TextButton(onClick = {
-                                val svc = service() ?: run { toast("Start the app on the Home tab first."); return@TextButton }
-                                val store = svc.store
-                                val made = makeCard()
-                                val have = store.cards().firstOrNull { it.word == made.word }
-                                if (have?.exported == true) { toast("${made.word} was already sent to Anki."); return@TextButton }
-                                val c = have ?: made.also { store.addCard(it) }
-                                toast("Sending ${c.word} to Anki…")
-                                svc.scope.launch {
-                                    val msg = svc.anki.export(listOf(c))
-                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(msg) }
-                                }
-                            }) { Text("Send to Anki now") }
-                        }
-                    }
-                }
+                if (open && words.isNotEmpty()) WordTaps(e, words)
             }
-            if (e.ja.isNotEmpty() || e.en.isNotEmpty()) {
-                // Play / stop. The id ties the button to this sentence, so only its icon changes.
-                val id = "history:" + e.time
-                val svc = service()
-                val playingId by (svc?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
-                val preparing by (svc?.speech?.preparing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
-                val mine = playingId == id
-                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    if (mine && preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp),
-                        strokeWidth = 2.dp, color = K.AccentText)
-                    else IconAction(if (mine) KIcons.Pause else KIcons.Play, if (mine) "Stop" else "Play", {
-                        val s2 = service() ?: return@IconAction
-                        if (!mine && s2.speech.volumeOff()) android.widget.Toast.makeText(ctx,
-                            "Your media volume is off", android.widget.Toast.LENGTH_SHORT).show()
-                        s2.speech.toggle(s2.scope, id, if (e.ja.isNotEmpty()) listOf(Say(e.ja, false)) else listOf(Say(e.en, true)))
-                    })
-                }
-            }
+            if (e.ja.isNotEmpty() || e.en.isNotEmpty()) PlayEntryButton(e)
         }
         HorizontalDivider(Modifier.padding(top = K.s8), color = K.BorderSubtle)
     }
@@ -402,4 +326,93 @@ fun sentenceFurigana(ja: String, words: List<Word>): String {
     }
     out.append(ja.substring(at))
     return out.toString()
+}
+
+/**
+ * The words of a sentence as chips: a tap says the word (phone voice) and shows its reading and meaning, with
+ * buttons to add it to the flashcards or send it straight to Anki. Used in History and on Home.
+ */
+@Composable
+fun WordTaps(e: Entry, words: List<Word>) {
+    val ctx = LocalContext.current
+    var picked by remember(e.time) { mutableStateOf<Word?>(null) }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (w in words) {
+            val on = picked == w
+            Box(Modifier.clip(K.control).background(if (on) K.AccentSubtle else K.Panel)
+                .border(1.dp, if (on) K.AccentBorder else K.BorderSubtle, K.control)
+                .clickable {
+                    picked = w
+                    // Said in the phone's own voice; the reading, so a single kanji is read as in the sentence
+                    service()?.let { svc -> svc.speech.sayWord(svc.scope, "word:" + e.time + ":" + w.w, w.r.ifBlank { w.w }) }
+                }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Text(w.w, fontSize = 16.sp, color = if (on) K.AccentText else K.Text)
+            }
+        }
+    }
+    picked?.let { w ->
+        Text(w.w + (if (w.r.isNotBlank() && w.r != w.w) "  [" + w.r + "]" else "") + "  " + w.m,
+            fontWeight = FontWeight.Bold)
+        if (w.d.isNotBlank() && w.d != w.w) Hint("Dictionary form: " + w.d)
+        // The card is the dictionary form (飾る), so it takes that form's reading (かざる), not the
+        // sentence's (かざって). Older sentences have no such reading: then it's left for Jisho in the
+        // card editor rather than guessed wrong.
+        fun makeCard(): com.kotobalens.data.Card {
+            val word = w.d.ifBlank { w.w }
+            val reading = if (word == w.w) w.r else w.dr
+            return com.kotobalens.data.Card(System.currentTimeMillis(), word, furigana(word, reading),
+                reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo)
+        }
+        fun toast(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show()
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+            // Adds it to Learn → flashcards, to check and send to Anki later (several at once)
+            TextButton(onClick = {
+                val store = Store(ctx)
+                val c = makeCard()
+                val have = store.cards().firstOrNull { it.word == c.word }
+                toast(when {
+                    have?.exported == true -> "${c.word} was already sent to Anki."
+                    have != null -> "${c.word} is already waiting in Learn → flashcards. It goes to Anki when you send it from there."
+                    store.addCard(c) -> "Added to Learn → flashcards. It goes to Anki when you send it from there."
+                    else -> "Couldn't add it."
+                })
+            }) { Text("Add to flashcards") }
+            // Straight into AnkiDroid
+            TextButton(onClick = {
+                val svc = service() ?: run { toast("Start the app on the Home tab first."); return@TextButton }
+                val store = svc.store
+                val made = makeCard()
+                val have = store.cards().firstOrNull { it.word == made.word }
+                if (have?.exported == true) { toast("${made.word} was already sent to Anki."); return@TextButton }
+                val c = have ?: made.also { store.addCard(it) }
+                toast("Sending ${c.word} to Anki…")
+                svc.scope.launch {
+                    val msg = svc.anki.export(listOf(c))
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(msg) }
+                }
+            }) { Text("Send to Anki now") }
+        }
+    }
+}
+
+/** Play / stop for one sentence (the ▶ in History and on Home). */
+@Composable
+fun PlayEntryButton(e: Entry) {
+    val ctx = LocalContext.current
+    // Play / stop. The id ties the button to this sentence, so only its icon changes.
+    val id = "history:" + e.time
+    val svc = service()
+    val playingId by (svc?.speech?.nowPlaying ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+    val preparing by (svc?.speech?.preparing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+    val mine = playingId == id
+    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        if (mine && preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp),
+            strokeWidth = 2.dp, color = K.AccentText)
+        else IconAction(if (mine) KIcons.Pause else KIcons.Play, if (mine) "Stop" else "Play", {
+            val s2 = service() ?: return@IconAction
+            if (!mine && s2.speech.volumeOff()) android.widget.Toast.makeText(ctx,
+                "Your media volume is off", android.widget.Toast.LENGTH_SHORT).show()
+            s2.speech.toggle(s2.scope, id, if (e.ja.isNotEmpty()) listOf(Say(e.ja, false)) else listOf(Say(e.en, true)))
+        })
+    }
 }

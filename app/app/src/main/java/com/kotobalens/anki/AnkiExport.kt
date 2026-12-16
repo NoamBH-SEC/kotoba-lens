@@ -69,7 +69,7 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
     suspend fun export(cards: List<Card>): String {
         if (cards.isEmpty()) return "No cards to export."
         if (!ankiInstalled()) return "AnkiDroid isn't installed. Use \"Save as file\" instead."
-        if (!hasPermission()) return "Allow access to AnkiDroid first (button above)."
+        if (!hasPermission()) return "Allow access to AnkiDroid first (Learn tab → Allow access to AnkiDroid)."
         val api = AddContentApi(ctx)
 
         // Find your Kaishi note type, or make a copy of its layout if it isn't there.

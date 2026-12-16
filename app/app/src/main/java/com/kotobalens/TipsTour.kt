@@ -41,7 +41,7 @@ private val TIPS = listOf(
     Tip("The clip's button", listOf(
         "One button does everything:",
         "• 1 press: describe what's in front of you right now.\n• 2 presses: repeat the last sentence (or hear " +
-            "a quiz answer).\n• 3 presses: talk to it. Ask a question, practise a sentence, or answer a quiz.\n" +
+            "a quiz answer).\n• 3 presses: talk to it. Ask a question or say a command (or practise, once started in Learn).\n" +
             "• Hold 2 seconds: pause or resume.\n• Hold 6 seconds: let a new phone pair with it.",
         "The small orange light blinks while it's pairing. The clip also switches itself off after 10 minutes " +
             "without your phone; a press wakes it."), "Clip tab", { Nav.go(3) }),
@@ -49,7 +49,8 @@ private val TIPS = listOf(
         "The top panel shows the clip's state. A green dot means connected and working, amber means paused or " +
             "connecting, grey means off. The battery level shows on the right if you fitted the battery wires.",
         "Below it is the last sentence: big Japanese, its reading in kana, the English, and sometimes a short tip. " +
-            "Look now makes the clip describe what it sees, Repeat says it again, Talk lets you speak to it.",
+            "Tap a word under it to hear it and add it to Anki; ▶ plays the sentence. Look now makes the clip " +
+            "describe what it sees, Repeat says it again. Talk and the Ask box are further down.",
         "Pause and Stop are in the top panel. Pause keeps the app ready; Stop closes it completely."), "Home", { Nav.go(0) }),
     Tip("Two modes", listOf(
         "Japanese sentences (the default): it describes what you're doing in one sentence. When nothing is " +
@@ -59,9 +60,12 @@ private val TIPS = listOf(
             "learning Japanese. The Learn tab and the Japanese settings are hidden while it's on.",
         "Switch between them on the Home tab, or with an earbud gesture if you set one up."), "Home", { Nav.go(0) }),
     Tip("Asking questions", listOf(
-        "Press the clip 3 times and just speak: \"What is this called?\", \"How do I say I'm hungry?\", " +
-            "\"Remember that my locker is number 12\". With Search and ask on, it can look things up on Google.",
-        "No microphone handy? Type a question in the Ask box on the Home tab.")),
+        "Say \"Hi ESP\" (Settings → Listening), tap Talk on Home, or press the clip 3 times, and just speak: " +
+            "\"What is this called?\", \"How do I say I'm hungry?\", \"Remember that my locker is number 12\", " +
+            "or a command like \"start recording\". With Search and ask on, it can look things up on Google.",
+        "Questions are always answered like the assistant. In Japanese mode the answer is in English, with any " +
+            "Japanese said after it in a Japanese voice.",
+        "No microphone handy? Type a question in the Ask box on the Home tab."), "Listening settings", { Nav.go(4, "listening") }),
     Tip("When it decides to speak", listOf(
         "Every few seconds the clip takes a tiny picture and compares it with the last one. That happens on the " +
             "clip and costs nothing. Only when the scene changes enough does it send a real photo to your phone.",
@@ -77,7 +81,7 @@ private val TIPS = listOf(
         "Gemini voices sound natural and have a free daily allowance. When it runs out, or you're offline, the " +
             "phone's own voice takes over automatically.",
         "Where it plays: Automatic uses your earbuds when they're connected, otherwise the clip's speaker if you " +
-            "fitted one, otherwise the phone."), "Voice settings", { Nav.go(4, "voice") }),
+            "fitted one, otherwise the phone."), "Speaking settings", { Nav.go(4, "voice") }),
     Tip("History: everything it said", listOf(
         "Every sentence is saved with the photo it was about. Choose any time: the last 10 minutes up to the " +
             "last month, everything, or your own dates and times.",
@@ -86,7 +90,7 @@ private val TIPS = listOf(
     Tip("Journal, summary and memories", listOf(
         "Journal: a short diary of your day in Japanese, written from what the clip saw. Rewrite it in your " +
             "own words and have it checked. Pick any day with the arrows or the calendar.",
-        "Summary and Memories appear when Summaries and memories is on (Settings → AI). Memories are things " +
+        "Summary and Memories appear when Summaries and memories is on (Settings → Listening). Memories are things " +
             "you asked it to remember; the assistant uses them later."), "History", { Nav.go(1) }),
     Tip("Photos and storage", listOf(
         "In History, tap Photos and storage. Choose a time (or tick photos one by one), then save them to your " +
@@ -106,9 +110,11 @@ private val TIPS = listOf(
             "it: Check on Jisho shows dictionary meanings and the JLPT level, with buttons to use them."),
         "Flashcards", { Nav.go(2, learn = "cards") }),
     Tip("Speaking practice", listOf(
-        "Pronunciation: after a sentence, press 3 times and say it back. You get a score and a tip.",
-        "Conversation practice (its own switch): press 3 times to chat in Japanese. It answers briefly, asks " +
-            "something back, and gently corrects you.",
+        "Practice starts only from Learn → Practice. Check my pronunciation says the last sentence; say it back " +
+            "with Talk or 3 presses for a score and a tip. Start a conversation chats in Japanese, answers briefly, " +
+            "asks something back and gently corrects you.",
+        "While practice is open, Talk and 3 presses go to it (\"Hi ESP\" still asks as usual). It ends with End, " +
+            "or after 10 minutes without talking.",
         "Daily recap: a short review of the day's best words, which also makes flashcards."), "Learn", { Nav.go(2) }),
     Tip("The Clip tab", listOf(
         "Everything about the device: battery, microSD card, Wi-Fi photos, speaker and microphone, firmware.",

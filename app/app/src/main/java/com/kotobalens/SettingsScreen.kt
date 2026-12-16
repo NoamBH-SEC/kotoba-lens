@@ -56,18 +56,20 @@ private class Page(val id: String, val title: String, val words: String, val sum
 private class Group(val title: String, val pages: List<Page>)
 
 private val GROUPS = listOf(
-    Group("Start here", listOf(
-        Page("tips", "Tips: a tour of the app", "help tour guide tutorial how explain features new") { _ ->
-            val st = Nav.tipsStep.intValue
-            if (st == 0) "Every feature explained, step by step" else "Carry on from step ${st + 1}"
-        },
-    )),
     Group("Learning", listOf(
         Page("language", "Japanese level and English", "level jlpt n5 n4 n3 polite casual english meaning pause") { s ->
             listOf("N5", "N4", "N3")[s.level - 1] + " · " + (if (s.polite) "polite" else "casual") + " · " +
                 when (s.englishMode) { 1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }
         },
-        Page("voice", "Voice and sound", "voice speed speaker volume tts gemini voices play output") { s ->
+        Page("anki", "Anki", "deck note type flashcards kaishi ankidroid picture") { s -> s.ankiDeck },
+    )),
+    Group("Talking", listOf(
+        Page("listening", "Listening: Hi ESP and questions", "hi esp wake word voice commands talk ask question microphone " +
+            "speech model search google memories remember summaries") { s ->
+            (if (s.voiceCommands) "Hi ESP on" else "Hi ESP off") + (if (s.search) " · Google Search" else "") +
+                (if (s.summaries) " · memories" else "")
+        },
+        Page("voice", "Speaking: voice and sound", "voice speed speaker volume tts gemini voices play output earbuds") { s ->
             (if (s.useGeminiVoice) "Gemini voice ${s.voiceName}" else "Phone voice") + " · " +
                 when (s.output) { "phone" -> "phone or earbuds"; "clip" -> "clip speaker"; else -> "automatic output" }
         },
@@ -89,42 +91,41 @@ private val GROUPS = listOf(
             listOfNotNull(if (s.speakerFitted) "Speaker" else null, if (s.batteryFitted) "battery wires" else null)
                 .joinToString(" and ").ifEmpty { "No optional parts" }.replaceFirstChar { it.uppercase() }
         },
+        Page("controls", "Earbuds, watch and widget", "buds galaxy pinch gestures headphones watch vibrate widget home screen") { s ->
+            listOfNotNull(if (s.budsControl) "Earbud gestures" else null, if (s.watchSync) "watch" else null)
+                .joinToString(" and ").ifEmpty { "Off" }.replaceFirstChar { it.uppercase() }
+        },
     )),
-    Group("AI", listOf(
-        Page("ai", "AI and free allowance", "gemini api key google ai studio quota calls limit pace models summaries memories search") { s ->
+    Group("AI and privacy", listOf(
+        Page("ai", "AI and free allowance", "gemini api key google ai studio quota calls limit pace models usage") { s ->
             if (s.apiKey.isBlank()) "No API key yet" else
                 (if (s.modelSwitching) "Switches models" else "One model") + (if (s.paceCalls) " · paced until ${s.dayEndHour}:00" else "")
         },
         Page("offline", "Offline AI", "gemini nano offline no internet download model") { s ->
             when (s.offline) { "off" -> "Never"; "always" -> "Always"; else -> "When online fails" }
         },
-    )),
-    Group("Phone, earbuds and watch", listOf(
-        Page("appearance", "Appearance", "theme dark light mode night colours") { s ->
-            when (s.theme) { "light" -> "Light"; "system" -> "Same as the phone"; else -> "Dark" }
-        },
-        Page("controls", "Earbuds, watch and widget", "buds galaxy pinch gestures headphones watch vibrate widget home screen") { s ->
-            listOfNotNull(if (s.budsControl) "Earbud gestures" else null, if (s.watchSync) "watch" else null)
-                .joinToString(" and ").ifEmpty { "Off" }.replaceFirstChar { it.uppercase() }
-        },
-        Page("system", "Battery and screen", "background battery samsung keep screen on unrestricted") { s ->
-            if (s.keepScreenOn) "Screen stays on" else "Runs in the background"
-        },
-    )),
-    Group("Privacy and data", listOf(
         Page("privacy", "Privacy", "faces blur places location pause private") { s ->
             val n = com.kotobalens.privacy.PrivacyGuard.places(s).size
             (if (s.blurFaces) "Faces blurred" else "Faces not blurred") + " · " + (if (n == 1) "1 private place" else "$n private places")
+        },
+    )),
+    Group("App", listOf(
+        Page("appearance", "Appearance", "theme dark light mode night colours") { s ->
+            when (s.theme) { "light" -> "Light"; "system" -> "Same as the phone"; else -> "Dark" }
+        },
+        Page("system", "Battery and screen", "background battery samsung keep screen on unrestricted") { s ->
+            if (s.keepScreenOn) "Screen stays on" else "Runs in the background"
         },
         Page("history", "History and photos", "photos keep days time-lapse timelapse storage delete compress") { s ->
             (if (s.historyDays == 0) "Kept forever" else "Kept ${s.historyDays} days") +
                 (if (s.keepAllPhotos) " · every photo" else if (s.savePhotos) " · photos saved" else " · no photos")
         },
-        Page("anki", "Anki", "deck note type flashcards kaishi ankidroid") { s -> s.ankiDeck },
-    )),
-    Group("", listOf(
         Page("about", "About and updates", "version github repository token update app firmware clip") { _ -> "App updates and where they come from" },
         Page("advanced", "Advanced", "models safety limit reset activity log debug") { _ -> "Model lists, safety limit, activity log" },
+        Page("tips", "Tips: a tour of the app", "help tour guide tutorial how explain features new") { _ ->
+            val st = Nav.tipsStep.intValue
+            if (st == 0) "Every feature explained, step by step" else "Carry on from step ${st + 1}"
+        },
     )),
 )
 
@@ -236,6 +237,7 @@ private fun SettingsPage(id: String, s: Settings) {
             Sub("Phone voice")
             Text("Speed: ${"%.2f".format(s.androidRate)}×", style = MaterialTheme.typography.bodyMedium)
             Slider(value = s.androidRate, onValueChange = { s.androidRate = it }, valueRange = 0.5f..1.3f, colors = sliderColors())
+            Hint("Tapped words and Anki card audio always use the phone's voice.")
             Sub("Where it plays")
             Choice("", listOf("auto" to "Automatic", "phone" to "Phone or earbuds", "clip" to "Clip speaker"), s.output) { s.output = it }
             Hint("Automatic: your earbuds when connected, otherwise the clip's speaker if fitted, otherwise the phone.")
@@ -276,6 +278,7 @@ private fun SettingsPage(id: String, s: Settings) {
             }
         }
         "wifi" -> WifiSettings(s)
+        "listening" -> ListeningSettings(s)
         "tips" -> TipsTour()
         "appearance" -> {
             Choice("Theme", listOf("dark" to "Dark", "light" to "Light", "system" to "Same as the phone"), s.theme) { s.theme = it }
@@ -301,16 +304,16 @@ private fun SettingsPage(id: String, s: Settings) {
             SwitchRow("Make the free calls last all day", "Spaces out automatic sentences, keeping 10% spare for " +
                 "button presses and questions, which are never held back.", s.paceCalls) { s.paceCalls = it }
             if (s.paceCalls) NumberSetting("Until (hour, 0 to 23)", s.dayEndHour) { s.dayEndHour = it }
-            Sub("What the AI does")
-            SwitchRow("Summaries and memories", "Remembers what you tell it; daily summaries in History.", s.summaries) { s.summaries = it }
-            SwitchRow("Search and ask", "Answers questions using Google Search (press the clip 3 times and ask).", s.search) { s.search = it }
-            Hint("Learning features have their own switch at the top of the Learn tab.", Modifier.padding(top = K.s8))
+            Hint("Google Search and memories are in Settings → Listening. Learning features have their own switch at " +
+                "the top of the Learn tab.", Modifier.padding(top = K.s16))
         }
         "offline" -> {
             Hint("Gemini Nano, built into your Galaxy S25+. No internet needed, but Android only allows it while this " +
                 "app is open on screen, the sentences are simpler, and the phone's own voice is used.")
             Choice("Use offline AI", listOf("off" to "Never", "fallback" to "When online fails", "always" to "Always"), s.offline) { s.offline = it }
-            if (s.offline != "off") SwitchRow("Keep screen on", "Needed for offline AI to run.", s.keepScreenOn) { s.keepScreenOn = it }
+            if (s.offline != "off") SwitchRow("Keep screen on", "Needed for offline AI to run.", s.keepScreenOn) {
+                s.keepScreenOn = it; (ctx as? MainActivity)?.applyScreenOn()
+            }
             var status by remember { mutableStateOf("") }
             Sub("The offline model")
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
