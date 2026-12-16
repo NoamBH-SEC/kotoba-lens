@@ -295,6 +295,7 @@ private fun SettingsPage(id: String, s: Settings) {
             LaunchedEffect(Unit) { quota = service()?.gemini?.quotaSummary() ?: "" }
             TextSetting("Gemini API key", s.apiKey, "Free key from aistudio.google.com/apikey. Keep that project " +
                 "without billing to stay free. Stored only on this phone.", secret = true) { s.apiKey = it }
+            SecretProblem(s, "apiKey")
             Sub("Usage today")
             UsageSection(s)
             if (quota.isNotEmpty()) Hint(quota.lines().filter { it.startsWith("To last") || it.startsWith("Automatic") }
@@ -429,6 +430,14 @@ private fun AboutPage(s: Settings) {
     Sub("Where updates come from")
     TextSetting("GitHub repository", s.githubRepo, "Like yourname/kotoba-lens") { s.githubRepo = it }
     TextSetting("GitHub token (only for a private repository)", s.githubToken, secret = true) { s.githubToken = it }
+    SecretProblem(s, "githubToken")
+}
+
+/** Shown under a secret's field when it couldn't be read back or saved securely (the message holds no secret). */
+@Composable
+internal fun SecretProblem(s: Settings, key: String) {
+    val problem = s.secretProblems.collectAsState().value[key] ?: return
+    Hint("⚠ $problem", Modifier.padding(bottom = K.s4))
 }
 
 @Composable

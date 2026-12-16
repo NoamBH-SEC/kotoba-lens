@@ -20,19 +20,20 @@ class Settings private constructor(ctx: Context) {
 
     // Secrets are stored encrypted with a key in Android's Keystore (data/SecretBox.kt), and kept decrypted
     // in memory only. A value saved by an older version (plain text) is encrypted the first time it's read.
-    private val secrets = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private fun secret(k: String): String = secrets.getOrPut(k) {
-        val stored = s(k, "")
-        val plain = com.kotobalens.data.SecretBox.open(stored)
-        if (plain.isNotEmpty() && !com.kotobalens.data.SecretBox.isSealed(stored)) {
-            val sealed = com.kotobalens.data.SecretBox.seal(plain)
-            if (sealed != plain) edit { putString(k, sealed) }
-        }
-        plain
-    }
+    // Encryption fails closed: a secret that can't be encrypted is never written (data/SecretVault.kt).
+    private val vault = com.kotobalens.data.SecretVault(
+        cipher = com.kotobalens.data.SecretBox::seal,
+        opener = com.kotobalens.data.SecretBox::open,
+        read = { k -> s(k, "") },
+        write = { k, v -> edit { putString(k, v) } },
+        onProblem = { k, m -> secretProblems.value = secretProblems.value + (k to m); AppLog.add("Settings: $m") },
+    )
+    /** Secrets that couldn't be read or saved securely, by setting name, with a message safe to show. */
+    val secretProblems = MutableStateFlow<Map<String, String>>(emptyMap())
+    private fun secret(k: String): String = vault.get(k)
     private fun setSecret(k: String, v: String) {
-        secrets[k] = v
-        edit { putString(k, com.kotobalens.data.SecretBox.seal(v)) }
+        if (vault.set(k, v)) secretProblems.value = secretProblems.value - k
+        changes.value = changes.value + 1
     }
     private fun i(k: String, d: Int) = p.getInt(k, d)
     private fun f(k: String, d: Float) = p.getFloat(k, d)

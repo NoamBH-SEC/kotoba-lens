@@ -56,6 +56,7 @@ fun ClipNetworks(s: Settings) {
     }
 
     Title("Wi-Fi networks for the clip")
+    SecretProblem(s, "clipNetworks")
     // The phone's current network, ready to add with one password
     when {
         !hasLocation || now == null -> {
