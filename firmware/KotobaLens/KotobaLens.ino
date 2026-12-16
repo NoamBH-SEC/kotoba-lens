@@ -63,6 +63,8 @@
 #include "helpers.h"
 #include "avi.h"
 #include "config_parse.h"
+#include "rec_lifecycle.h"
+#include "mic_owners.h"
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
@@ -104,6 +106,7 @@ volatile bool connected = false, secured = false;
 volatile uint16_t connHandle = 0xFFFF;
 volatile uint16_t peerMtu = 23;
 volatile int bondsAtConnect = 0;
+volatile bool bleDisconnectPending = false;   // set by the Bluetooth callback, handled by loop()
 uint32_t pairingUntil = 0;
 uint32_t disconnectedAt = 0;
 bool wasSecured = false;
@@ -338,6 +341,11 @@ void setup() {
 }
 
 void loop() {
+  if (bleDisconnectPending) {                  // the phone dropped: finish what it was part of, here
+    bleDisconnectPending = false;
+    abortRecording();                          // talking / "Hi ESP": nothing to send it to; microphone back
+    // A video keeps recording to the card and "Hi ESP" keeps listening, as before: they don't need the phone.
+  }
   processRx();
   handleButton(readButton());
   if (recording) recordStep();

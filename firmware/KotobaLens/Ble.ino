@@ -22,7 +22,9 @@ class ServerCB : public NimBLEServerCallbacks {
     secured = false;
     connHandle = 0xFFFF;
     disconnectedAt = millis();
-    recording = false;
+    // Only a note for the main loop: stopping a recording releases the microphone and touches state the
+    // main loop owns, which must not happen on the Bluetooth task. Repeated callbacks just set it again.
+    bleDisconnectPending = true;
   }
   void onMTUChange(uint16_t m, NimBLEConnInfo &info) { peerMtu = m; }
   void onAuthenticationComplete(NimBLEConnInfo &info) {

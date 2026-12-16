@@ -15,6 +15,12 @@
 //    writer task  (core 1) - writes the buffer to the card in 32 KB pieces
 //  If the card falls behind for more than a second or two, frames are skipped and
 //  marked in the file, so the video keeps the right timing.
+//
+//  Task lifecycle (rec_lifecycle.h): every task creation is checked, and a start that fails part way is
+//  rolled back (microphone released, file removed). Each task signals its exit on an event group; the main
+//  loop waits for those signals, never for a fixed delay, before it frees anything a task can reach. A task
+//  that doesn't exit in time leaves the recording STALLED: its memory is kept and no new recording starts
+//  until videoLoop sees it exit and finishes the cleanup.
 // =====================================================================
 
 volatile bool vidRun = false;          // the camera is running in video mode
@@ -34,7 +40,12 @@ static uint16_t vidW = 960, vidH = 540;
 static char vidSensor[8] = "";
 
 // ---- Capture task and newest frame (for live view and photos)
-static volatile bool vidTaskQuit = false, vidTaskDone = true;
+static volatile bool vidTaskQuit = false;
+static bool vidCapStalled = false;     // the capture task didn't stop in time: the camera stays on until it does
+// Exit signals from the tasks: RW_WRITER and RW_AUDIO (rec_lifecycle.h) for the recording, and this one for the
+// capture task. A task sets its bit as its very last action, after it has stopped touching anything shared.
+#define VEV_CAP_EXIT 0x04
+static EventGroupHandle_t vidEvents = nullptr;
 static const size_t LATEST_MAX = 420 * 1024;   // room for a 1920x1080 JPEG
 static uint8_t *latestBuf = nullptr;
 static size_t latestLen = 0;
@@ -59,8 +70,11 @@ static float recPeriod = 0;
 static uint32_t recCal = 0;
 static File recFile;
 static char recPath[40] = "";
-static volatile bool recWriterQuit = false, recWriterDone = true, recWriteError = false;
-static volatile bool recAudioQuit = false, recAudioDone = true;
+static volatile bool recWriterQuit = false, recWriteError = false, recWriterFinalizing = false;
+static volatile bool recAudioQuit = false;
+static RecLifecycle recLc;               // changed by the main loop only (the tasks just set their exit bits)
+// The file being recorded may still be open in the writer, also after a stop that is still saving
+static bool recFileBusy() { return vidRec || recLc.busy(); }
 static volatile uint32_t recFileBytes = 0;
 static uint64_t recFreeStart = 0;
 static bool recFreeGuess = false;        // recording started before the card's free space was counted
@@ -296,7 +310,7 @@ static void vidCaptureTask(void *) {
     if (vidRecOpen) recPushFrame(fb->buf, fb->len, ts);
     esp_camera_fb_return(fb);
   }
-  vidTaskDone = true;
+  xEventGroupSetBits(vidEvents, VEV_CAP_EXIT);   // last: the camera may be switched off from here on
   vTaskDelete(nullptr);
 }
 
@@ -316,8 +330,8 @@ static void vidAudioTask(void *) {
       if (have == sizeof(chunk)) { ringPush(false, chunk, have); have = 0; }
     }
   }
-  if (have >= 2) ringPush(false, chunk, have & ~1u);
-  recAudioDone = true;
+  if (have >= 2) ringPush(false, chunk, have & ~1u);   // (dropped if the buffer is already closed)
+  xEventGroupSetBits(vidEvents, RW_AUDIO);         // last: the microphone may be released from here on
   vTaskDelete(nullptr);
 }
 
@@ -345,7 +359,8 @@ static void vidWriterTask(void *) {
   uint32_t lastHeader = millis(), safeEntries = 0, safeSlots = 0;
   while (wbuf) {
     uint32_t avail = rHead - rTail;
-    bool finishing = recWriterQuit && recAudioDone && !vidRecOpen;
+    // Closed (no producer adds any more) and asked to finish: write out what's left, then the index
+    bool finishing = recWriterQuit && !vidRecOpen;
     if (avail >= WRITE_PIECE || (finishing && avail > 0)) {
       uint32_t n = avail < WRITE_PIECE ? avail : WRITE_PIECE;
       uint32_t off = rTail % RING_SIZE, first = n < RING_SIZE - off ? n : RING_SIZE - off;
@@ -378,6 +393,7 @@ static void vidWriterTask(void *) {
       recFile.seek(pos);
     }
   }
+  recWriterFinalizing = true;
   if (wbuf && !recWriteError) {
     // Index, then the final header
     uint8_t tag[8];
@@ -396,18 +412,25 @@ static void vidWriterTask(void *) {
   }
   recFile.close();
   if (wbuf) free(wbuf); else recWriteError = true;
-  recWriterDone = true;
+  xEventGroupSetBits(vidEvents, RW_WRITER);        // last: the buffers may be freed from here on
   vTaskDelete(nullptr);
 }
 
 // ---------------------------------------------------------------------
 //  Starting and stopping
 // ---------------------------------------------------------------------
-static bool vidEngineStart() {
-  if (vidRun) return true;
-  if (camOn) { esp_camera_deinit(); camOn = false; camHi = false; }
+static bool vidSyncObjects() {
   if (!latestMux) latestMux = xSemaphoreCreateMutex();
   if (!ringMux) ringMux = xSemaphoreCreateMutex();
+  if (!vidEvents) vidEvents = xEventGroupCreate();
+  return latestMux && ringMux && vidEvents;
+}
+
+static bool vidEngineStart() {
+  if (vidCapStalled) return false;             // the last capture task hasn't stopped yet (videoLoop finishes it)
+  if (vidRun) return true;
+  if (camOn) { esp_camera_deinit(); camOn = false; camHi = false; }
+  if (!vidSyncObjects()) return false;
   if (!latestBuf) latestBuf = (uint8_t *)ps_malloc(LATEST_MAX);
   if (!latestBuf) return false;
   vidRun = true;                       // (for cpuUpdate; cleared again if the camera fails)
@@ -415,25 +438,108 @@ static bool vidEngineStart() {
   if (!vidCameraInit()) { esp_camera_deinit(); vidRun = false; cpuUpdate(); return false; }
   latestLen = 0;
   vidFps = 0; vidPrevTs = 0;
-  vidTaskQuit = false; vidTaskDone = false;
-  vidRun = true;
+  vidTaskQuit = false;
+  xEventGroupClearBits(vidEvents, VEV_CAP_EXIT);
+  if (xTaskCreatePinnedToCore(vidCaptureTask, "vidcap", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
+    esp_camera_deinit();                       // no task was created, so nothing else uses the camera
+    vidRun = false; cpuUpdate();
+    sendLog("Video: couldn't start the camera task (memory)");
+    return false;
+  }
   vidIdleAt = millis();
-  xTaskCreatePinnedToCore(vidCaptureTask, "vidcap", 4096, nullptr, 4, nullptr, 0);
   return true;
 }
 
-static void vidEngineStop() {
-  if (!vidRun) return;
-  vidTaskQuit = true;
-  for (int i = 0; i < 200 && !vidTaskDone; i++) delay(5);
+// The capture task waits at most the camera driver's frame timeout (about 4 s) inside esp_camera_fb_get
+static void vidEngineFinishStop() {
   esp_camera_deinit();
+  vidCapStalled = false;
   vidRun = false;
   vidFps = 0;
   cpuUpdate();
 }
 
+static void vidEngineStop() {
+  if (!vidRun || vidCapStalled) return;
+  vidTaskQuit = true;
+  if (xEventGroupWaitBits(vidEvents, VEV_CAP_EXIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(6000)) & VEV_CAP_EXIT) {
+    vidEngineFinishStop();
+  } else {
+    // Switching the camera off under a running task would crash it: keep it on until the task has stopped
+    vidCapStalled = true;
+    sendLog("Video: the camera task is slow to stop; the camera switches off once it has");
+  }
+}
+
+// ---- Recording: the shared stop path (also rolls back a start that failed part way)
+static void recReleaseMicIfDone() {
+  if (!recLc.micReleasable()) return;
+  vidMicBusy = false;
+  micRelease(MIC_VIDEO);
+  recLc.micReleased();
+}
+
+// Frees what no task can reach any more and returns to IDLE if everything has stopped.
+static bool recFinishCleanup(bool keepBuffers) {
+  recReleaseMicIfDone();
+  if (!keepBuffers && recLc.mayFreeBuffers()) {   // memory back (voice commands use it)
+    free(ring); ring = nullptr; free(recIdx); recIdx = nullptr;
+    recLc.buffersFreed();
+  }
+  return recLc.finish();
+}
+
+// Stops the sound task, closes the buffer, lets the writer finish the file, then cleans up. Waits on the tasks'
+// exit signals (with a deadline), never frees memory a task can still reach. True if it all stopped.
+static bool recStopCore(bool keepBuffers) {
+  recLc.beginStop();
+  if (recLc.alive & RW_AUDIO) {                  // 1. the sound task pushes its last piece and stops
+    recAudioQuit = true;
+    if (xEventGroupWaitBits(vidEvents, RW_AUDIO, pdFALSE, pdTRUE, pdMS_TO_TICKS(1500)) & RW_AUDIO)
+      recLc.workerExited(RW_AUDIO);
+  }
+  xSemaphoreTake(ringMux, portMAX_DELAY);        // 2. nothing more goes into the buffer, from any task
+  vidRecOpen = false;
+  xSemaphoreGive(ringMux);
+  recLc.closeRing();
+  recReleaseMicIfDone();
+  if (recLc.alive & RW_WRITER) {                 // 3. the writer empties the buffer, writes the index, closes
+    recWriterQuit = true;
+    if (xEventGroupWaitBits(vidEvents, RW_WRITER, pdFALSE, pdTRUE, pdMS_TO_TICKS(20000)) & RW_WRITER)
+      recLc.workerExited(RW_WRITER);
+    if (recWriterFinalizing) recLc.writerFinalizing();
+  }
+  recLc.settle();                                // CLEANUP, or STALLED if a task is still running
+  return recFinishCleanup(keepBuffers);
+}
+
+// A start that failed part way: undo everything, remove the unfinished file, tell the app.
+static void recRollBack(const char *msg, uint8_t ev) {
+  bool writerRan = recLc.alive & RW_WRITER;
+  bool clean = recStopCore(false);
+  if (!writerRan) recFile.close();               // (the writer closes it when it ran)
+  if (clean && recPath[0]) card().remove(recPath);
+  sendLog(msg);
+  if (!clean) sendLog("Video: still cleaning up after the failed start");
+  sendEvent(EV_VIDEO, ev); beepKind(3);
+}
+
+// Called from videoLoop while a stop is STALLED: finishes the cleanup once the late task has exited.
+static void recCheckStalled() {
+  if (recLc.state != REC_STALLED || !vidEvents) return;
+  EventBits_t b = xEventGroupGetBits(vidEvents);
+  if (b & RW_AUDIO) recLc.workerExited(RW_AUDIO);
+  if (b & RW_WRITER) recLc.workerExited(RW_WRITER);
+  if (recFinishCleanup(false)) sendLog("Video: the last recording has finished saving");
+}
+
 void videoStartRecording(bool fromButton) {
   if (vidRec || otaActive) return;
+  if (recLc.busy()) {                            // the last recording is still being saved (or cleaned up)
+    sendLog("Video: the last recording is still being saved; try again in a moment");
+    sendEvent(EV_VIDEO, 3); beepKind(3);
+    return;
+  }
   if (recording) stopRecording();               // a voice message in progress
   sdRetryAt = millis();
   if (!sdReady()) {
@@ -451,41 +557,60 @@ void videoStartRecording(bool fromButton) {
     sendEvent(EV_VIDEO, 2); beepKind(3);
     return;
   }
+  if (!vidSyncObjects()) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); beepKind(3); return; }
+  recLc.begin();                                 // ALLOCATING
+  recPath[0] = 0;
   if (!ring) RING_SIZE = voiceRun ? 1280 * 1024 : 2560 * 1024;
   if (!ring) ring = (uint8_t *)ps_malloc(RING_SIZE);
   if (!recIdx) recIdx = (uint8_t *)ps_malloc(IDX_MAX * 16);
-  if (!ring || !recIdx) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); return; }
+  if (ring || recIdx) recLc.buffersAllocated();
+  if (!ring || !recIdx) { recRollBack("Not enough memory for video", 3); return; }
   uint32_t epoch = nowEpoch();
-  if (epoch) snprintf(recPath, sizeof recPath, "/video/V_%010lu.avi", (unsigned long)epoch);
+  char path[sizeof recPath];
+  if (epoch) snprintf(path, sizeof path, "/video/V_%010lu.avi", (unsigned long)epoch);
   else {
     uint16_t n = prefs.getUShort("vnum", 0) + 1;
     prefs.putUShort("vnum", n);
-    snprintf(recPath, sizeof recPath, "/video/N_%05u.avi", (unsigned)n);
+    snprintf(path, sizeof path, "/video/N_%05u.avi", (unsigned)n);
   }
-  recFile = card().open(recPath, FILE_WRITE);
-  if (!recFile) { sendLog("Couldn't create a video file on the card"); sendEvent(EV_VIDEO, 4); beepKind(3); return; }
-  if (!vidEngineStart()) {
-    recFile.close(); card().remove(recPath);
-    sendLog("Camera failed to start for video"); sendEvent(EV_VIDEO, 3); beepKind(3);
-    return;
-  }
+  recFile = card().open(path, FILE_WRITE);
+  if (!recFile) { recRollBack("Couldn't create a video file on the card", 4); return; }
+  strcpy(recPath, path);
+  if (!vidEngineStart()) { recRollBack("Camera failed to start for video", 3); return; }
   uint8_t h[AVI_HDR_LEN];
   recHeader(h, false, 0, 0, 0);
-  recFile.write(h, AVI_HDR_LEN);
-  rHead = rTail = 0;
+  if (recFile.write(h, AVI_HDR_LEN) != AVI_HDR_LEN) { recRollBack("Couldn't write to the video file on the card", 4); return; }
+  rHead = 0; rTail = 0;
   idxCount = moviPos = recSlots = recAudioBytes = recMaxChunk = recDrops = 0;
   recFileBytes = 0;
   recVideoStarted = false;
-  recWriteError = false;
-  recWriterQuit = false; recWriterDone = false;
-  recAudioQuit = false; recAudioDone = true;
-  vidRecOpen = true;
-  xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1);
-  if (micOk && micAcquire()) {
-    vidMicBusy = true;
-    recAudioDone = false;
-    xTaskCreatePinnedToCore(vidAudioTask, "vidsound", 4096, nullptr, 3, nullptr, 0);
+  recWriteError = false; recWriterFinalizing = false;
+  recWriterQuit = false; recAudioQuit = false;
+  xEventGroupClearBits(vidEvents, RW_WRITER | RW_AUDIO);
+  // The microphone, if the clip has one: a video with a working microphone but no sound isn't recorded
+  if (micOk) {
+    if (!micAcquire(MIC_VIDEO)) { recRollBack("Video: the microphone failed to start", 3); return; }
+    recLc.micAcquired();
   }
+  xSemaphoreTake(ringMux, portMAX_DELAY);
+  vidRecOpen = true;
+  xSemaphoreGive(ringMux);
+  recLc.openRing();
+  if (xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1) != pdPASS) {
+    recRollBack("Video: couldn't start the card writer (memory)", 3);
+    return;
+  }
+  recLc.workerStarted(RW_WRITER);
+  if (recLc.micHeld) {
+    vidMicBusy = true;                           // (voice commands listen through the video's sound from now)
+    if (xTaskCreatePinnedToCore(vidAudioTask, "vidsound", 4096, nullptr, 3, nullptr, 0) != pdPASS) {
+      vidMicBusy = false;
+      recRollBack("Video: couldn't start the sound task (memory)", 3);
+      return;
+    }
+    recLc.workerStarted(RW_AUDIO);
+  }
+  recLc.commit();                                // RECORDING
   vidRec = true;
   recStartMs = millis();
   lastVidStatus = 0;
@@ -500,27 +625,19 @@ void videoStartRecording(bool fromButton) {
 // why: shown in the app's log; nullptr = starting the next file (no beep)
 void videoStopRecording(const char *why) {
   if (!vidRec) return;
-  xSemaphoreTake(ringMux, portMAX_DELAY);
-  vidRecOpen = false;                           // nothing more goes into the buffer
-  xSemaphoreGive(ringMux);
-  recAudioQuit = true;
-  for (int i = 0; i < 300 && !recAudioDone; i++) delay(5);
-  if (recAudioDone && vidMicBusy) { vidMicBusy = false; micRelease(); }
-  recWriterQuit = true;
-  uint32_t t0 = millis();
-  while (!recWriterDone && millis() - t0 < 20000) delay(10);   // the buffer is written out
+  bool clean = recStopCore(vidRolling);          // the buffers are kept for the next file when rolling over
   vidRec = false;
-  if (!vidRolling) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; }   // memory back (voice commands use it)
-  bool err = recWriteError;
+  bool err = recWriteError || !clean;
   if (!recFreeGuess) cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
   else if (cardFreeMb >= 0) cardFreeMb -= (int32_t)(recFileBytes / 1048576UL);   // counted meanwhile (a little high)
   recFreeGuess = false;
+  if (!clean) sendLog("Video: the card is slow; the recording finishes saving in the background");
   if (why) {
     char msg[150];
     uint32_t secs = (millis() - recStartMs) / 1000;
     snprintf(msg, sizeof msg, "Video %s: %s, %lu s, %lu frames%s%s", why, recPath + 7, (unsigned long)secs,
              (unsigned long)recSlots, recDrops ? ", some frames skipped (slow card)" : "",
-             err ? ". The card had a write error" : "");
+             recWriteError ? ". The card had a write error" : "");
     sendLog(msg);
     beepKind(err ? 3 : 6);
     sendEvent(EV_VIDEO, err ? 4 : 0);
@@ -539,6 +656,8 @@ void videoStopAll() {
 }
 
 void videoLoop() {
+  recCheckStalled();
+  if (vidCapStalled && (xEventGroupGetBits(vidEvents) & VEV_CAP_EXIT)) vidEngineFinishStop();
   if (cardFreeCountMs >= 0) {
     char m[90];
     snprintf(m, sizeof m, "Card: %ld MB free, counted in %.1f s", (long)cardFreeMb, cardFreeCountMs / 1000.0f);
@@ -546,7 +665,7 @@ void videoLoop() {
     sendLog(m);
   }
   // Live viewers wake the camera; it goes back to sleep 3 s after the last one leaves
-  if (vidStreamers > 0 && !vidRun && !otaActive) {
+  if (vidStreamers > 0 && !vidRun && !otaActive && !vidCapStalled) {
     if (!vidEngineStart()) sendLog("Camera failed to start for live view");
   }
   if (vidRun) {
@@ -578,8 +697,9 @@ void videoLoop() {
   if (millis() - recStartMs > vidSegMin * 60000UL || idxCount > IDX_MAX - 3000 || recFileBytes > 3600UL * 1048576UL) {
     vidRolling = true;
     videoStopRecording(nullptr);
-    videoStartRecording(false);
+    videoStartRecording(false);                  // refused (and reported) if the last file is still saving
     vidRolling = false;
+    if (!vidRec && ring && recLc.mayFreeBuffers()) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; recLc.buffersFreed(); }
     return;
   }
   if (secured && millis() - lastVidStatus > 10000) { lastVidStatus = millis(); sendStatus(); }
@@ -636,7 +756,7 @@ static esp_err_t hList(httpd_req_t *r) {
   for (File f = dir ? dir.openNextFile() : File(); f && count < 300; f = dir.openNextFile()) {
     String n = f.name();
     if (!f.isDirectory() && goodName(n.c_str())) {
-      bool busy = vidRec && strcmp(recPath + 7, n.c_str()) == 0;
+      bool busy = recFileBusy() && strcmp(recPath + 7, n.c_str()) == 0;
       uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
       size_t got = f.read(h, sizeof h);
       aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
@@ -678,7 +798,7 @@ static esp_err_t hDownload(httpd_req_t *r) {
   name[i] = 0;
   if (!goodName(name) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
   String path = String("/video/") + name;
-  if (vidRec && path == recPath) {
+  if (recFileBusy() && path == recPath) {
     httpd_resp_set_status(r, "409 Conflict");
     return httpd_resp_sendstr(r, "Still recording: stop the video first");
   }
@@ -725,7 +845,7 @@ static esp_err_t hDelete(httpd_req_t *r) {
   if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK || httpd_query_key_value(q, "n", n, sizeof n) != ESP_OK ||
       !goodName(n) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
   String path = String("/video/") + n;
-  if (vidRec && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
+  if (recFileBusy() && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
   if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
   uint32_t size = f ? (uint32_t)f.size() : 0;

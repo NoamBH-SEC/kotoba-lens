@@ -11,15 +11,17 @@ bool micBegin() {
   return mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
-// The microphone is shared by talking, video sound and voice commands: on while anyone needs it.
-static int micUsers = 0;
-bool micAcquire() {
-  if (micUsers == 0 && !micBegin()) return false;
-  micUsers++;
+// The microphone is shared by talking, video sound and voice commands: on while anyone needs it. Each owner
+// (mic_owners.h) holds it at most once, so releasing twice, or after a failed acquire, does nothing.
+static MicOwners micOwners;
+bool micAcquire(uint8_t who) {
+  if (micOwners.has(who)) return true;
+  if (micOwners.needsStart(who) && !micBegin()) return false;
+  micOwners.add(who);
   return true;
 }
-void micRelease() {
-  if (micUsers > 0 && --micUsers == 0) mic.end();
+void micRelease(uint8_t who) {
+  if (micOwners.remove(who)) mic.end();
 }
 
 // ---- "Hi ESP" recordings: started by the voice task the moment it hears "Hi ESP" and filled from the same
@@ -87,7 +89,7 @@ void voiceFeedRecord(const int16_t *s, int n, float gain) {
 void startRecording(uint16_t maxMs, uint8_t purpose) {
   if (!micOk || !micBuf || recording) return;
   if (vidRec) { sendLog("The microphone is recording video sound: stop the video to talk"); beepKind(3); return; }
-  if (!micAcquire()) { sendLog("Microphone failed to start"); return; }
+  if (!micAcquire(MIC_TALK)) { sendLog("Microphone failed to start"); return; }
   int16_t junk[400];                           // the first ~25 ms are noise
   mic.readBytes((char *)junk, sizeof(junk));
   micLen = 0;
@@ -102,7 +104,8 @@ void stopRecording() {
   if (!recording) return;
   recording = false;
   led(false);
-  if (!recFromFeed) micRelease();              // the microphone is off unless someone needs it
+  micRelease(MIC_TALK);                        // the microphone is off unless someone needs it ("Hi ESP"
+                                               // recordings never took it: a no-op for them)
   if (recAuto && !vadHeard) {
     char m[96];
     if (vadPeak < 600) {                       // silence after "Hi ESP": send next to nothing
@@ -121,6 +124,17 @@ void stopRecording() {
   put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = recordPurpose;
   micId++;
   sendBlob(MSG_MIC_BEGIN, MSG_MIC_CHUNK, MSG_MIC_END, micId, micBuf, micLen, extra, 4);
+}
+
+// The phone went away while you were talking (or after "Hi ESP"): there's nothing to send the recording to, so
+// drop it and give the microphone back. Called from the main loop (never from the Bluetooth callback).
+void abortRecording() {
+  if (!recording) return;
+  recording = false;
+  micRelease(MIC_TALK);
+  recAuto = false; recFromFeed = false; recFeedDone = false;
+  micLen = 0;
+  led(false);
 }
 
 void recordStep() {
