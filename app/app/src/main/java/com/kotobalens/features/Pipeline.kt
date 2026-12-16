@@ -74,7 +74,16 @@ class Pipeline(
     }.getOrDefault(jpeg)
 
     suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
-        val full = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
+        // With Blur faces on, a photo that couldn't be checked is dropped: it is never sent, shown or saved
+        val full = if (!s.blurFaces) original else when (val b = com.kotobalens.privacy.FaceBlur.blur(original)) {
+            is com.kotobalens.privacy.BlurResult.Ok -> { if (b.faces > 0) AppState.log("Blurred ${b.faces} face(s)"); b.jpeg }
+            is com.kotobalens.privacy.BlurResult.Failed -> {
+                AppState.log("Photo not used: face blur failed (${b.reason}). With Blur faces on, a photo that " +
+                    "can't be blurred is never sent or saved.")
+                if (reason == Protocol.REASON_BUTTON || reason == Protocol.REASON_REQUEST) beep(Protocol.BEEP_ERROR)
+                return
+            }
+        }
         val jpeg = forAi(full)
         // Photos kept on the card while away follow the same rule: nothing while paused or not capturing
         if (reason == Protocol.REASON_QUEUED) {
