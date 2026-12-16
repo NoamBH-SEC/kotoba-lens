@@ -62,6 +62,7 @@
 #include "protocol.h"
 #include "helpers.h"
 #include "avi.h"
+#include "config_parse.h"
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
@@ -201,14 +202,14 @@ void videoServersStart();
 void videoServersStop();
 void videoStatusJson(char *out, size_t n);
 void videoLoadPrefs();
-void videoApplyConfig(const char *js);
+void videoApplyConfig(const CfgDoc &doc);
 void videoNewPageKey();
 
 // Voice commands (Voice.ino)
 extern volatile bool voiceRun;
 void voiceLoop();
 void voiceLoadPrefs();
-void voiceApplyConfig(const char *js);
+void voiceApplyConfig(const CfgDoc &doc);
 void voiceStatusJson(char *out, size_t n);
 void voiceFeed(const int16_t *pcm, size_t samples);
 void voiceStopAll();

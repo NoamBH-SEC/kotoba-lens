@@ -110,16 +110,13 @@ void videoLoadPrefs() {
   if (k.length() == 16) strcpy(pageKey, k.c_str()); else videoNewPageKey();
 }
 
-void videoApplyConfig(const char *js) {
-  int q = (int)jsonNum(js, "vq", vidQuality);
-  bool dim = jsonBool(js, "vdim", vidDim);
-  int seg = (int)jsonNum(js, "vseg", vidSegMin);
-  int res = (int)jsonNum(js, "vres", vidRes);
-  if (res >= 0 && res <= VID_RES_MAX && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
-  if (q < 6) q = 6;
-  if (q > 30) q = 30;
-  if (seg < 1) seg = 1;
-  if (seg > 20) seg = 20;
+// Values are already checked by cfgValidate (config_parse.h): vq 6-30, vseg 1-20, vres 0-VID_RES_MAX.
+void videoApplyConfig(const CfgDoc &doc) {
+  uint8_t q = cfgU8(doc, "vq", vidQuality);
+  bool dim = cfgB(doc, "vdim", vidDim);
+  uint16_t seg = cfgU16(doc, "vseg", vidSegMin);
+  uint8_t res = cfgU8(doc, "vres", vidRes);
+  if (res <= VID_RES_MAX && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
   if (q != vidQuality) { vidQuality = q; prefs.putUChar("vq", q); if (vidRun) { sensor_t *s = esp_camera_sensor_get(); if (s) s->set_quality(s, q); } }
   if (dim != vidDim) { vidDim = dim; prefs.putBool("vdim", dim); }
   if (seg != vidSegMin) { vidSegMin = seg; prefs.putUShort("vseg", seg); }

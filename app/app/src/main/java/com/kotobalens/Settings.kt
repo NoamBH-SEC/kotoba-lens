@@ -259,18 +259,42 @@ class Settings private constructor(ctx: Context) {
     fun visionModelList() = visionModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     fun ttsModelList() = ttsModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-    /** The settings the clip needs, as the JSON it reads. */
+    /**
+     * The settings the clip needs, as the JSON it reads. Each value is kept inside the range the clip accepts
+     * ([ClipLimits], the same as CFG_RULES in firmware/KotobaLens/config_parse.h): the clip rejects the whole
+     * text if any value is out of range.
+     */
     fun clipConfigJson(): String = JSONObject().apply {
-        put("checkSec", checkSec); put("minGapSec", minGapSec); put("maxQuietSec", maxQuietSec)
-        put("threshold", threshold); put("auto", autoMode); put("camSleep", camSleep)
-        put("restMin", restMin); put("restCheckMin", restCheckMin)
-        put("volume", clipVolume.toDouble())
+        put("checkSec", checkSec.coerceIn(ClipLimits.checkSec)); put("minGapSec", minGapSec.coerceIn(ClipLimits.minGapSec))
+        put("maxQuietSec", maxQuietSec.coerceIn(ClipLimits.maxQuietSec))
+        put("threshold", threshold.coerceIn(ClipLimits.threshold)); put("auto", autoMode); put("camSleep", camSleep)
+        put("restMin", restMin.coerceIn(ClipLimits.restMin)); put("restCheckMin", restCheckMin.coerceIn(ClipLimits.restCheckMin))
+        put("volume", clipVolume.coerceIn(0f, 1f).toDouble())
         put("speaker", speakerFitted); put("divider", batteryFitted)
-        put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin)
-        put("vq", videoQuality); put("vdim", videoDim); put("vseg", videoSegMin); put("voice", voiceCommands)
-        put("vres", videoRes); put("vflip", flipVertical); put("hmirror", flipHorizontal)
+        put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin.coerceIn(ClipLimits.awayMin))
+        put("vq", videoQuality.coerceIn(ClipLimits.vq)); put("vdim", videoDim); put("vseg", videoSegMin.coerceIn(ClipLimits.vseg))
+        put("voice", voiceCommands)
+        put("vres", videoRes.coerceIn(ClipLimits.vres)); put("vflip", flipVertical); put("hmirror", flipHorizontal)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
+
+    /** The ranges the clip accepts for each whole-number setting (firmware/KotobaLens/config_parse.h, CFG_RULES). */
+    object ClipLimits {
+        val checkSec = 1..3600
+        val minGapSec = 0..3600
+        val maxQuietSec = 0..65535
+        val threshold = 0..255
+        val restMin = 0..1440
+        val restCheckMin = 1..1440
+        val awayMin = 0..1440
+        val vq = 6..30
+        val vseg = 1..20
+        val vres = 0..6
+        /** By name, for the test that compares them with the firmware. */
+        val all = mapOf("checkSec" to checkSec, "minGapSec" to minGapSec, "maxQuietSec" to maxQuietSec,
+            "threshold" to threshold, "restMin" to restMin, "restCheckMin" to restCheckMin, "awayMin" to awayMin,
+            "vq" to vq, "vseg" to vseg, "vres" to vres)
+    }
 
     companion object {
         // Best first. Each has its own free daily allowance; the app moves to the next one when one runs out

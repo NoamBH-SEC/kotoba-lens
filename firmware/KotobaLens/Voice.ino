@@ -285,8 +285,8 @@ void voiceLoadPrefs() {
   voiceGuard = 0;
 }
 
-void voiceApplyConfig(const char *js) {
-  bool v = jsonBool(js, "voice", voiceWanted);
+void voiceApplyConfig(const CfgDoc &doc) {
+  bool v = cfgB(doc, "voice", voiceWanted);
   if (v != voiceWanted) {
     voiceWanted = v; prefs.putBool("voice", v);
     if (voiceHeld) { voiceHeld = false; voiceState = 0; }   // switched off (and on again): try again
