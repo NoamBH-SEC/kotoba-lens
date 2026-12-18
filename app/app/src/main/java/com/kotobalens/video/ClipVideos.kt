@@ -36,7 +36,7 @@ object ClipVideos {
 
     private fun listNow(ctx: Context): Listing {
         // The clip answers one request at a time on this port, so a download in progress delays the list
-        val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}", readMs = 40_000)
+        val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}", readMs = 40_000, max = HttpLimits.MAX_LIST)
         if (code != 200) throw IOException("The clip answered $code")
         val o = JSONObject(String(body))
         val arr = o.optJSONArray("files")
@@ -54,44 +54,57 @@ object ClipVideos {
 
     /**
      * Downloads a video into `dest`, carrying on from where an earlier try stopped (dest + ".part").
-     * progress(bytes so far, total)
+     * progress(bytes so far, total). A resumed answer must continue exactly where the part file ends
+     * (HttpLimits.resumePlan), and the finished file must be exactly the size the clip stated and start like an
+     * AVI file; otherwise it isn't kept.
      */
     fun download(ctx: Context, name: String, dest: File, cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
         val part = File(dest.path + ".part")
         var have = if (part.exists()) part.length() else 0L
         var tries = 0
+        var completeTotal = -1L
         while (true) {
             try {
                 val headers = if (have > 0) mapOf("Range" to "bytes=$have-") else emptyMap()
                 ClipHttp.request(ctx, ip(), 81, "GET", "/v/$name?k=${key()}", headers, readMs = 20_000).use { r ->
                     if (r.code == 409) throw IOException("The clip is still recording this video")
-                    if (r.code != 200 && r.code != 206) throw IOException("The clip answered ${r.code}")
-                    if (r.code == 200) have = 0
-                    val total = if (r.code == 206) r.header("content-range")?.substringAfterLast('/')?.toLongOrNull() ?: -1
-                                else r.length
+                    val (from, total) = HttpLimits.resumePlan(r.code, have, r.length, r.header("content-range"), HttpLimits.MAX_VIDEO)
+                    have = from
                     RandomAccessFile(part, "rw").use { out ->
                         out.setLength(have); out.seek(have)
-                        copy(r.body, out, cancelled) { have += it; progress(have, total) }
+                        copy(r.body, out, total - have, cancelled) { have += it; progress(have, total) }
                     }
-                    if (total > 0 && have < total) throw IOException("Connection dropped")
+                    if (have != total) throw IOException("Connection dropped")
+                    completeTotal = total
                 }
                 break
             } catch (e: IOException) {
+                if (e is HttpLimits.TooBig) { part.delete(); throw e }
                 if (cancelled() || ++tries > 5 || e.message?.contains("still recording") == true) throw e
                 Thread.sleep(2000)            // Wi-Fi hiccup: try again from where it stopped
             }
+        }
+        // Exactly the size the clip stated, and an AVI file: anything else is not kept as a video
+        val head = ByteArray(12)
+        val headOk = runCatching { RandomAccessFile(part, "r").use { it.readFully(head) }; true }.getOrDefault(false)
+        if (part.length() != completeTotal || !headOk || !HttpLimits.looksLikeAvi(head)) {
+            part.delete()
+            throw IOException("The downloaded video is incomplete or damaged; download it again")
         }
         if (dest.exists()) dest.delete()
         if (!part.renameTo(dest)) throw IOException("Couldn't save the file")
     }
 
-    private fun copy(inp: InputStream, out: RandomAccessFile, cancelled: () -> Boolean, got: (Int) -> Unit) {
+    /** Copies at most [limit] bytes: never more than the clip said it would send. */
+    private fun copy(inp: InputStream, out: RandomAccessFile, limit: Long, cancelled: () -> Boolean, got: (Int) -> Unit) {
         val buf = ByteArray(256 * 1024)
-        while (true) {
+        var left = limit
+        while (left > 0) {                   // (anything past the stated length is never read or written)
             if (cancelled()) throw IOException("Cancelled")
-            val n = inp.read(buf)
+            val n = inp.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (n < 0) return
             out.write(buf, 0, n)
+            left -= n
             got(n)
         }
     }
@@ -125,10 +138,11 @@ class LiveStream(private val ctx: Context) {
                     val c = line.indexOf(':')
                     if (c < 0) continue
                     when (line.substring(0, c).trim().lowercase()) {
-                        "content-length" -> len = line.substring(c + 1).trim().toIntOrNull() ?: -1
+                        "content-length" -> len = HttpLimits.parseContentLength(line.substring(c + 1))?.toInt() ?: -1
                         "x-timestamp" -> ts = line.substring(c + 1).trim().toLongOrNull() ?: 0L
                     }
                 }
+                if (len > HttpLimits.MAX_LIVE_FRAME) throw IOException("A live frame of $len bytes was refused")
                 if (len > buf.size) buf = ByteArray(len)
                 var got = 0
                 while (got < len) {

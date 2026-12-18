@@ -18,7 +18,8 @@ import java.net.Socket
 object ClipHttp {
     class Response(val code: Int, val headers: Map<String, String>, val body: InputStream, private val socket: Socket) : AutoCloseable {
         fun header(name: String) = headers[name.lowercase()]
-        val length: Long get() = header("content-length")?.toLongOrNull() ?: -1
+        /** The stated body length, -1 if none was given; null if the header is malformed. */
+        val length: Long? get() = HttpLimits.parseContentLength(header("content-length"))
         override fun close() { runCatching { socket.close() } }
     }
 
@@ -96,8 +97,13 @@ object ClipHttp {
         }
     }
 
-    fun get(ctx: Context, ip: String, port: Int, path: String, readMs: Int = 15000): Pair<Int, ByteArray> =
-        request(ctx, ip, port, "GET", path, readMs = readMs).use { r -> r.code to r.body.readBytes() }
+    /** A GET whose body is read in full, but never more than [max] bytes (HttpLimits). */
+    fun get(ctx: Context, ip: String, port: Int, path: String, readMs: Int = 15000, max: Long = HttpLimits.MAX_LIST,
+            connectMs: Int = 4000): Pair<Int, ByteArray> =
+        request(ctx, ip, port, "GET", path, connectMs = connectMs, readMs = readMs).use { r ->
+            val len = HttpLimits.parseContentLength(r.header("content-length")) ?: throw java.io.IOException("Bad Content-Length")
+            r.code to HttpLimits.readBody(r.body, if (r.body is ChunkedInput) -1 else len, max)
+        }
 
     /** One header or body line, without the line break. Null at the end of the stream. */
     fun readLine(inp: InputStream): String? {
@@ -120,7 +126,10 @@ object ClipHttp {
             if (left > 0) return true
             var line = readLine(inp) ?: run { done = true; return false }
             if (line.isEmpty()) line = readLine(inp) ?: run { done = true; return false }
-            left = line.substringBefore(';').trim().toIntOrNull(16) ?: 0
+            val size = line.substringBefore(';').trim().toLongOrNull(16)
+                ?: throw java.io.IOException("Bad chunk size from the clip")
+            if (size < 0 || size > Int.MAX_VALUE) throw java.io.IOException("Bad chunk size from the clip")
+            left = size.toInt()
             if (left == 0) { done = true; return false }
             return true
         }

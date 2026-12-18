@@ -182,6 +182,7 @@ class NarratorService : Service(), BleClient.Listener {
         notifyJob?.cancel()
         AppState.running.value = false
         ble?.stop()
+        if (::wifi.isInitialized) wifi.stop()   // unregisters its network callback (it holds this service)
         buds.stop()
         watch.stop()
         speech.shutdown()

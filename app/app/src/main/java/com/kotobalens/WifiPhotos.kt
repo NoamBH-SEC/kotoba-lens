@@ -13,10 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
-import java.net.Socket
+import com.kotobalens.video.HttpLimits
 
 /**
  * Wi-Fi photo mode. When the phone is on your home Wi-Fi, the app asks the clip to join it too.
@@ -122,14 +119,34 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
                 delay(10_000)
             }
         }
-        runCatching {
-            val cm = ctx.getSystemService(ConnectivityManager::class.java)
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                // A moment after joining, so Android can tell the name; also forget the old network's name
-                override fun onAvailable(network: Network) { ssidNet = null; ssidName = null; scope.launch { delay(2000); evaluate() } }
-                override fun onLost(network: Network) { scope.launch { evaluate() } }
-            })
+        registerNetworkCallback()
+    }
+
+    // Kept so it can be unregistered when the service stops (it holds this object, and through it the service)
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Synchronized
+    private fun registerNetworkCallback() {
+        if (netCallback != null) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            // A moment after joining, so Android can tell the name; also forget the old network's name
+            override fun onAvailable(network: Network) { ssidNet = null; ssidName = null; scope.launch { delay(2000); evaluate() } }
+            override fun onLost(network: Network) { scope.launch { evaluate() } }
         }
+        try {
+            ctx.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(cb) ?: return
+            netCallback = cb
+        } catch (e: RuntimeException) {          // SecurityException, or too many callbacks for this app
+            AppState.log("Wi-Fi: couldn't watch the phone's network (${e.javaClass.simpleName}); checks every 10 s instead")
+        }
+    }
+
+    /** The service is stopping: stop watching the phone's network. Safe to call more than once. */
+    @Synchronized
+    fun stop() {
+        val cb = netCallback ?: return
+        netCallback = null
+        runCatching { ctx.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
     }
 
     /** The clip (re)connected over Bluetooth. */
@@ -294,48 +311,24 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
 
 
     // ------------------------------------------------------------ fetching
-    /** Fetches a photo the clip announced. Returns null if it fails (the clip then keeps or drops it). */
+    /**
+     * Fetches a photo the clip announced. Returns null if it fails (the clip then keeps or drops it). The answer
+     * must be a 200 with exactly the announced number of bytes (at most HttpLimits.MAX_CLIP_PHOTO, enforced while
+     * reading, whatever Content-Length says) and must start like a JPEG.
+     */
     suspend fun fetch(id: Int, len: Int): ByteArray? = withContext(Dispatchers.IO) {
         if (ip.isEmpty() || token.isEmpty()) return@withContext null
-        val data = get("/photo?id=$id&t=$token", 15_000)
-        if (data == null || data.size != len) null else data
+        if (len <= 0 || len > HttpLimits.MAX_CLIP_PHOTO) return@withContext null
+        val data = get("/photo?id=$id&t=$token", 15_000, len.toLong()) ?: return@withContext null
+        if (data.size != len || !HttpLimits.looksLikeJpeg(data)) {
+            AppState.log("A Wi-Fi photo arrived incomplete or damaged (${data.size} of $len bytes); skipped")
+            null
+        } else data
     }
 
-    private fun get(path: String, timeoutMs: Int): ByteArray? = runCatching {
-        val host = ip
-        Socket().use { so ->
-            com.kotobalens.video.ClipHttp.networkFor(ctx, host)?.bindSocket(so)
-            so.connect(InetSocketAddress(host, 80), 3000)
-            so.soTimeout = timeoutMs
-            so.getOutputStream().apply {
-                write("GET $path HTTP/1.0\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray())
-                flush()
-            }
-            val inp = BufferedInputStream(so.getInputStream())
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) {
-                val c = inp.read()
-                if (c < 0 || head.length > 4096) return@runCatching null
-                head.append(c.toChar())
-            }
-            val lines = head.split("\r\n")
-            if (lines[0].split(' ').getOrNull(1) != "200") return@runCatching null
-            val length = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-                ?.substringAfter(':')?.trim()?.toIntOrNull()
-            if (length != null) {
-                val buf = ByteArray(length)
-                var got = 0
-                while (got < length) {
-                    val n = inp.read(buf, got, length - got)
-                    if (n < 0) break
-                    got += n
-                }
-                if (got == length) buf else null
-            } else {
-                val out = ByteArrayOutputStream()
-                inp.copyTo(out)
-                out.toByteArray()
-            }
-        }
+    /** A 200 answer's body, at most [max] bytes; null on any other answer or error. */
+    private fun get(path: String, timeoutMs: Int, max: Long = 64): ByteArray? = runCatching {
+        val (code, body) = com.kotobalens.video.ClipHttp.get(ctx, ip, 80, path, readMs = timeoutMs, max = max, connectMs = 3000)
+        if (code == 200) body else null
     }.getOrNull()
 }
