@@ -5,16 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
-import android.provider.MediaStore
 import com.kotobalens.AppState
 import com.kotobalens.MainActivity
 import com.kotobalens.R
@@ -22,6 +19,7 @@ import com.kotobalens.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -255,23 +253,9 @@ class VideoService : Service() {
         }
     }
 
-    private fun toMovies(file: File, name: String, taken: Long): Uri? {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val v = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Kotoba Lens")
-                put(MediaStore.MediaColumns.DATE_TAKEN, taken)
-            }
-            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v) ?: return null
-            contentResolver.openOutputStream(uri)?.use { o -> file.inputStream().use { it.copyTo(o) } } ?: return null
-            return uri
-        }
-        val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: return null
-        val f = File(dir, name)
-        file.copyTo(f, overwrite = true)
-        return androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
-    }
+    /** Into Movies/Kotoba Lens, hidden until complete; a failed copy leaves nothing behind. */
+    private fun toMovies(file: File, name: String, taken: Long): Uri? =
+        com.kotobalens.data.Exporter.saveFile(this, "movies", file, name, "video/mp4", taken)
 
     /**
      * Android 15 and later allow these kinds of background work about 6 hours a day; when that runs out the
@@ -286,6 +270,7 @@ class VideoService : Service() {
 
     override fun onDestroy() {
         if (running) VideoJobs.cancelCurrent()      // only if Android stops the service mid-job
+        scope.cancel()
         super.onDestroy()
     }
 
