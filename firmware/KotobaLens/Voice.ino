@@ -93,6 +93,12 @@ static esp_mn_results_t probeRes;              // written by the voice task befo
 static volatile int probeOutcome = 0;          // 1 recognised, 2 nothing within the window
 static volatile uint32_t probeMs = 0;          // wake to result
 static volatile uint32_t probeFreeInt = 0, probeFreePs = 0;
+// What MultiNet was given in the window: chunks, the loudest chunk and how many were clearly sound (after the gain)
+static volatile uint32_t probeChunks = 0, probeLoud = 0, probePeak = 0;
+// Probe threshold: low, so weak matches are logged with their probability too (the real feature decides what
+// to act on from these numbers). MultiNet's own default is used if this can't be set.
+static const float PROBE_THRESHOLD = 0.10f;
+static char probeRejectedMsg[160] = "";
 static char probeSetupMsg[240] = "";           // voice task -> voiceLoop, once
 static volatile bool probeSetupReady = false;
 
@@ -139,7 +145,14 @@ static void probeSetup(int wnChunk) {
     for (auto &c : PROBE_CMDS) if (bad >= 0 && esp_mn_commands_phoneme_add(c.id, c.text, c.phonemes) != ESP_OK) bad++;
     vstep(37);
     esp_mn_error_t *err = esp_mn_commands_update();
-    if (err) rejected = err->num;
+    if (err) {
+      rejected = err->num;
+      int n = 0;                                   // which phrases MultiNet refused, for the log
+      for (int i = 0; i < err->num && n >= 0 && n < (int)sizeof probeRejectedMsg - 1; i++)
+        if (err->phrases && err->phrases[i] && err->phrases[i]->string)
+          n += snprintf(probeRejectedMsg + n, sizeof probeRejectedMsg - n, "%s\"%s\"", n ? ", " : "", err->phrases[i]->string);
+    }
+    if (mnIface->set_det_threshold) mnIface->set_det_threshold(mnData, PROBE_THRESHOLD);
   }
   heap_caps_malloc_extmem_enable(MALLOC_INTERNAL_BELOW);
   uint32_t ms = millis() - t0;
@@ -155,9 +168,9 @@ static void probeSetup(int wnChunk) {
   int mnChunk = mnIface->get_samp_chunksize(mnData);
   int rate = mnIface->get_samp_rate(mnData);
   snprintf(probeSetupMsg, sizeof probeSetupMsg,
-           "Probe: MultiNet %s ready in %lu ms, %d Hz, chunk %d (WakeNet %d), %d phrases, %d failed, %d rejected. "
+           "Probe: MultiNet %s ready in %lu ms, %d Hz, chunk %d (WakeNet %d), %d phrases, %d failed, %d rejected, threshold %.2f. "
            "Internal %u->%u KB (largest %u->%u), PSRAM %u->%u KB",
-           name, (unsigned long)ms, rate, mnChunk, wnChunk, (int)(sizeof PROBE_CMDS / sizeof PROBE_CMDS[0]), bad, rejected,
+           name, (unsigned long)ms, rate, mnChunk, wnChunk, (int)(sizeof PROBE_CMDS / sizeof PROBE_CMDS[0]), bad, rejected, PROBE_THRESHOLD,
            (unsigned)(i0 / 1024), (unsigned)(i1 / 1024), (unsigned)(b0 / 1024), (unsigned)(b1 / 1024),
            (unsigned)(p0 / 1024), (unsigned)(p1 / 1024));
   // Both engines must take the same 32 ms chunks, since they share them; otherwise the probe stays off
@@ -170,7 +183,13 @@ static void probeSetup(int wnChunk) {
 
 // In the voice task: one chunk of a command window. Ends the window on a result, or after 5 s (MultiNet's own
 // timeout, with a 1 s backstop), and hands the outcome to voiceLoop.
-static void probeChunk(int16_t *buf) {
+static void probeChunk(int16_t *buf, int n) {
+  int64_t sum = 0;
+  for (int i = 0; i < n; i++) sum += (int32_t)buf[i] * buf[i];
+  uint32_t rms = (uint32_t)sqrtf((float)sum / n);
+  probeChunks = probeChunks + 1;
+  if (rms > probePeak) probePeak = rms;
+  if (rms > 1500) probeLoud = probeLoud + 1;
   esp_mn_state_t st = mnIface->detect(mnData, buf);
   uint32_t el = millis() - probeStartMs;
   if (st == ESP_MN_STATE_DETECTING && el < PROBE_WINDOW_MS + 1000) return;
@@ -187,8 +206,19 @@ static void probeChunk(int16_t *buf) {
 
 // In voiceLoop (main loop): sends the probe's findings to the app's activity log.
 static void probeReport() {
-  // (sent once the phone is there: kept lines are cut short while it's away, and these are long)
-  if (probeSetupReady && secured) { probeSetupReady = false; sendLog(probeSetupMsg); }
+  // Sent each time the phone connects (kept lines are cut short while it's away, and these are long)
+  static bool wasSecured = false;
+  if (secured && (!wasSecured || probeSetupReady) && probeSetupMsg[0] && millis() - securedAt > 3000) {
+    probeSetupReady = false;
+    wasSecured = true;
+    sendLog(probeSetupMsg);
+    if (probeRejectedMsg[0]) {
+      char r[200];
+      snprintf(r, sizeof r, "Probe: MultiNet refused %s", probeRejectedMsg);
+      sendLog(r);
+    }
+  }
+  if (!secured) wasSecured = false;
   if (!probeReady) return;
   char m[LOG_LINE_MAX - 10];
   int n;
@@ -206,7 +236,9 @@ static void probeReport() {
                  probeRes.raw_string[0] ? " (closest sounds: \"" : "", probeRes.raw_string, probeRes.raw_string[0] ? "\")" : "");
   }
   if (n > 0 && n < (int)sizeof m)
-    snprintf(m + n, sizeof m - n, ". Memory %u KB + %u KB PSRAM free", (unsigned)(probeFreeInt / 1024), (unsigned)(probeFreePs / 1024));
+    snprintf(m + n, sizeof m - n, ". Sound: %lu chunks, %lu loud, loudest %lu, gain %.1f. Memory %u KB + %u KB PSRAM free",
+             (unsigned long)probeChunks, (unsigned long)probeLoud, (unsigned long)probePeak, voiceGain,
+             (unsigned)(probeFreeInt / 1024), (unsigned)(probeFreePs / 1024));
   probeReady = false;
   sendLog(m);
 }
@@ -288,7 +320,7 @@ static void voiceTask(void *) {
       voiceBg = g < voiceBg ? voiceBg * 0.8f + g * 0.2f : voiceBg + (g - voiceBg) / 300;   // down fast, up over ~10 s
     }
 #if OFFLINE_CMD_PROBE
-    if (probeActive) { vstep(74); probeChunk(buf); continue; }   // the 5 s after "Hi ESP": MultiNet only
+    if (probeActive) { vstep(74); probeChunk(buf, chunk); continue; }   // the 5 s after "Hi ESP": MultiNet only
 #endif
     vstep(72);
     int st = wnIface->detect(wnData, buf);
@@ -303,6 +335,7 @@ static void voiceTask(void *) {
 #if OFFLINE_CMD_PROBE
         if (mnData) {                               // test firmware: MultiNet hears what follows, nothing else
           mnIface->clean(mnData);
+          probeChunks = 0; probeLoud = 0; probePeak = 0;
           probeStartMs = millis();
           probeActive = true;
           voiceCooldownUntil = millis() + 2500;
