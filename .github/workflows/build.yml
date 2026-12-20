@@ -14,6 +14,11 @@ on:
     paths-ignore:        # changes to the README or changelog alone don't need a new build
       - '**.md'
   workflow_dispatch:
+    inputs:
+      probe:
+        description: "Offline voice command test firmware (logs what MultiNet hears; never published)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,8 +62,12 @@ jobs:
         run: |
           # Stamp the version so the app can tell which firmware the clip runs
           sed -i "s/#define FW_VERSION \"[^\"]*\"/#define FW_VERSION \"$VERSION\"/" firmware/KotobaLens/KotobaLens.ino
+          # The offline voice command test (config.h OFFLINE_CMD_PROBE) only on a manual run that asks for it
+          EXTRA=""
+          [ "${{ inputs.probe }}" = "true" ] && EXTRA="-DOFFLINE_CMD_PROBE=1"
           arduino-cli compile \
             --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi \
+            --build-property "compiler.cpp.extra_flags=$EXTRA" \
             --export-binaries \
             --warnings default \
             firmware/KotobaLens
@@ -84,10 +93,18 @@ jobs:
           # A different board support version must be matched here on purpose, not by guessing.
           [ "$V" = "2.6.2" ] || { echo "esp-sr in the board support is '$V', not 2.6.2: update the pinned commit"; exit 1; }
           git checkout -q 376985dc51ba8f801f524df898f760f5a315ddb3
-          git sparse-checkout set --no-cone '/model/wakenet_model/wn9_hiesp/' '/model/pack_model.py'
-          # "Hi ESP" (WakeNet 9, trained on real recordings): the only model; about 0.3 MB
+          git sparse-checkout set --no-cone '/model/wakenet_model/wn9_hiesp/' '/model/multinet_model/mn7_en/' \
+            '/model/multinet_model/fst/' '/model/pack_model.py'
+          # "Hi ESP" (WakeNet 9, trained on real recordings): about 0.3 MB
           mkdir -p /tmp/srm/wn9_hiesp
           cp model/wakenet_model/wn9_hiesp/* /tmp/srm/wn9_hiesp/
+          # The offline voice command test also needs MultiNet 7 English and its "fst" part (without "fst" the
+          # speech library crashes while creating MultiNet): about 3.0 MB in all, measured to fit the partition
+          if [ "${{ inputs.probe }}" = "true" ]; then
+            mkdir -p /tmp/srm/mn7_en /tmp/srm/fst
+            cp model/multinet_model/mn7_en/* /tmp/srm/mn7_en/
+            cp model/multinet_model/fst/* /tmp/srm/fst/
+          fi
           python3 model/pack_model.py -m /tmp/srm -o srmodels.bin
           cd -
           M=/tmp/srm/srmodels.bin
@@ -224,7 +241,7 @@ jobs:
   # ------------------------------------------------------------------ publish (main only)
   publish:
     needs: [firmware, app-release]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.probe != true   # a test firmware is never released
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the only job that may write: it creates the release and its tag

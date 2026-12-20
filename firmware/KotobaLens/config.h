@@ -65,3 +65,11 @@
 
 #define CPU_MHZ                   80   // 80 saves power; 160 or 240 if anything feels slow
 #define SLEEP_AFTER_DISCONNECT_MIN 10  // deep sleep if no phone for this long; button wakes it
+
+// ---- Test firmware only ---------------------------------------------------
+// 1 builds the offline voice command test (Voice.ino, "Milestone 1"): after "Hi ESP" the clip's own MultiNet
+// listens for 5 s and logs what it heard; nothing is done and nothing goes to the phone. Releases keep 0; the
+// GitHub build sets it with the "probe" option of a manual run.
+#ifndef OFFLINE_CMD_PROBE
+#define OFFLINE_CMD_PROBE 0
+#endif

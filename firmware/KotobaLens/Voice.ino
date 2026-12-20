@@ -54,6 +54,164 @@ static model_iface_data_t *wnData = nullptr;
 static uint32_t voiceCooldownUntil = 0;
 static float voiceGain = 4.0f;
 
+#if OFFLINE_CMD_PROBE
+// ---------------------------------------------------------------------
+//  Milestone 1 test firmware only (OFFLINE_CMD_PROBE, config.h): after "Hi ESP", Espressif's MultiNet 7
+//  English recogniser listens for the offline command phrases for 5 s and the clip logs what it heard, with
+//  every candidate's probability, the timing and the memory. Nothing is acted on, and nothing is recorded for
+//  the phone. MultiNet is fed the same 32 ms chunks, at the same gain, as WakeNet: no second microphone reader.
+//  Needs the speech model with MultiNet in it (wn9_hiesp + mn7_en + fst); without it the clip says so and
+//  "Hi ESP" works as usual.
+// ---------------------------------------------------------------------
+struct ProbeCmd { int id; const char *text; const char *phonemes; };
+// Phonemes in Espressif's MultiNet alphabet (tool/multinet_g2p.py's table applied to the CMU dictionary), so the
+// speech library never needs its own text-to-phoneme converter (see flite_stub.cpp). Words said two ways
+// ("a", "recording", "status") get one line per way, with the same command id.
+static const ProbeCmd PROBE_CMDS[] = {
+  {1, "take a photo", "TdK c FbTb"}, {1, "take a photo", "TdK d FbTb"},
+  {1, "take a picture", "TdK c PgKpk"}, {1, "take a picture", "TdK d PgKpk"},
+  {1, "capture photo", "KaPpk FbTb"},
+  {2, "start video", "STnRT VgDmb"},
+  {2, "start recording", "STnRT RcKeRDgl"}, {2, "start recording", "STnRT RgKeRDgl"},
+  {3, "stop video", "STnP VgDmb"},
+  {3, "stop recording", "STnP RcKeRDgl"}, {3, "stop recording", "STnP RgKeRDgl"},
+  {4, "pause capturing", "PeZ KaPpkgl"},
+  {4, "pause recording", "PeZ RcKeRDgl"}, {4, "pause recording", "PeZ RgKeRDgl"},
+  {5, "resume capturing", "RgZoM KaPpkgl"},
+  {5, "resume recording", "RgZoM RcKeRDgl"}, {5, "resume recording", "RgZoM RgKeRDgl"},
+  {6, "check status", "pfK STaTcS"}, {6, "check status", "pfK STdTcS"},
+};
+static const char *const PROBE_NAMES[] = {"?", "take a photo", "start video", "stop video", "pause capturing",
+                                          "resume capturing", "check status"};
+static const int PROBE_WINDOW_MS = 5000;
+static esp_mn_iface_t *mnIface = nullptr;
+static model_iface_data_t *mnData = nullptr;
+static bool probeActive = false;               // voice task only: MultiNet is hearing a command window
+static uint32_t probeStartMs = 0;
+static volatile bool probeReady = false;       // voice task -> voiceLoop: a window ended (result below)
+static esp_mn_results_t probeRes;              // written by the voice task before probeReady, read after
+static volatile int probeOutcome = 0;          // 1 recognised, 2 nothing within the window
+static volatile uint32_t probeMs = 0;          // wake to result
+static volatile uint32_t probeFreeInt = 0, probeFreePs = 0;
+static char probeSetupMsg[240] = "";           // voice task -> voiceLoop, once
+static volatile bool probeSetupReady = false;
+
+static void probeFree() {
+  if (!mnData) return;
+  esp_mn_commands_free();
+  mnIface->destroy(mnData);
+  mnData = nullptr;
+  probeActive = false;
+}
+
+// In the voice task, after WakeNet is created. Measures what MultiNet costs and how long it takes to set up.
+static void probeSetup(int wnChunk) {
+  size_t i0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), b0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  size_t p0 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  char *name = esp_srmodel_filter(srModels, ESP_MN_PREFIX, ESP_MN_ENGLISH);
+  if (!name) {
+    snprintf(probeSetupMsg, sizeof probeSetupMsg, "Probe: the speech model has no English MultiNet; install the test model (Hi ESP still works)");
+    probeSetupReady = true;
+    return;
+  }
+  // The old MultiNet build crashed when ordinary memory ran out while it set up (abort in fopen): don't try when low
+  // (MultiNet 7 needs about 2.9 MB of PSRAM, Espressif's figure)
+  if (i0 < 60000 || b0 < 24000 || p0 < 3500000) {
+    snprintf(probeSetupMsg, sizeof probeSetupMsg, "Probe: MultiNet not started, too little memory (internal %u KB free, largest %u KB; PSRAM %u KB)",
+             (unsigned)(i0 / 1024), (unsigned)(b0 / 1024), (unsigned)(p0 / 1024));
+    probeSetupReady = true;
+    return;
+  }
+  mnIface = esp_mn_handle_from_name(name);
+  if (!mnIface) {
+    snprintf(probeSetupMsg, sizeof probeSetupMsg, "Probe: MultiNet model %s can't be used", name);
+    probeSetupReady = true;
+    return;
+  }
+  vstep(35);
+  uint32_t t0 = millis();
+  heap_caps_malloc_extmem_enable(32);            // small allocations to PSRAM while it sets up (as for WakeNet)
+  mnData = mnIface->create(name, PROBE_WINDOW_MS);
+  int bad = 0, rejected = 0;
+  if (mnData) {
+    vstep(36);
+    if (esp_mn_commands_alloc(mnIface, mnData) != ESP_OK) bad = -1;
+    for (auto &c : PROBE_CMDS) if (bad >= 0 && esp_mn_commands_phoneme_add(c.id, c.text, c.phonemes) != ESP_OK) bad++;
+    vstep(37);
+    esp_mn_error_t *err = esp_mn_commands_update();
+    if (err) rejected = err->num;
+  }
+  heap_caps_malloc_extmem_enable(MALLOC_INTERNAL_BELOW);
+  uint32_t ms = millis() - t0;
+  vstep(38);
+  size_t i1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), b1 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  size_t p1 = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  if (!mnData) {
+    snprintf(probeSetupMsg, sizeof probeSetupMsg, "Probe: MultiNet %s failed to start after %lu ms (internal %u KB, PSRAM %u KB free)",
+             name, (unsigned long)ms, (unsigned)(i1 / 1024), (unsigned)(p1 / 1024));
+    probeSetupReady = true;
+    return;
+  }
+  int mnChunk = mnIface->get_samp_chunksize(mnData);
+  int rate = mnIface->get_samp_rate(mnData);
+  snprintf(probeSetupMsg, sizeof probeSetupMsg,
+           "Probe: MultiNet %s ready in %lu ms, %d Hz, chunk %d (WakeNet %d), %d phrases, %d failed, %d rejected. "
+           "Internal %u->%u KB (largest %u->%u), PSRAM %u->%u KB",
+           name, (unsigned long)ms, rate, mnChunk, wnChunk, (int)(sizeof PROBE_CMDS / sizeof PROBE_CMDS[0]), bad, rejected,
+           (unsigned)(i0 / 1024), (unsigned)(i1 / 1024), (unsigned)(b0 / 1024), (unsigned)(b1 / 1024),
+           (unsigned)(p0 / 1024), (unsigned)(p1 / 1024));
+  // Both engines must take the same 32 ms chunks, since they share them; otherwise the probe stays off
+  if (mnChunk != wnChunk || rate != 16000 || bad) {
+    strncat(probeSetupMsg, ". Not usable: probe off", sizeof probeSetupMsg - strlen(probeSetupMsg) - 1);
+    probeFree();
+  }
+  probeSetupReady = true;
+}
+
+// In the voice task: one chunk of a command window. Ends the window on a result, or after 5 s (MultiNet's own
+// timeout, with a 1 s backstop), and hands the outcome to voiceLoop.
+static void probeChunk(int16_t *buf) {
+  esp_mn_state_t st = mnIface->detect(mnData, buf);
+  uint32_t el = millis() - probeStartMs;
+  if (st == ESP_MN_STATE_DETECTING && el < PROBE_WINDOW_MS + 1000) return;
+  esp_mn_results_t *r = mnIface->get_results(mnData);
+  if (r) memcpy(&probeRes, r, sizeof probeRes); else memset(&probeRes, 0, sizeof probeRes);
+  probeOutcome = st == ESP_MN_STATE_DETECTED ? 1 : 2;
+  probeMs = el;
+  probeFreeInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  probeFreePs = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  probeActive = false;
+  probeReady = true;
+  voiceCooldownUntil = millis() + 2000;         // WakeNet's window still holds the command: no wake from it
+}
+
+// In voiceLoop (main loop): sends the probe's findings to the app's activity log.
+static void probeReport() {
+  // (sent once the phone is there: kept lines are cut short while it's away, and these are long)
+  if (probeSetupReady && secured) { probeSetupReady = false; sendLog(probeSetupMsg); }
+  if (!probeReady) return;
+  char m[LOG_LINE_MAX - 10];
+  int n;
+  int num = probeRes.num < 0 ? 0 : (probeRes.num > ESP_MN_RESULT_MAX_NUM ? ESP_MN_RESULT_MAX_NUM : probeRes.num);
+  if (probeOutcome == 1 && num > 0) {
+    n = snprintf(m, sizeof m, "Probe: heard after %.1f s:", probeMs / 1000.0f);
+    for (int i = 0; i < num && n > 0 && n < (int)sizeof m; i++) {
+      int id = probeRes.command_id[i];
+      n += snprintf(m + n, sizeof m - n, "%s \"%s\" %.0f%%", i ? "," : "", PROBE_NAMES[id >= 1 && id <= 6 ? id : 0],
+                    probeRes.prob[i] * 100);
+    }
+  } else {
+    probeRes.raw_string[sizeof probeRes.raw_string - 1] = 0;
+    n = snprintf(m, sizeof m, "Probe: nothing recognised in %.1f s%s%s%s", probeMs / 1000.0f,
+                 probeRes.raw_string[0] ? " (closest sounds: \"" : "", probeRes.raw_string, probeRes.raw_string[0] ? "\")" : "");
+  }
+  if (n > 0 && n < (int)sizeof m)
+    snprintf(m + n, sizeof m - n, ". Memory %u KB + %u KB PSRAM free", (unsigned)(probeFreeInt / 1024), (unsigned)(probeFreePs / 1024));
+  probeReady = false;
+  sendLog(m);
+}
+#endif
+
 // The video sound task hands its samples here while it owns the microphone.
 void voiceFeed(const int16_t *pcm, size_t samples) {
   if (voiceRun && voiceStream) xStreamBufferSend(voiceStream, pcm, samples * 2, 0);
@@ -99,6 +257,9 @@ static void voiceTask(void *) {
   while (!voiceMicOn && !voiceQuit) vTaskDelay(pdMS_TO_TICKS(20));   // voiceLoop starts the microphone
   vstep(60);
   int chunk = wnIface->get_samp_chunksize(wnData);   // samples per detect() call (32 ms)
+#if OFFLINE_CMD_PROBE
+  if (!voiceQuit) probeSetup(chunk);
+#endif
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!buf && !voiceQuit) voiceFailed = true;      // reported by voiceLoop (it would otherwise look like it listens)
   int have = 0;
@@ -126,6 +287,9 @@ static void voiceTask(void *) {
       float g = sqrtf((float)sum / chunk);
       voiceBg = g < voiceBg ? voiceBg * 0.8f + g * 0.2f : voiceBg + (g - voiceBg) / 300;   // down fast, up over ~10 s
     }
+#if OFFLINE_CMD_PROBE
+    if (probeActive) { vstep(74); probeChunk(buf); continue; }   // the 5 s after "Hi ESP": MultiNet only
+#endif
     vstep(72);
     int st = wnIface->detect(wnData, buf);
     vstep(73);
@@ -136,6 +300,15 @@ static void voiceTask(void *) {
     }
     if (st > 0) {                                   // WAKENET_DETECTED: "Hi ESP"
       if ((int32_t)(millis() - voiceCooldownUntil) >= 0 && !recording) {
+#if OFFLINE_CMD_PROBE
+        if (mnData) {                               // test firmware: MultiNet hears what follows, nothing else
+          mnIface->clean(mnData);
+          probeStartMs = millis();
+          probeActive = true;
+          voiceCooldownUntil = millis() + 2500;
+          continue;
+        }
+#endif
         if (secured) wakeRecordingBegin();         // record from the very next sound, no gap
         voiceWake = true;
         voiceCooldownUntil = millis() + 2500;      // one at a time
@@ -153,6 +326,9 @@ static void voiceFinish() {
   if (voiceOrphan && wnData) {                 // voiceStop gave up waiting for us: clean up here instead
     wnIface->destroy(wnData); wnData = nullptr;
   }
+#if OFFLINE_CMD_PROBE
+  if (voiceOrphan) probeFree();
+#endif
   voiceDone = true;
   if (caps) vTaskSuspend(nullptr);
   else vTaskDelete(nullptr);
@@ -252,6 +428,9 @@ static void voiceStop() {
   } else {
     voiceReap();
     if (wnData) { wnIface->destroy(wnData); wnData = nullptr; }
+#if OFFLINE_CMD_PROBE
+    probeFree();
+#endif
   }
   voiceRun = false;
   if (voiceMicOn) { micRelease(MIC_VOICE); voiceMicOn = false; }
@@ -267,7 +446,8 @@ const char *voiceCrashNote() {
   const char *where = lastStep == 10 ? "loading the speech model" : lastStep == 30 ? "creating the speech engine" :
     lastStep >= 40 && lastStep <= 42 ? "reading the wake word settings" : lastStep == 50 ? "starting the microphone" :
     lastStep == 60 ? "starting to listen" : lastStep == 70 ? "reading the microphone" :
-    lastStep == 71 ? "reading the video's sound" : lastStep == 72 ? "recognising speech" : "listening";
+    lastStep == 71 ? "reading the video's sound" : lastStep == 72 ? "recognising speech" :
+    lastStep >= 35 && lastStep <= 38 ? "setting up the MultiNet probe" : lastStep == 74 ? "recognising a command (probe)" : "listening";
   snprintf(n, sizeof n, "\"Hi ESP\" listening was %s (step %lu, %lu sound chunks in; memory %lu KB + %lu KB PSRAM free)",
            where, (unsigned long)lastStep, (unsigned long)lastChunks, (unsigned long)(lastFreeInt / 1024),
            (unsigned long)(lastFreePs / 1024));
@@ -307,6 +487,9 @@ void voiceStatusJson(char *out, size_t n) {
 void voiceLoop() {
   static uint32_t lastTry = 0;
   static bool told = false;
+#if OFFLINE_CMD_PROBE
+  probeReport();
+#endif
   if (voiceHeld && secured && !told && millis() - securedAt > 5000) {
     told = true;
     sendLog("The clip restarted while listening for \"Hi ESP\", so it's off for now. Switch Listen for \"Hi ESP\" off and on to try again.");
@@ -314,6 +497,9 @@ void voiceLoop() {
   if (voiceRun && voiceFailed && voiceDone) {    // the engine couldn't be set up (or had no sound buffer)
     voiceReap();
     if (wnData) { wnIface->destroy(wnData); wnData = nullptr; }   // the task has finished: safe to free here
+#if OFFLINE_CMD_PROBE
+    probeFree();
+#endif
     if (voiceMicOn) { micRelease(MIC_VOICE); voiceMicOn = false; }        // exactly once: voiceMicOn says we hold it
     voiceRun = false; voiceGuard = 0; voiceStep = 0; voiceState = 3;
     cpuUpdate();
