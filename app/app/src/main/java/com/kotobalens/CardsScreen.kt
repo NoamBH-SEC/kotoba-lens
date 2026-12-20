@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +68,8 @@ import kotlinx.coroutines.withContext
 fun CardsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { NarratorService.instance?.store ?: Store(ctx) }
-    var cards by remember { mutableStateOf(store.cards()) }
+    // The card list is read and written off the main thread (it is one file that grows with every card)
+    var cards by remember { mutableStateOf(emptyList<Card>()) }
     var tab by remember { mutableStateOf("waiting") }        // waiting | sent
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("new") }           // new | old | az
@@ -78,7 +80,14 @@ fun CardsScreen(onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     val busy by AppState.busy.collectAsState()
     val scope = rememberCoroutineScope()
-    fun reload() { cards = store.cards(); chosen = chosen.filter { id -> cards.any { it.id == id } }.toSet() }
+    suspend fun load() {
+        cards = withContext(Dispatchers.IO) { store.cards() }
+        chosen = chosen.filter { id -> cards.any { it.id == id } }.toSet()
+    }
+    fun reload() { scope.launch { load() } }
+    /** Runs a change to the stored cards in the background, then shows the result. */
+    fun change(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() }; load() } }
+    LaunchedEffect(Unit) { load() }
 
     val edit = editing?.let { id -> cards.firstOrNull { it.id == id } }
     if (edit != null) {
@@ -128,23 +137,27 @@ fun CardsScreen(onBack: () -> Unit) {
                         val svc = service() ?: run { message = "Start the app on the Home tab first."; return@Button }
                         val list = target
                         message = "Sending to AnkiDroid…"
-                        scope.launch { message = svc.anki.export(list); chosen = emptySet(); reload() }
+                        scope.launch { message = svc.anki.export(list); chosen = emptySet(); load() }
                     }, enabled = target.isNotEmpty() && busy.isEmpty(), loading = message == "Sending to AnkiDroid…") {
                         Text("Send $what to Anki")
                     }
                     OutlinedButton(onClick = {
                         val svc = service() ?: return@OutlinedButton
-                        val f = svc.anki.exportTsv(target)
-                        ctx.startActivity(Intent.createChooser(svc.anki.shareIntent(f), "Save cards"))
+                        val list = target
+                        scope.launch {
+                            val f = withContext(Dispatchers.IO) { svc.anki.exportTsv(list) }
+                            ctx.startActivity(Intent.createChooser(svc.anki.shareIntent(f), "Save cards"))
+                        }
                     }, enabled = target.isNotEmpty()) { Text("Save as file") }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                     OutlinedButton(onClick = {
-                        store.setExported(target.map { it.id }.toSet(), false)
-                        message = "Moved ${target.size} back to To send. Edit them, then send again " +
+                        val ids = target.map { it.id }.toSet()
+                        message = "Moved ${ids.size} back to To send. Edit them, then send again " +
                             "(Anki skips words already in your deck)."
-                        chosen = emptySet(); reload()
+                        chosen = emptySet()
+                        change { store.setExported(ids, false) }
                     }, enabled = target.isNotEmpty()) { Text("Move $what back to To send") }
                 }
                 Hint("These are already in AnkiDroid. Removing them here doesn't touch Anki.", Modifier.padding(top = K.s4))
@@ -158,7 +171,7 @@ fun CardsScreen(onBack: () -> Unit) {
             if (undo.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
                 Text("Deleted ${undo.size} card${if (undo.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f))
-                TextButton(onClick = { store.restoreCards(undo); undo = emptyList(); reload() }) { Text("Undo") }
+                TextButton(onClick = { val back = undo; undo = emptyList(); change { store.restoreCards(back) } }) { Text("Undo") }
             }
             HorizontalDivider(Modifier.padding(top = K.s12), color = K.BorderSubtle)
             if (shown.isEmpty()) EmptyState(
@@ -185,8 +198,8 @@ fun CardsScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = {
                     confirmDelete = false
                     undo = list
-                    store.deleteCards(list.map { it.id }.toSet())
-                    chosen = emptySet(); reload()
+                    chosen = emptySet()
+                    change { store.deleteCards(list.map { it.id }.toSet()) }
                 }, danger = true) { Text(if (tab == "waiting") "Delete" else "Remove") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
@@ -322,7 +335,8 @@ private fun CardEditor(card: Card, store: Store, onDone: () -> Unit) {
         PicturePicker(c, store) { c = it }
 
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s24)) {
-            Button(onClick = { store.updateCard(c); onDone() }, enabled = c.word.isNotBlank()) { Text("Save changes") }
+            Button(onClick = { val saved = c; scope.launch { withContext(Dispatchers.IO) { store.updateCard(saved) }; onDone() } },
+                enabled = c.word.isNotBlank()) { Text("Save changes") }
             OutlinedButton(onClick = {
                 val cm = ctx.getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText("word", c.word))
@@ -339,7 +353,10 @@ private fun CardEditor(card: Card, store: Store, onDone: () -> Unit) {
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete ${card.word}?") },
         text = { Text(if (card.exported) "It stays in AnkiDroid; only this list forgets it." else "It won't be sent to Anki.") },
-        confirmButton = { OutlinedButton(onClick = { store.deleteCard(card.id); confirmDelete = false; onDone() }, danger = true) { Text("Delete") } },
+        confirmButton = { OutlinedButton(onClick = {
+            confirmDelete = false
+            scope.launch { withContext(Dispatchers.IO) { store.deleteCard(card.id) }; onDone() }
+        }, danger = true) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
 }

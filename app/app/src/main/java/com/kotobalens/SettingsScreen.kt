@@ -401,8 +401,9 @@ private fun SettingsPage(id: String, s: Settings) {
             Hint("Newest first. Kept on the phone (about 2 MB at most) through restarts and crashes; " +
                 "lines starting \"Clip:\" come from the clip. Share it when reporting a problem.")
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(vertical = K.s8)) {
-                OutlinedButton(onClick = {
-                    val f = AppLog.exportFile(logCtx) ?: return@OutlinedButton
+                OutlinedButton(onClick = { scope.launch {
+                    // Up to 2 MB of log is copied in the background
+                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppLog.exportFile(logCtx) } ?: return@launch
                     val uri = androidx.core.content.FileProvider.getUriForFile(logCtx, logCtx.packageName + ".files", f)
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -411,7 +412,7 @@ private fun SettingsPage(id: String, s: Settings) {
                         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     logCtx.startActivity(android.content.Intent.createChooser(send, "Share the log"))
-                }) { Text("Share log") }
+                } }) { Text("Share log") }
                 TextButton(onClick = { AppLog.clear(logCtx) }) { Text("Clear") }
             }
             if (log.isEmpty()) Hint("Nothing logged yet.")
