@@ -120,7 +120,7 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
             var card = c
             if (c.pic.ifBlank { settings.ankiPicture } == "web" && store.webPicFile(c.webPic) == null) {
                 val name = WebPictures.firstFor(c.wordMeaning, c.id, store.webPics)
-                if (name.isNotEmpty()) card = c.copy(webPic = name).also { upd -> store.saveCards(store.cards().map { if (it.id == c.id) upd else it }) }
+                if (name.isNotEmpty()) card = c.copy(webPic = name).also { upd -> store.updateCard(upd) }
             }
             var picture = ""
             store.cardPicture(card, settings.ankiPicture)?.let { f ->
@@ -131,13 +131,13 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
             if (id != null) { added++; done.add(c.id) }
         }
         AppState.busy.value = ""
-        store.saveCards(store.cards().map { if (it.id in done) it.copy(exported = true) else it })
+        store.setExported(done.toSet(), true)
         return "Added $added card(s) to \"$deckName\"" + (if (dupes > 0) ", skipped $dupes already in Anki" else "") + made + "."
     }
 
     /** Writes the cards to a tab-separated file in the Kaishi field order, for importing in Anki. */
     fun exportTsv(cards: List<Card>): File {
-        val f = File(ctx.cacheDir, "kotoba_lens_cards.tsv")
+        val f = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "kotoba_lens_cards.tsv")
         val sb = StringBuilder()
         sb.append("#separator:tab\n#html:true\n#notetype:").append(settings.ankiNoteType)
             .append("\n#deck:").append(settings.ankiDeck).append("\n#tags:Kotoba_Lens\n")

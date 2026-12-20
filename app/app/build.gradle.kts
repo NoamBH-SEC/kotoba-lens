@@ -35,23 +35,23 @@ android {
     // The model files are read as they are; compressing them in the APK gains nothing
     androidResources { noCompress += listOf("bin", "param") }
 
+    // Release signing comes only from protected environment variables (GitHub Actions secrets in CI); no key or
+    // password is kept in the repository. Without them a release build stops with a clear message (see the end
+    // of this file). Debug builds use Android's standard debug key, so they build anywhere without secrets.
+    val releaseSigning = ReleaseSigning.fromEnv()
     signingConfigs {
-        create("release") {
-            // Uses your own key from GitHub secrets if you add one, otherwise the key in this folder.
-            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "kotobalens.keystore")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "kotobalens"
-            keyAlias = System.getenv("KEY_ALIAS") ?: "kotobalens"
-            keyPassword = System.getenv("KEY_PASSWORD") ?: "kotobalens"
+        if (releaseSigning != null) create("release") {
+            storeFile = file(releaseSigning.storeFile)
+            storePassword = releaseSigning.storePassword
+            keyAlias = releaseSigning.keyAlias
+            keyPassword = releaseSigning.keyPassword
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -98,4 +98,9 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     // Add cards straight into AnkiDroid
     implementation("com.github.ankidroid:Anki-Android:api-v1.1.0")
+}
+
+// A release APK must never be produced unsigned or with a made-up key: stop with a message naming what's missing.
+tasks.matching { it.name == "packageRelease" }.configureEach {
+    doFirst { ReleaseSigning.requireConfigured() }
 }

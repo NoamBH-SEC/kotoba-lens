@@ -100,6 +100,7 @@ static void voiceTask(void *) {
   vstep(60);
   int chunk = wnIface->get_samp_chunksize(wnData);   // samples per detect() call (32 ms)
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!buf && !voiceQuit) voiceFailed = true;      // reported by voiceLoop (it would otherwise look like it listens)
   int have = 0;
   while (buf && !voiceQuit) {
     // You're talking to the phone. After it, wake-ups are ignored for 2 s while WakeNet's window fills with new
@@ -213,9 +214,15 @@ static bool voiceStart() {
   if (!vidRun) cameraStart();
   wnIface = esp_wn_handle_from_name(name);
   if (!wnIface) { voiceState = 2; sendLog("\"Hi ESP\": this speech model can't be used; install it again"); return false; }
-  // In PSRAM: ordinary memory is scarce with Wi-Fi, Bluetooth, the camera and the speech engine all running
+  // In PSRAM: ordinary memory is scarce with Wi-Fi, Bluetooth, the camera and the speech engine all running.
+  // Kept for the next start once made (the video's sound task may hand samples to it at any time).
   if (!voiceStream) voiceStream = xStreamBufferCreateWithCaps(16384, 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!voiceStream) voiceStream = xStreamBufferCreate(16384, 1024);
+  if (!voiceStream) {                          // nothing else has been taken yet; voiceLoop tries again in 30 s
+    voiceState = 3;
+    sendLog("Not enough memory for voice commands right now (sound buffer); trying again in 30 s");
+    return false;
+  }
   xStreamBufferReset(voiceStream);
   voiceGain = 4.0f;
   voiceQuit = false; voiceDone = false; voiceCreated = false; voiceFailed = false; voiceMicOn = false; voiceOrphan = false;
@@ -247,7 +254,7 @@ static void voiceStop() {
     if (wnData) { wnIface->destroy(wnData); wnData = nullptr; }
   }
   voiceRun = false;
-  if (voiceMicOn) { micRelease(); voiceMicOn = false; }
+  if (voiceMicOn) { micRelease(MIC_VOICE); voiceMicOn = false; }
   voiceState = 0;
   voiceStep = 0; voiceGuard = 0;
   cpuUpdate();
@@ -285,8 +292,8 @@ void voiceLoadPrefs() {
   voiceGuard = 0;
 }
 
-void voiceApplyConfig(const char *js) {
-  bool v = jsonBool(js, "voice", voiceWanted);
+void voiceApplyConfig(const CfgDoc &doc) {
+  bool v = cfgB(doc, "voice", voiceWanted);
   if (v != voiceWanted) {
     voiceWanted = v; prefs.putBool("voice", v);
     if (voiceHeld) { voiceHeld = false; voiceState = 0; }   // switched off (and on again): try again
@@ -304,15 +311,23 @@ void voiceLoop() {
     told = true;
     sendLog("The clip restarted while listening for \"Hi ESP\", so it's off for now. Switch Listen for \"Hi ESP\" off and on to try again.");
   }
-  if (voiceRun && voiceFailed && voiceDone) {    // the engine couldn't be set up
+  if (voiceRun && voiceFailed && voiceDone) {    // the engine couldn't be set up (or had no sound buffer)
     voiceReap();
-    voiceRun = false; voiceGuard = 0; voiceStep = 0; voiceState = 3; wnData = nullptr;
+    if (wnData) { wnIface->destroy(wnData); wnData = nullptr; }   // the task has finished: safe to free here
+    if (voiceMicOn) { micRelease(MIC_VOICE); voiceMicOn = false; }        // exactly once: voiceMicOn says we hold it
+    voiceRun = false; voiceGuard = 0; voiceStep = 0; voiceState = 3;
     cpuUpdate();
     sendLog("Voice commands couldn't start (memory); trying again in 30 s");
     if (secured) sendStatus();
   }
   if (voiceRun && voiceCreated && !voiceMicOn && !voiceQuit) {   // engine ready: microphone on, listening
-    micAcquire();
+    if (!micAcquire(MIC_VOICE)) {                        // never claim to listen without the microphone
+      voiceStop();                              // (stops the task, frees the engine; voiceMicOn stays false)
+      voiceState = 3;
+      sendLog("Voice commands: the microphone failed to start; trying again in 30 s");
+      if (secured) sendStatus();
+      return;
+    }
     voiceMicOn = true;
     voiceState = 1;
     char m[96];

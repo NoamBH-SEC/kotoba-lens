@@ -5,54 +5,51 @@
 // ---------------------------------------------------------------------
 //  Commands from the phone
 // ---------------------------------------------------------------------
-// Returns true if a hardware setting changed (the clip then restarts to use it).
+// Returns true if a hardware setting changed (the clip then restarts to use it). The whole settings text is
+// checked first (config_parse.h): if anything is wrong nothing is applied, and the app's log says why.
 bool applyConfig(const uint8_t *d, size_t n) {
-  char js[CONFIG_JSON_MAX];
-  if (n >= sizeof(js)) {                       // cut off: the last settings would be lost without a word
-    char m[96];
-    snprintf(m, sizeof m, "Warning: settings text too long (%u bytes, room for %u); raise CONFIG_JSON_MAX",
-             (unsigned)n, (unsigned)sizeof(js) - 1);
+  static CfgDoc doc;                           // (static: about 1.5 KB, kept off the main loop's stack)
+  char err[120];
+  if (!cfgReadSettings(d, n, CONFIG_JSON_MAX - 1, &doc, err, sizeof err)) {
+    char m[160];
+    snprintf(m, sizeof m, "Settings from the phone rejected, nothing changed: %s", err);
     sendLog(m);
-    n = sizeof(js) - 1;
+    return false;
   }
-  memcpy(js, d, n);
-  js[n] = 0;
   const uint16_t oldLook[] = {cfg.checkSec, cfg.minGapSec, cfg.maxQuietSec, cfg.threshold, cfg.autoMode,
                               cfg.restMin, cfg.restCheckMin};
-  cfg.checkSec = (uint16_t)jsonNum(js, "checkSec", cfg.checkSec);
-  cfg.minGapSec = (uint16_t)jsonNum(js, "minGapSec", cfg.minGapSec);
-  cfg.maxQuietSec = (uint16_t)jsonNum(js, "maxQuietSec", cfg.maxQuietSec);
-  cfg.threshold = (uint8_t)jsonNum(js, "threshold", cfg.threshold);
-  cfg.autoMode = jsonBool(js, "auto", cfg.autoMode);
-  cfg.restMin = (uint16_t)jsonNum(js, "restMin", cfg.restMin);
-  cfg.restCheckMin = (uint16_t)jsonNum(js, "restCheckMin", cfg.restCheckMin);
-  if (cfg.restCheckMin < 1) cfg.restCheckMin = 1;
+  cfg.checkSec = cfgU16(doc, "checkSec", cfg.checkSec);
+  cfg.minGapSec = cfgU16(doc, "minGapSec", cfg.minGapSec);
+  cfg.maxQuietSec = cfgU16(doc, "maxQuietSec", cfg.maxQuietSec);
+  cfg.threshold = cfgU8(doc, "threshold", cfg.threshold);
+  cfg.autoMode = cfgB(doc, "auto", cfg.autoMode);
+  cfg.restMin = cfgU16(doc, "restMin", cfg.restMin);
+  cfg.restCheckMin = cfgU16(doc, "restCheckMin", cfg.restCheckMin);
   if (!cfg.restMin && resting) { resting = false; sendStatus(); }
-  cfg.camSleep = jsonBool(js, "camSleep", cfg.camSleep);
-  cfg.volume = jsonNum(js, "volume", cfg.volume);
-  bool oldFlip = jsonBool(js, "flip", camVflip && camHmirror);       // older apps: one switch for both
-  bool vf = jsonBool(js, "vflip", strstr(js, "\"flip\"") ? oldFlip : camVflip);
-  bool hm = jsonBool(js, "hmirror", strstr(js, "\"flip\"") ? oldFlip : camHmirror);
+  cfg.camSleep = cfgB(doc, "camSleep", cfg.camSleep);
+  cfg.volume = cfgF(doc, "volume", cfg.volume);
+  bool oldFlip = cfgB(doc, "flip", camVflip && camHmirror);         // older apps: one switch for both
+  bool vf = cfgB(doc, "vflip", doc.has("flip") ? oldFlip : camVflip);
+  bool hm = cfgB(doc, "hmirror", doc.has("flip") ? oldFlip : camHmirror);
   if (vf != camVflip || hm != camHmirror) {    // turn the picture round (photos and video)
     camVflip = vf; camHmirror = hm;
     prefs.putBool("vflip", vf); prefs.putBool("hmirror", hm);
     if (camOn && !vidRun) cameraStop();        // the next photo starts the camera the new way round
     videoCameraChanged();
   }
-  videoApplyConfig(js);
-  voiceApplyConfig(js);
-  bool burst = jsonBool(js, "burst", cfg.burst), sdq = jsonBool(js, "sdQueue", cfg.sdQueue);
-  uint16_t away = (uint16_t)jsonNum(js, "awayMin", cfg.awayMin);
+  videoApplyConfig(doc);
+  voiceApplyConfig(doc);
+  bool burst = cfgB(doc, "burst", cfg.burst), sdq = cfgB(doc, "sdQueue", cfg.sdQueue);
+  uint16_t away = cfgU16(doc, "awayMin", cfg.awayMin);
   if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
     cfg.burst = burst; cfg.sdQueue = sdq; cfg.awayMin = away;
     prefs.putBool("burst", burst); prefs.putBool("sdq", sdq); prefs.putUShort("away", away);
   }
-  uint32_t epoch = jsonU32(js, "epoch", 0);     // the phone's clock, for the time stamps on saved photos
+  uint32_t epoch = cfgU32(doc, "epoch", 0);     // the phone's clock, for the time stamps on saved photos
   if (epoch > 1700000000) {
     struct timeval tv = {(time_t)epoch, 0};
     settimeofday(&tv, nullptr);
   }
-  if (cfg.checkSec < 1) cfg.checkSec = 1;
   const uint16_t newLook[] = {cfg.checkSec, cfg.minGapSec, cfg.maxQuietSec, cfg.threshold, cfg.autoMode,
                               cfg.restMin, cfg.restCheckMin};
   if (memcmp(oldLook, newLook, sizeof newLook)) {   // kept for a restart without the phone (only when changed)
@@ -61,10 +58,8 @@ bool applyConfig(const uint8_t *d, size_t n) {
     prefs.putBool("auto", cfg.autoMode); prefs.putUShort("rest", cfg.restMin);
     prefs.putUShort("restchk", cfg.restCheckMin);
   }
-  if (cfg.volume < 0) cfg.volume = 0;
-  if (cfg.volume > 1) cfg.volume = 1;
   if (!cfg.camSleep) cameraStart();
-  bool spk = jsonBool(js, "speaker", speakerFitted), div = jsonBool(js, "divider", dividerFitted);
+  bool spk = cfgB(doc, "speaker", speakerFitted), div = cfgB(doc, "divider", dividerFitted);
   if (spk == speakerFitted && div == dividerFitted) return false;
   prefs.putBool("spk", spk);
   prefs.putBool("div", div);
@@ -142,6 +137,7 @@ void handleCommand(const uint8_t *d, size_t n) {
         otaBuf = (uint8_t *)ps_malloc(otaSize);
         if (!otaBuf) { sendOtaAck(0, OTA_TOO_BIG); break; }
         otaActive = true;
+        otaLastRxAt = millis();
         cameraStop();
         sendOtaAck(0, OTA_RECEIVING);
       }

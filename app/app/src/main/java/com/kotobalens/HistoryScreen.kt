@@ -110,13 +110,18 @@ fun HistoryScreen() {
     val range = rememberRangeState("1d")                                            // sentences
     val allKinds = HistoryKinds.TALK + HistoryKinds.SENTENCES
     var entries by remember { mutableStateOf(emptyList<Entry>()) }
-    var summary by remember { mutableStateOf(store.summary(day)) }
-    var memories by remember { mutableStateOf(store.memories()) }
+    var summary by remember { mutableStateOf("") }
+    var memories by remember { mutableStateOf(emptyList<com.kotobalens.data.Memory>()) }
     var newMemory by remember { mutableStateOf("") }
     var part by remember { mutableStateOf("said") }       // said, journal, summary, memories
     val last by AppState.last.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(day, last) { summary = store.summary(day) }
+    LaunchedEffect(day, last) { summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.summary(day) } }
+    LaunchedEffect(Unit) { memories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.memories() } }
+    /** Changes the saved memories in the background, then shows the new list. */
+    fun changeMemories(block: () -> Unit) {
+        scope.launch { memories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block(); store.memories() } }
+    }
     // A new sentence moves "the last hour" forward to now, so it shows up
     LaunchedEffect(last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
     LaunchedEffect(range.from, range.to, last) {
@@ -174,14 +179,14 @@ fun HistoryScreen() {
                 for (m in memories.reversed()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { store.deleteMemory(m.time); memories = store.memories() }) { Text("Delete") }
+                        TextButton(onClick = { changeMemories { store.deleteMemory(m.time) } }) { Text("Delete") }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
                     OutlinedTextField(newMemory, { newMemory = it }, label = { Text("Add a memory") }, colors = fieldColors(),
                         modifier = Modifier.weight(1f))
                     TextButton(onClick = {
-                        if (newMemory.isNotBlank()) { store.addMemory(newMemory.trim()); newMemory = ""; memories = store.memories() }
+                        if (newMemory.isNotBlank()) { val t = newMemory.trim(); newMemory = ""; changeMemories { store.addMemory(t) } }
                     }) { Text("Add") }
                 }
             }
@@ -264,8 +269,12 @@ fun HistoryRow(e: Entry) {
 @Composable
 fun JournalSection(day: String, store: Store) {
     val scope = rememberCoroutineScope()
-    var entry by remember(day) { mutableStateOf(store.journal(day)) }
-    var text by remember(day) { mutableStateOf(entry?.optString("ja") ?: "") }
+    var entry by remember(day) { mutableStateOf<org.json.JSONObject?>(null) }
+    var text by remember(day) { mutableStateOf("") }
+    LaunchedEffect(day) {
+        entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.journal(day) }
+        text = entry?.optString("ja") ?: ""
+    }
     var msg by remember(day) { mutableStateOf("") }
     Title("Journal")
     val e = entry
@@ -364,31 +373,43 @@ fun WordTaps(e: Entry, words: List<Word>) {
                 reading, w.m, e.ja, sentenceFurigana(e.ja, words), e.en, e.photo)
         }
         fun toast(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show()
+        val tapScope = rememberCoroutineScope()
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
             // Adds it to Learn → flashcards, to check and send to Anki later (several at once)
             TextButton(onClick = {
-                val store = Store(ctx)
                 val c = makeCard()
-                val have = store.cards().firstOrNull { it.word == c.word }
-                toast(when {
-                    have?.exported == true -> "${c.word} was already sent to Anki."
-                    have != null -> "${c.word} is already waiting in Learn → flashcards. It goes to Anki when you send it from there."
-                    store.addCard(c) -> "Added to Learn → flashcards. It goes to Anki when you send it from there."
-                    else -> "Couldn't add it."
-                })
+                val app = ctx.applicationContext
+                tapScope.launch {
+                    // The card file is read and written in the background
+                    val msg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val store = Store(app)
+                        val have = store.cards().firstOrNull { it.word == c.word }
+                        when {
+                            have?.exported == true -> "${c.word} was already sent to Anki."
+                            have != null -> "${c.word} is already waiting in Learn → flashcards. It goes to Anki when you send it from there."
+                            store.addCard(c) -> "Added to Learn → flashcards. It goes to Anki when you send it from there."
+                            else -> "Couldn't add it."
+                        }
+                    }
+                    toast(msg)
+                }
             }) { Text("Add to flashcards") }
             // Straight into AnkiDroid
             TextButton(onClick = {
                 val svc = service() ?: run { toast("Start the app on the Home tab first."); return@TextButton }
                 val store = svc.store
                 val made = makeCard()
-                val have = store.cards().firstOrNull { it.word == made.word }
-                if (have?.exported == true) { toast("${made.word} was already sent to Anki."); return@TextButton }
-                val c = have ?: made.also { store.addCard(it) }
-                toast("Sending ${c.word} to Anki…")
-                svc.scope.launch {
-                    val msg = svc.anki.export(listOf(c))
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(msg) }
+                tapScope.launch {
+                    val c = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val have = store.cards().firstOrNull { it.word == made.word }
+                        if (have?.exported == true) null else have ?: made.also { store.addCard(it) }
+                    }
+                    if (c == null) { toast("${made.word} was already sent to Anki."); return@launch }
+                    toast("Sending ${c.word} to Anki…")
+                    svc.scope.launch {
+                        val msg = svc.anki.export(listOf(c))
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { toast(msg) }
+                    }
                 }
             }) { Text("Send to Anki now") }
         }

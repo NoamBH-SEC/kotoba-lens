@@ -20,16 +20,11 @@ import android.os.ParcelUuid
 import com.kotobalens.AppState
 import com.kotobalens.AppState.Conn
 import com.kotobalens.Settings
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
-import java.util.zip.CRC32
 
 /**
  * The Bluetooth Low Energy link to the clip.
@@ -53,7 +48,12 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
 
     private val settings = Settings.get(ctx)
     private val adapter: BluetoothAdapter? = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-    private var gatt: BluetoothGatt? = null
+    // The current connection. Set under gattLock, and callbacks check it under the same lock, so a callback can't
+    // run before connect() has recorded the connection it belongs to, and an older connection's callbacks are
+    // recognised and ignored.
+    private val gattLock = Any()
+    @Volatile private var gatt: BluetoothGatt? = null
+    private fun isCurrent(g: BluetoothGatt) = synchronized(gattLock) { g === gatt }
     private var rx: BluetoothGattCharacteristic? = null
     private var wanted = false
     private var reconnectJob: Job? = null
@@ -62,10 +62,9 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         private set
     val ready: Boolean get() = AppState.conn.value == Conn.READY
 
-    // One Bluetooth operation at a time (Android requires this).
-    private val opLock = Mutex()
-    @Volatile private var pending: CompletableDeferred<Int>? = null
-    @Volatile private var readValue: ByteArray? = null
+    // One Bluetooth operation at a time (Android requires this), each matched to its own callback (GattOps.kt)
+    private val ops = GattOps<BluetoothGatt>()
+    private val blobs = BlobAssembler { AppState.log(it) }
 
     // ------------------------------------------------------------ start / stop
     fun start() {
@@ -86,9 +85,15 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         wanted = false
         reconnectJob?.cancel()
         stopScan()
-        gatt?.disconnect()
-        gatt?.close()
-        gatt = null
+        val g = synchronized(gattLock) { gatt.also { gatt = null } }
+        if (g != null) {
+            ops.failAll(g, GattOps.DISCONNECTED)
+            runCatching { g.disconnect() }
+            runCatching { g.close() }
+        }
+        rx = null
+        mtu = 23
+        blobs.reset()
         AppState.conn.value = Conn.OFF
     }
 
@@ -147,8 +152,12 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     private fun connect(device: BluetoothDevice) {
         AppState.conn.value = Conn.CONNECTING
         AppState.connDetail.value = "Connecting…"
-        gatt?.close()
-        gatt = device.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+        synchronized(gattLock) {
+            gatt?.let { old -> ops.failAll(old, GattOps.DISCONNECTED); runCatching { old.close() } }
+            mtu = 23                           // a new link starts at the default until it's negotiated again
+            rx = null
+            gatt = device.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+        }
     }
 
     private var failedTries = 0            // connection attempts the clip didn't answer, since the last success
@@ -156,6 +165,11 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
 
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (!isCurrent(g)) {               // an older connection: never let it change the current one's state
+                ops.failAll(g, GattOps.DISCONNECTED)
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) runCatching { g.close() }
+                return
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 scope.launch { setUp(g) }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
@@ -177,64 +191,58 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
                     } + ")")
                 }
                 wasReady = false
-                pending?.complete(-1)
+                ops.failAll(g, GattOps.DISCONNECTED)
                 g.close()
-                if (gatt == g) gatt = null
+                synchronized(gattLock) { if (gatt === g) gatt = null }
                 rx = null
-                resetBlobs()
+                mtu = 23
+                blobs.reset()
                 AppState.conn.value = if (wanted) Conn.SCANNING else Conn.OFF
                 AppState.connDetail.value = if (wanted) "Reconnecting…" else ""
                 scheduleReconnect(3000)
             }
         }
 
+        // Each callback completes only the operation waiting for exactly it (GattOps checks the connection too)
         override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
-            pending?.complete(status)
+            if (status == BluetoothGatt.GATT_SUCCESS && isCurrent(g)) mtu = newMtu.coerceIn(23, 517)
+            ops.complete(g, GattOps.Kind.MTU, null, status)
         }
 
-        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) { pending?.complete(status) }
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            ops.complete(g, GattOps.Kind.DISCOVER, null, status)
+        }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            pending?.complete(status)
+            ops.complete(g, GattOps.Kind.WRITE_CHAR, c.uuid, status)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            pending?.complete(status)
+            ops.complete(g, GattOps.Kind.WRITE_DESC, d.characteristic?.uuid, status)
         }
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-            readValue = value
-            pending?.complete(status)
+            ops.complete(g, GattOps.Kind.READ_CHAR, c.uuid, status, value)
         }
 
         @Deprecated("Android 12 and older")
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             if (Build.VERSION.SDK_INT >= 33) return
             @Suppress("DEPRECATION")
-            readValue = c.value
-            pending?.complete(status)
+            ops.complete(g, GattOps.Kind.READ_CHAR, c.uuid, status, c.value)
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            onNotify(c, value)
+            if (isCurrent(g)) onNotify(c, value)
         }
 
         @Deprecated("Android 12 and older")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= 33) return
             @Suppress("DEPRECATION")
-            onNotify(c, c.value ?: return)
+            val v = c.value ?: return
+            if (isCurrent(g)) onNotify(c, v.copyOf())   // (the old API reuses the characteristic's array)
         }
-    }
-
-    private suspend fun op(timeoutMs: Long = 5000, start: () -> Boolean): Int = opLock.withLock {
-        val d = CompletableDeferred<Int>()
-        pending = d
-        if (!start()) { pending = null; return@withLock -1 }
-        val r = withTimeoutOrNull(timeoutMs) { d.await() } ?: -2
-        pending = null
-        r
     }
 
     private suspend fun setUp(g: BluetoothGatt) {
@@ -256,8 +264,10 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
             }
         }
         delay(300)
-        op { g.requestMtu(517) }
-        if (op(10000) { g.discoverServices() } != BluetoothGatt.GATT_SUCCESS) {
+        if (!isCurrent(g)) return
+        mtu = 23
+        ops.run(g, GattOps.Kind.MTU, null) { g.requestMtu(517) }   // (stays 23 if the clip says no)
+        if (ops.run(g, GattOps.Kind.DISCOVER, null, 10000) { g.discoverServices() } != BluetoothGatt.GATT_SUCCESS) {
             AppState.log("Could not read the clip's services")
             g.disconnect(); return
         }
@@ -265,11 +275,18 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         val tx = svc?.getCharacteristic(Protocol.TX)
         rx = svc?.getCharacteristic(Protocol.RX)
         if (tx == null || rx == null) { AppState.log("This is not a Kotoba Lens clip"); g.disconnect(); return }
-        enableNotify(g, tx)
-        g.getService(Protocol.BATTERY_SERVICE)?.getCharacteristic(Protocol.BATTERY_LEVEL)?.let { enableNotify(g, it) }
-        g.getService(Protocol.DEVICE_INFO)?.getCharacteristic(Protocol.FIRMWARE_REV)?.let { c ->
-            if (op { g.readCharacteristic(c) } == 0) readValue?.let { AppState.clipFirmware.value = String(it) }
+        // Without notifications from the clip nothing would ever arrive: don't report the link as ready
+        if (!enableNotify(g, tx)) {
+            AppState.log("Couldn't switch on messages from the clip; reconnecting")
+            g.disconnect(); return
         }
+        g.getService(Protocol.BATTERY_SERVICE)?.getCharacteristic(Protocol.BATTERY_LEVEL)?.let {
+            if (!enableNotify(g, it)) AppState.log("Battery level updates from the clip couldn't be switched on")
+        }
+        g.getService(Protocol.DEVICE_INFO)?.getCharacteristic(Protocol.FIRMWARE_REV)?.let { c ->
+            ops.read(g, c.uuid) { g.readCharacteristic(c) }?.let { AppState.clipFirmware.value = String(it).take(32) }
+        }
+        if (!isCurrent(g)) return
         settings.deviceAddress = dev.address
         AppState.conn.value = Conn.READY
         AppState.connDetail.value = "Connected"
@@ -280,11 +297,12 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         listener.onReady()
     }
 
-    private suspend fun enableNotify(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-        g.setCharacteristicNotification(c, true)
-        val d = c.getDescriptor(Protocol.CCCD) ?: return
+    /** True only if Android accepted it and the clip confirmed the descriptor write. */
+    private suspend fun enableNotify(g: BluetoothGatt, c: BluetoothGattCharacteristic): Boolean {
+        if (!g.setCharacteristicNotification(c, true)) return false
+        val d = c.getDescriptor(Protocol.CCCD) ?: return false
         val v = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        op {
+        return ops.run(g, GattOps.Kind.WRITE_DESC, c.uuid) {
             if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(d, v) == BluetoothStatusCodes.SUCCESS
             else {
                 @Suppress("DEPRECATION")
@@ -292,7 +310,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
                 @Suppress("DEPRECATION")
                 g.writeDescriptor(d)
             }
-        }
+        } == BluetoothGatt.GATT_SUCCESS
     }
 
     // ------------------------------------------------------------ sending
@@ -302,7 +320,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         val c = rx ?: return false
         val type = if (fast) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         for (attempt in 0 until 3) {
-            val r = op {
+            val r = ops.run(g, GattOps.Kind.WRITE_CHAR, c.uuid) {
                 if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, data, type) == BluetoothStatusCodes.SUCCESS
                 else {
                     @Suppress("DEPRECATION")
@@ -345,63 +363,25 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     }
 
     // ------------------------------------------------------------ receiving
-    private class Blob(val id: Int, val len: Int, val meta: ByteArray) {
-        val buf = ByteArray(len)
-        var got = 0
-    }
-    private var photo: Blob? = null
-    private var mic: Blob? = null
-
-    private fun resetBlobs() { photo = null; mic = null }
-
     private fun onNotify(c: BluetoothGattCharacteristic, v: ByteArray) {
         if (c.uuid == Protocol.BATTERY_LEVEL) {
-            if (v.isNotEmpty()) AppState.battery.value = v[0].toInt() and 0xFF
+            if (v.isNotEmpty()) AppState.battery.value = (v[0].toInt() and 0xFF).coerceAtMost(100)
             return
         }
         if (c.uuid != Protocol.TX || v.isEmpty()) return
-        val type = v[0].toInt() and 0xFF
-        when (type) {
-            Protocol.MSG_PHOTO_BEGIN, Protocol.MSG_MIC_BEGIN -> {
-                if (v.size < 6) return
-                val len = get32(v, 2).toInt()
-                if (len <= 0 || len > 2_000_000) return
-                val b = Blob(v[1].toInt() and 0xFF, len, v.copyOfRange(6, v.size))
-                if (type == Protocol.MSG_PHOTO_BEGIN) photo = b else mic = b
+        when (v[0].toInt() and 0xFF) {
+            Protocol.MSG_PHOTO_BEGIN, Protocol.MSG_PHOTO_CHUNK, Protocol.MSG_PHOTO_END,
+            Protocol.MSG_MIC_BEGIN, Protocol.MSG_MIC_CHUNK, Protocol.MSG_MIC_END -> when (val d = blobs.onMessage(v)) {
+                is BlobAssembler.Done.Photo -> listener.onPhoto(d.jpeg, d.reason, d.diff, d.takenAt)
+                is BlobAssembler.Done.Mic -> listener.onMic(d.data, d.rate, d.codec, d.purpose)
+                null -> {}
             }
-            Protocol.MSG_PHOTO_CHUNK, Protocol.MSG_MIC_CHUNK -> {
-                val b = (if (type == Protocol.MSG_PHOTO_CHUNK) photo else mic) ?: return
-                if (v.size < 6 || (v[1].toInt() and 0xFF) != b.id) return
-                val off = get32(v, 2).toInt()
-                val n = v.size - 6
-                if (off < 0 || off + n > b.len) return
-                System.arraycopy(v, 6, b.buf, off, n)
-                b.got += n
+            Protocol.MSG_PHOTO_READY -> if (v.size >= 12) {
+                val len = get32(v, 2)
+                if (len in 1..BlobAssembler.MAX_WIFI_PHOTO) listener.onPhotoReady(v[1].toInt() and 0xFF,
+                    len.toInt(), v[6].toInt() and 0xFF, v[7].toInt() and 0xFF, get32(v, 8))
+                else AppState.log("The clip offered a Wi-Fi photo of $len bytes; refused")
             }
-            Protocol.MSG_PHOTO_END, Protocol.MSG_MIC_END -> {
-                val isPhoto = type == Protocol.MSG_PHOTO_END
-                val b = (if (isPhoto) photo else mic) ?: return
-                if (isPhoto) photo = null else mic = null
-                if (v.size < 6 || (v[1].toInt() and 0xFF) != b.id) return
-                val crc = CRC32().apply { update(b.buf) }.value
-                if (crc != get32(v, 2) || b.got < b.len) {
-                    AppState.log("A ${if (isPhoto) "photo" else "recording"} arrived damaged, skipping it")
-                    return
-                }
-                if (isPhoto) {
-                    val reason = b.meta.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
-                    val diff = b.meta.getOrNull(1)?.toInt()?.and(0xFF) ?: 0
-                    val takenAt = if (b.meta.size >= 6) get32(b.meta, 2) else 0L
-                    listener.onPhoto(b.buf, reason, diff, takenAt)
-                } else {
-                    val rate = if (b.meta.size >= 2) get16(b.meta, 0) else 16000
-                    val codec = b.meta.getOrNull(2)?.toInt()?.and(0xFF) ?: Protocol.CODEC_MULAW
-                    val purpose = b.meta.getOrNull(3)?.toInt()?.and(0xFF) ?: 0
-                    listener.onMic(b.buf, rate, codec, purpose)
-                }
-            }
-            Protocol.MSG_PHOTO_READY -> if (v.size >= 12) listener.onPhotoReady(v[1].toInt() and 0xFF,
-                get32(v, 2).toInt(), v[6].toInt() and 0xFF, v[7].toInt() and 0xFF, get32(v, 8))
             Protocol.MSG_EVENT -> if (v.size >= 3) listener.onEvent(v[1].toInt() and 0xFF, v[2].toInt() and 0xFF)
             Protocol.MSG_STATUS -> listener.onStatus(String(v, 1, v.size - 1))
             Protocol.MSG_OTA_ACK -> if (v.size >= 6) listener.onOtaAck(get32(v, 1), v[5].toInt() and 0xFF)

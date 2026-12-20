@@ -59,22 +59,33 @@ class Pipeline(
     private var lastAutoAt = 0L
 
     /** Full-size photos (Wi-Fi mode) are made smaller for the AI; the full one is what gets saved. */
+    /**
+     * The photo as sent to the AI: at most [maxSide] pixels on its longest side. A bigger photo is decoded at a
+     * reduced size (inSampleSize) instead of full size, so a large photo never needs its full-size bitmap.
+     */
     private fun forAi(jpeg: ByteArray, maxSide: Int = 1600): ByteArray = runCatching {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, o)
-        val side = maxOf(o.outWidth, o.outHeight)
-        if (side <= maxSide) return jpeg
-        val bmp = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
-        val scale = maxSide.toFloat() / side
-        val small = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
-        val out = java.io.ByteArrayOutputStream()
-        small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
-        bmp.recycle(); small.recycle()
-        out.toByteArray()
+        if (maxOf(o.outWidth, o.outHeight) <= maxSide) return jpeg
+        val small = com.kotobalens.ui.Decode.bounded(jpeg, maxSide) ?: return jpeg
+        try {
+            val out = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+            out.toByteArray()
+        } finally { small.recycle() }
     }.getOrDefault(jpeg)
 
     suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
-        val full = if (s.blurFaces) com.kotobalens.privacy.FaceBlur.blur(original) else original
+        // With Blur faces on, a photo that couldn't be checked is dropped: it is never sent, shown or saved
+        val full = if (!s.blurFaces) original else when (val b = com.kotobalens.privacy.FaceBlur.blur(original)) {
+            is com.kotobalens.privacy.BlurResult.Ok -> { if (b.faces > 0) AppState.log("Blurred ${b.faces} face(s)"); b.jpeg }
+            is com.kotobalens.privacy.BlurResult.Failed -> {
+                AppState.log("Photo not used: face blur failed (${b.reason}). With Blur faces on, a photo that " +
+                    "can't be blurred is never sent or saved.")
+                if (reason == Protocol.REASON_BUTTON || reason == Protocol.REASON_REQUEST) beep(Protocol.BEEP_ERROR)
+                return
+            }
+        }
         val jpeg = forAi(full)
         // Photos kept on the card while away follow the same rule: nothing while paused or not capturing
         if (reason == Protocol.REASON_QUEUED) {

@@ -1,7 +1,6 @@
 package com.kotobalens.ai
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.mlkit.genai.common.DownloadStatus
@@ -59,17 +58,26 @@ class OfflineAi {
             AppState.log("Offline AI needs the app open on screen")
             return ""
         }
+        // The on-device model works on small pictures: decoded at reduced size, not as a full-size bitmap
+        val bmp: Bitmap? = jpeg?.let { runCatching { com.kotobalens.ui.Decode.bounded(it, MAX_SIDE) }.getOrNull() }
         return try {
-            val bmp: Bitmap? = jpeg?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             val req = if (bmp != null)
                 generateContentRequest(ImagePart(bmp), TextPart(prompt)) { temperature = 0.4f }
             else
                 generateContentRequest(TextPart(prompt)) { temperature = 0.4f }
             val r = model.generateContent(req)
             r.candidates.firstOrNull()?.text ?: ""
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppState.log("Offline AI failed: ${e.message}")
             ""
+        } finally {
+            bmp?.recycle()
         }
+    }
+
+    private companion object {
+        const val MAX_SIDE = 1024
     }
 }

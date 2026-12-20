@@ -17,6 +17,7 @@ import com.kotobalens.ble.BleClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -115,6 +116,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     // ------------------------------------------------------------ Gemini voice kept on the phone
     private var lastFallbackNote = 0L
+    private val VOICE_CACHE_BYTES = 60_000_000L
     private val voiceDir by lazy { File(ctx.filesDir, "voice").apply { mkdirs() } }
 
     private fun cacheFile(text: String, style: String): File {
@@ -131,11 +133,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     private fun save(f: File, p: Pcm) {
         runCatching {
-            f.writeBytes(Codec.toWav(p))
+            com.kotobalens.data.TextFiles.writeAtomically(f, Codec.toWav(p))   // never a half-written sentence
             // At most 60 MB (several hundred sentences); the least recently played go first
-            val all = voiceDir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
-            var total = 0L
-            for (x in all) { total += x.length(); if (total > 60_000_000L) x.delete() }
+            com.kotobalens.data.CacheDir.prune(voiceDir, VOICE_CACHE_BYTES, keep = f)
         }
     }
 
@@ -207,22 +207,33 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+        // If another app takes the sound for good or for a while (a phone call, a voice message), this
+        // speech stops instead of talking over it
         val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(attrs).build()
-        am.requestAudioFocus(focus)
-        val fmt = AudioFormat.Builder().setSampleRate(p.rate)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-        val minBuf = AudioTrack.getMinBufferSize(p.rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val t = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt)
-            .setBufferSizeInBytes(maxOf(minBuf, p.rate)).setTransferMode(AudioTrack.MODE_STREAM).build()
-        track = t
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) stop()
+            }
+            .build()
+        if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            AppState.log("Speech not played: another app is using the sound (a call?)")
+            afterSpeaking()
+            return@withContext
+        }
+        var t: AudioTrack? = null
         try {
+            val fmt = AudioFormat.Builder().setSampleRate(p.rate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+            val minBuf = AudioTrack.getMinBufferSize(p.rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            t = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt)
+                .setBufferSizeInBytes(maxOf(minBuf, p.rate)).setTransferMode(AudioTrack.MODE_STREAM).build()
+            track = t
             // a little silence first so Bluetooth earbuds wake up before the first word
             val lead = ShortArray(p.rate / 5)
             t.play()
             t.write(lead, 0, lead.size)
             var off = 0
-            while (off < p.samples.size && !stopRequested) {
+            while (off < p.samples.size && !stopRequested && isActive) {
                 val n = minOf(4096, p.samples.size - off)
                 val w = t.write(p.samples, off, n)
                 if (w <= 0) break
@@ -231,12 +242,13 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             val total = lead.size + off
             var waited = 0
             while (!stopRequested && t.playbackHeadPosition < total && waited < 60000) { delay(20); waited += 20 }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppState.log("Playback failed: ${e.message}")
         } finally {
-            runCatching { t.stop() }
-            t.release()
             track = null
+            t?.let { runCatching { it.stop() }; runCatching { it.release() } }
             am.abandonAudioFocusRequest(focus)
             afterSpeaking()
         }
@@ -244,7 +256,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     fun stop() {
         stopRequested = true
-        runCatching { track?.pause(); track?.flush() }
+        // (the track may be released by the playing thread at the same moment: that is harmless here)
+        track?.let { runCatching { it.pause(); it.flush() } }
     }
 
     // ------------------------------------------------------------ play buttons in the app
@@ -314,7 +327,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
     suspend fun toWavFile(text: String, file: File, phoneOnly: Boolean = false): Boolean {
         val p = (if (phoneOnly) synthAndroid(Say(text, false)) else synth(Say(text, false))) ?: return false
-        file.writeBytes(Codec.toWav(p))
+        com.kotobalens.data.TextFiles.writeAtomically(file, Codec.toWav(p))
         return true
     }
 

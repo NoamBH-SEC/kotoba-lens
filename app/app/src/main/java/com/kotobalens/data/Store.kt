@@ -111,7 +111,7 @@ class Store(ctx: Context) {
 
     fun savePhoto(jpeg: ByteArray, time: Long): String {
         val name = "$time.jpg"
-        File(photos, name).writeBytes(jpeg)
+        TextFiles.writeAtomically(File(photos, name), jpeg)
         return name
     }
 
@@ -130,15 +130,18 @@ class Store(ctx: Context) {
         f.readLines().mapNotNull { runCatching { Entry.from(JSONObject(it)) }.getOrNull() }
     }
 
-    fun recent(n: Int): List<Entry> = entries(today()).takeLast(n)
+    /** The last [n] lines of today's history, read from the end of the file (not the whole day). */
+    fun recent(n: Int): List<Entry> = synchronized(lock) {
+        TextFiles.tailLines(File(history, today() + ".jsonl"), n).mapNotNull { runCatching { Entry.from(JSONObject(it)) }.getOrNull() }
+    }
 
     // ---- Summaries ----
-    fun saveSummary(day: String, text: String) = File(summaries, "$day.txt").writeText(text)
+    fun saveSummary(day: String, text: String) = synchronized(lock) { TextFiles.writeAtomically(File(summaries, "$day.txt"), text) }
     fun summary(day: String): String = File(summaries, "$day.txt").let { if (it.exists()) it.readText() else "" }
 
     // ---- Journal (one diary entry per day) ----
     private val journalDir = File(root, "journal").apply { mkdirs() }
-    fun saveJournal(day: String, o: JSONObject) = File(journalDir, "$day.json").writeText(o.toString())
+    fun saveJournal(day: String, o: JSONObject) = synchronized(lock) { TextFiles.writeAtomically(File(journalDir, "$day.json"), o.toString()) }
     fun journal(day: String): JSONObject? =
         File(journalDir, "$day.json").takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
 
@@ -154,7 +157,7 @@ class Store(ctx: Context) {
     }
     fun deleteMemory(time: Long) = synchronized(lock) {
         val keep = memories().filter { it.time != time }
-        memoriesFile.writeText(keep.joinToString("") {
+        TextFiles.writeAtomically(memoriesFile, keep.joinToString("") {
             JSONObject().put("time", it.time).put("text", it.text).toString() + "\n"
         })
     }
@@ -171,16 +174,18 @@ class Store(ctx: Context) {
         true
     }
     fun saveCards(all: List<Card>) = synchronized(lock) {
-        cardsFile.writeText(all.joinToString("") { it.toJson().toString() + "\n" })
+        TextFiles.writeAtomically(cardsFile, all.joinToString("") { it.toJson().toString() + "\n" })
     }
-    fun deleteCard(id: Long) = saveCards(cards().filter { it.id != id })
-    fun deleteCards(ids: Set<Long>) = saveCards(cards().filter { it.id !in ids })
+    // Each change reads and rewrites the file under the lock, so two changes at once can't lose one another
+    fun deleteCard(id: Long) = synchronized(lock) { saveCards(cards().filter { it.id != id }) }
+    fun deleteCards(ids: Set<Long>) = synchronized(lock) { saveCards(cards().filter { it.id !in ids }) }
     /** Saves an edited card in place. */
-    fun updateCard(c: Card) = saveCards(cards().map { if (it.id == c.id) c else it })
+    fun updateCard(c: Card) = synchronized(lock) { saveCards(cards().map { if (it.id == c.id) c else it }) }
     /** Puts deleted cards back (Undo). */
-    fun restoreCards(back: List<Card>) = saveCards((cards() + back).distinctBy { it.id }.sortedBy { it.id })
-    fun setExported(ids: Set<Long>, exported: Boolean) =
+    fun restoreCards(back: List<Card>) = synchronized(lock) { saveCards((cards() + back).distinctBy { it.id }.sortedBy { it.id }) }
+    fun setExported(ids: Set<Long>, exported: Boolean) = synchronized(lock) {
         saveCards(cards().map { if (it.id in ids) it.copy(exported = exported) else it })
+    }
 
     // ---- Photos and history manager (History → Photos and storage) ----
     fun photoTime(f: File): Long? = f.name.removeSuffix(".jpg").toLongOrNull()
@@ -223,7 +228,7 @@ class Store(ctx: Context) {
 
     private fun rewrite(f: File, keep: List<Entry>) {
         if (keep.isEmpty()) f.delete()
-        else f.writeText(keep.joinToString("") { it.toJson().toString() + "\n" })
+        else TextFiles.writeAtomically(f, keep.joinToString("") { it.toJson().toString() + "\n" })
     }
 
     /** Photos on flashcards not yet sent to Anki: kept, so the cards still get their picture. */

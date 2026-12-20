@@ -7,6 +7,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import com.kotobalens.video.HttpLimits
 
 /**
  * Pictures for flashcards from Wikimedia Commons: free to reuse, no key, and none of the Gemini allowance.
@@ -33,8 +34,10 @@ object WebPictures {
             val q = URLEncoder.encode("$term filetype:bitmap", "UTF-8")
             val c = get("https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search" +
                 "&gsrnamespace=6&gsrlimit=12&gsrsearch=$q&prop=imageinfo&iiprop=url|mime&iiurlwidth=480")
-            val body = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-            if (c.responseCode != 200) error("Wikimedia answered ${c.responseCode}")
+            val body = try {
+                if (c.responseCode != 200) error("Wikimedia answered ${c.responseCode}")
+                c.inputStream.use { HttpLimits.readBody(it, c.contentLengthLong, MAX_SEARCH_ANSWER).toString(Charsets.UTF_8) }
+            } finally { c.disconnect() }
             val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return@runCatching emptyList()
             pages.keys().asSequence().map { pages.getJSONObject(it) }
                 .sortedBy { it.optInt("index", 999) }
@@ -48,17 +51,39 @@ object WebPictures {
         }
     }
 
-    /** Downloads a picture into [into]. */
+    private const val MAX_SEARCH_ANSWER = 2L * 1024 * 1024
+
+    /** Only Wikimedia's own HTTPS hosts: a picture address from the search answer is never followed elsewhere. */
+    fun allowedPictureUrl(url: String): Boolean = runCatching {
+        val u = URL(url)
+        u.protocol == "https" && (u.host == "upload.wikimedia.org" || u.host == "commons.wikimedia.org")
+    }.getOrDefault(false)
+
+    /** PNG or JPEG by their first bytes. */
+    fun isPictureBytes(b: ByteArray): Boolean =
+        HttpLimits.looksLikeJpeg(b) || (b.size >= 8 && b[0] == 0x89.toByte() && String(b, 1, 3, Charsets.US_ASCII) == "PNG")
+
+    /**
+     * Downloads a picture into [into]: at most HttpLimits.MAX_WEB_PICTURE bytes (checked while reading), only an
+     * image type, and only if the bytes really are a JPEG or PNG. Nothing is left behind if it fails.
+     */
     suspend fun download(url: String, into: File): Result<File> = withContext(Dispatchers.IO) {
+        val tmp = File(into.path + ".part")
         runCatching {
+            if (!allowedPictureUrl(url)) error("Not a Wikimedia picture address")
             val c = get(url)
-            if (c.responseCode != 200) error("Wikimedia answered ${c.responseCode}")
-            val tmp = File(into.path + ".part")
-            c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-            if (tmp.length() < 500) { tmp.delete(); error("The picture was empty") }
+            val bytes = try {
+                if (c.responseCode != 200) error("Wikimedia answered ${c.responseCode}")
+                val type = c.contentType?.lowercase() ?: ""
+                if (!type.startsWith("image/jpeg") && !type.startsWith("image/png")) error("Not a JPEG or PNG picture ($type)")
+                c.inputStream.use { HttpLimits.readBody(it, c.contentLengthLong, HttpLimits.MAX_WEB_PICTURE) }
+            } finally { c.disconnect() }
+            if (bytes.size < 500) error("The picture was empty")
+            if (!isPictureBytes(bytes)) error("The picture is damaged")
+            tmp.writeBytes(bytes)
             if (!tmp.renameTo(into)) { tmp.copyTo(into, overwrite = true); tmp.delete() }
             into
-        }
+        }.onFailure { tmp.delete() }
     }
 
     /** The first picture for a card's meaning, saved as webpics/web_<id>.jpg|png; the file name, or "". */

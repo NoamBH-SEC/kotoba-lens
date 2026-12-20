@@ -7,6 +7,14 @@ import java.nio.ByteOrder
 
 /** The biggest frame or sound chunk accepted from a file (a 1080p JPEG is well under 1 MB). */
 private const val MAX_CHUNK = 4_000_000
+/** The biggest index read into memory (16 bytes per entry: about 2 million chunks, hours of video). */
+private const val MAX_INDEX = 32L * 1024 * 1024
+/** At most this many frames and sound chunks are listed (a crafted file can't make the list exhaust memory). */
+private const val MAX_ENTRIES = 2_000_000
+/** Largest picture side accepted from a header. */
+private const val MAX_SIDE = 8192
+/** Header lists nest two deep in a real AVI; deeper nesting is a damaged or crafted file. */
+private const val MAX_DEPTH = 4
 
 /**
  * The clip's video files: AVI with MJPEG frames and 16 kHz mono sound (see firmware/KotobaLens/avi.h).
@@ -38,42 +46,49 @@ class AviFile private constructor(
                 var width = 0; var height = 0; var rate = 0L; var scale = 1L; var soundRate = 16000
                 var moviStart = -1L; var moviEnd = len; var idxStart = -1L; var idxLen = 0L
                 var streamType = ""
-                // Walk the top-level chunks and the header lists
-                fun walk(start: Long, end: Long) {
+                // Walk the top-level chunks and the header lists. Every field is read only if its chunk is big
+                // enough to hold it, and nothing outside the file is ever read.
+                fun walk(start: Long, end: Long, depth: Int) {
+                    if (depth > MAX_DEPTH) throw IllegalArgumentException("Damaged AVI header")
                     var p = start
                     while (p + 8 <= end) {
                         val id = tag(p); val size = u32(p + 4)
                         val data = p + 8
+                        val dataEnd = minOf(end, data + size)
+                        fun has(n: Int) = data + n <= dataEnd
                         when (id) {
-                            "LIST" -> {
+                            "LIST" -> if (has(4)) {
                                 val kind = tag(data)
                                 if (kind == "movi") { moviStart = data; moviEnd = minOf(len, data + size) }
-                                else walk(data + 4, minOf(end, data + size))
+                                else walk(data + 4, dataEnd, depth + 1)
                             }
-                            "avih" -> { width = u32(data + 32).toInt(); height = u32(data + 36).toInt() }
-                            "strh" -> {
+                            "avih" -> if (has(40)) { width = u32(data + 32).toInt(); height = u32(data + 36).toInt() }
+                            "strh" -> if (has(28)) {
                                 streamType = tag(data)
                                 if (streamType == "vids") { scale = u32(data + 20); rate = u32(data + 24) }
                             }
-                            "strf" -> if (streamType == "auds") soundRate = u32(data + 4).toInt()
+                            "strf" -> if (streamType == "auds" && has(8)) soundRate = u32(data + 4).toInt()
                             "idx1" -> { idxStart = data; idxLen = size }
                         }
-                        if (id == "LIST" && tag(data) == "movi" && size == 0L) break
+                        if (id == "LIST" && size == 0L && moviStart == data) break   // cut short: 'movi' never got its size
                         p = data + size + (size and 1)
                     }
                 }
-                walk(12, len)
+                walk(12, len, 0)
                 if (moviStart < 0) throw IllegalArgumentException("No video in this file")
+                if (width !in 0..MAX_SIDE || height !in 0..MAX_SIDE) throw IllegalArgumentException("Damaged AVI header")
+                if (soundRate !in 4000..48000) soundRate = 16000
                 if (moviEnd <= moviStart + 4) moviEnd = len     // header never finished: read to the end
                 val slots = ArrayList<Pair<Long, Int>>()
                 val sound = ArrayList<Pair<Long, Int>>()
-                if (idxStart > 0 && idxStart + idxLen <= len) {
+                fun full() = slots.size + sound.size >= MAX_ENTRIES
+                if (idxStart > 0 && idxLen in 16..MAX_INDEX && idxStart + idxLen <= len) {
                     // The index: offsets are counted from the 'movi' tag
                     val buf = ByteArray(idxLen.toInt())
                     raf.seek(idxStart); raf.readFully(buf)
                     val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
                     var i = 0
-                    while (i + 16 <= buf.size) {
+                    while (i + 16 <= buf.size && !full()) {
                         val id = String(buf, i, 4, Charsets.ISO_8859_1)
                         val off = (bb.getInt(i + 8).toLong() and 0xFFFFFFFFL) + moviStart + 8   // past the chunk header
                         // A damaged index (power cut, bad card) must not point outside the file: such an entry
@@ -87,16 +102,18 @@ class AviFile private constructor(
                 } else {
                     // No index: read the chunks one after another
                     var p = moviStart + 4
-                    while (p + 8 <= moviEnd) {
+                    while (p + 8 <= moviEnd && !full()) {
                         val id = tag(p); val size = u32(p + 4)
                         if (p + 8 + size > len) break
-                        if (id.endsWith("dc") || id.endsWith("db")) slots += (p + 8) to size.toInt()
-                        else if (id.endsWith("wb")) sound += (p + 8) to size.toInt()
-                        else if (id == "LIST") { p += 12; continue }
+                        if (id == "LIST") { p += 12; continue }
+                        val ok = size <= MAX_CHUNK
+                        if (id.endsWith("dc") || id.endsWith("db")) slots += (p + 8) to (if (ok) size.toInt() else 0)
+                        else if (id.endsWith("wb")) sound += (p + 8) to (if (ok) size.toInt() else 0)
                         p += 8 + size + (size and 1)
                     }
                 }
-                val fps = if (rate > 0 && scale > 0) rate.toDouble() / scale else 30.0
+                // A rate outside what a camera can do is a damaged header: fall back to the clip's usual 30
+                val fps = (if (rate > 0 && scale > 0) rate.toDouble() / scale else 30.0).takeIf { it in 0.1..240.0 } ?: 30.0
                 return AviFile(file, width, height, fps, slots, sound, soundRate)
             }
         }

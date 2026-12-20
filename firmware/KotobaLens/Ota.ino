@@ -41,6 +41,7 @@ void otaFinish() {
 
 void otaChunk(const uint8_t *d, size_t n) {
   if (!otaActive || n < 5) return;
+  otaLastRxAt = millis();
   uint32_t off = get32(d);
   const uint8_t *data = d + 4;
   size_t len = n - 4;

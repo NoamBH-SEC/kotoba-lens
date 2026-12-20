@@ -5,8 +5,10 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import kotlinx.coroutines.flow.update
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -18,7 +20,12 @@ import java.util.concurrent.Executors
  * written down, with where it happened, before the app closes.
  */
 object AppLog {
-    private val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+    // DateTimeFormatter is safe to share between threads (SimpleDateFormat is not, and lines come from many)
+    private val fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.US)
+    private fun stamp(ms: Long = System.currentTimeMillis()): String =
+        fmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+    /** The file is appended to by the writer thread and, on a crash, by the crashing thread: one at a time. */
+    private val fileLock = Any()
     private val writer = Executors.newSingleThreadExecutor()
     @Volatile private var file: File? = null
     private const val MAX_BYTES = 1_000_000L
@@ -26,19 +33,20 @@ object AppLog {
 
     fun add(s: String) {
         android.util.Log.i("KotobaLens", s)
-        val line = fmt.format(Date()) + "  " + s
-        AppState.log.value = (AppState.log.value + line).takeLast(SHOWN)
+        val line = stamp() + "  " + s
+        // update() retries if another thread logged at the same moment, so no line is lost
+        AppState.log.update { (it + line).takeLast(SHOWN) }
         val f = file ?: return
         writer.execute { append(f, line) }
     }
 
-    private fun append(f: File, line: String) = runCatching {
+    private fun append(f: File, line: String) = runCatching { synchronized(fileLock) {
         if (f.length() > MAX_BYTES) {
             val old = File(f.parentFile, "log.1.txt")
             old.delete(); f.renameTo(old)
         }
         f.appendText(line + "\n")
-    }
+    } }
 
     /** Called when the app or its service starts (only the first call does anything). */
     @Synchronized
@@ -48,7 +56,7 @@ object AppLog {
         val f = File(dir, "log.txt")
         // Show what was logged before this start (the screen keeps the last few hundred lines)
         val earlier = runCatching { f.readLines().takeLast(SHOWN) }.getOrDefault(emptyList())
-        AppState.log.value = (earlier + AppState.log.value).takeLast(SHOWN)
+        AppState.log.update { (earlier + it).takeLast(SHOWN) }
         file = f
         val app = ctx.applicationContext
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -85,7 +93,7 @@ object AppLog {
                 }
                 // Only the notable ones: a normal close after an update or by the system in the background is quiet
                 if (e.reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED || e.reason == ApplicationExitInfo.REASON_UNKNOWN) continue
-                val at = fmt.format(Date(e.timestamp))
+                val at = stamp(e.timestamp)
                 add("Last time ($at) the app $why" + (e.description?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "") +
                     " · it was using ${e.pss / 1024} MB")
             }
@@ -98,7 +106,7 @@ object AppLog {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
                 val trace = e.stackTraceToString().lines().take(25).joinToString("\n    ")
-                val line = fmt.format(Date()) + "  CRASH in ${t.name}: $trace"
+                val line = stamp() + "  CRASH in ${t.name}: $trace"
                 file?.let { append(it, line) }        // straight away: the app is about to close
             }
             previous?.uncaughtException(t, e)
@@ -106,17 +114,17 @@ object AppLog {
     }
 
     /** Both log files as one text file to share (newest last). */
-    fun exportFile(ctx: Context): File? = runCatching {
+    fun exportFile(ctx: Context): File? = runCatching { synchronized(fileLock) {
         val dir = File(ctx.filesDir, "logs")
-        val out = File(ctx.cacheDir, "kotoba-lens-log.txt")
+        val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "kotoba-lens-log.txt")
         out.writeText("")
         for (name in listOf("log.1.txt", "log.txt")) File(dir, name).takeIf { it.exists() }?.let { out.appendText(it.readText()) }
         out
-    }.getOrNull()
+    } }.getOrNull()
 
     fun clear(ctx: Context) {
         writer.execute {
-            File(ctx.filesDir, "logs").listFiles()?.forEach { it.delete() }
+            synchronized(fileLock) { File(ctx.filesDir, "logs").listFiles()?.forEach { it.delete() } }
         }
         AppState.log.value = emptyList()
     }

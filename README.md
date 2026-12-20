@@ -46,5 +46,5 @@ Every change is a separate commit with a description of what changed and why, an
 ## Keys and privacy
 
 - The Gemini API key lives only in the app's settings, never in this repository.
-- `app/app/kotobalens.keystore.b64` is the app's signing key, stored as text and unpacked by the build. It keeps every update installable over the last one. Its password is in `app/app/build.gradle.kts`, which is fine for a personal app. To use your own private key instead, add these secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Switching keys means uninstalling the old app once.
+- Release APKs are signed with a private key kept only in the repository's Actions secrets; nothing to sign with is in the repository. The key moved from the old, published one to a new one with Android's key rotation, so updates keep installing over existing installs. Setup, the secrets to add and how it works: [SIGNING.md](SIGNING.md).
 - On Google's free tier, photos sent to Gemini may be used to improve Google's products. Hold the clip's button for 2 seconds to pause it anywhere private.

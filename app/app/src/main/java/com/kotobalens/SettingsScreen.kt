@@ -295,6 +295,7 @@ private fun SettingsPage(id: String, s: Settings) {
             LaunchedEffect(Unit) { quota = service()?.gemini?.quotaSummary() ?: "" }
             TextSetting("Gemini API key", s.apiKey, "Free key from aistudio.google.com/apikey. Keep that project " +
                 "without billing to stay free. Stored only on this phone.", secret = true) { s.apiKey = it }
+            SecretProblem(s, "apiKey")
             Sub("Usage today")
             UsageSection(s)
             if (quota.isNotEmpty()) Hint(quota.lines().filter { it.startsWith("To last") || it.startsWith("Automatic") }
@@ -400,8 +401,9 @@ private fun SettingsPage(id: String, s: Settings) {
             Hint("Newest first. Kept on the phone (about 2 MB at most) through restarts and crashes; " +
                 "lines starting \"Clip:\" come from the clip. Share it when reporting a problem.")
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(vertical = K.s8)) {
-                OutlinedButton(onClick = {
-                    val f = AppLog.exportFile(logCtx) ?: return@OutlinedButton
+                OutlinedButton(onClick = { scope.launch {
+                    // Up to 2 MB of log is copied in the background
+                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppLog.exportFile(logCtx) } ?: return@launch
                     val uri = androidx.core.content.FileProvider.getUriForFile(logCtx, logCtx.packageName + ".files", f)
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -410,7 +412,7 @@ private fun SettingsPage(id: String, s: Settings) {
                         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     logCtx.startActivity(android.content.Intent.createChooser(send, "Share the log"))
-                }) { Text("Share log") }
+                } }) { Text("Share log") }
                 TextButton(onClick = { AppLog.clear(logCtx) }) { Text("Clear") }
             }
             if (log.isEmpty()) Hint("Nothing logged yet.")
@@ -429,6 +431,14 @@ private fun AboutPage(s: Settings) {
     Sub("Where updates come from")
     TextSetting("GitHub repository", s.githubRepo, "Like yourname/kotoba-lens") { s.githubRepo = it }
     TextSetting("GitHub token (only for a private repository)", s.githubToken, secret = true) { s.githubToken = it }
+    SecretProblem(s, "githubToken")
+}
+
+/** Shown under a secret's field when it couldn't be read back or saved securely (the message holds no secret). */
+@Composable
+internal fun SecretProblem(s: Settings, key: String) {
+    val problem = s.secretProblems.collectAsState().value[key] ?: return
+    Hint("⚠ $problem", Modifier.padding(bottom = K.s4))
 }
 
 @Composable

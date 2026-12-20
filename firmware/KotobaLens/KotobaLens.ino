@@ -62,6 +62,10 @@
 #include "protocol.h"
 #include "helpers.h"
 #include "avi.h"
+#include "config_parse.h"
+#include "rec_lifecycle.h"
+#include "mic_owners.h"
+#include "ota_guard.h"
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
@@ -103,6 +107,7 @@ volatile bool connected = false, secured = false;
 volatile uint16_t connHandle = 0xFFFF;
 volatile uint16_t peerMtu = 23;
 volatile int bondsAtConnect = 0;
+volatile bool bleDisconnectPending = false;   // set by the Bluetooth callback, handled by loop()
 uint32_t pairingUntil = 0;
 uint32_t disconnectedAt = 0;
 bool wasSecured = false;
@@ -143,6 +148,7 @@ uint32_t i2sRate = 16000;
 
 uint8_t *otaBuf = nullptr;
 uint32_t otaSize = 0, otaReceived = 0, otaLastAck = 0, otaLastNack = 0xFFFFFFFF;
+uint32_t otaLastRxAt = 0;                    // when the update last received anything (see ota_guard.h)
 uint8_t otaSha[32];
 bool otaActive = false;
 
@@ -201,14 +207,14 @@ void videoServersStart();
 void videoServersStop();
 void videoStatusJson(char *out, size_t n);
 void videoLoadPrefs();
-void videoApplyConfig(const char *js);
+void videoApplyConfig(const CfgDoc &doc);
 void videoNewPageKey();
 
 // Voice commands (Voice.ino)
 extern volatile bool voiceRun;
 void voiceLoop();
 void voiceLoadPrefs();
-void voiceApplyConfig(const char *js);
+void voiceApplyConfig(const CfgDoc &doc);
 void voiceStatusJson(char *out, size_t n);
 void voiceFeed(const int16_t *pcm, size_t samples);
 void voiceStopAll();
@@ -337,6 +343,20 @@ void setup() {
 }
 
 void loop() {
+  bool phoneDropped = false;
+  if (bleDisconnectPending) {                  // the phone dropped: finish what it was part of, here
+    bleDisconnectPending = false;
+    phoneDropped = true;
+    abortRecording();                          // talking / "Hi ESP": nothing to send it to; microphone back
+    // A video keeps recording to the card and "Hi ESP" keeps listening, as before: they don't need the phone.
+  }
+  // An unfinished update is given up if the phone went away or stopped sending: its memory is freed and the
+  // clip can sleep again (before, it stayed "updating" and awake until the battery ran out)
+  switch (otaShouldGiveUp(otaActive, phoneDropped, millis(), otaLastRxAt)) {
+    case OTA_GIVE_UP_DISCONNECTED: otaReset(); Serial.println("Update abandoned: the phone disconnected"); break;
+    case OTA_GIVE_UP_IDLE: otaReset(); sendLog("Update abandoned: nothing received for 60 s"); break;
+    default: break;
+  }
   processRx();
   handleButton(readButton());
   if (recording) recordStep();

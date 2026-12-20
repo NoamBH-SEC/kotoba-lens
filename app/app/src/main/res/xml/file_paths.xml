@@ -1,7 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the folders the app actually shares through its FileProvider. Each holds only files meant to be handed to
+  another app (AnkiDroid, the installer, a share sheet), never settings, keys, the running log or caches.
+-->
 <paths>
+    <!-- Card pictures and spoken audio sent to AnkiDroid -->
     <files-path name="photos" path="photos/" />
+    <files-path name="webpics" path="webpics/" />
     <files-path name="audio" path="audio/" />
-    <cache-path name="cache" path="." />
-    <external-files-path name="external" path="." />
+    <!-- One-off files made for a share sheet (the log export, the cards TSV) -->
+    <cache-path name="share" path="share/" />
+    <!-- A downloaded app update, opened by Android's installer -->
+    <cache-path name="updates" path="updates/" />
+    <!-- Videos on the phone (from the clip, live recordings, MP4s made before Android 10) -->
+    <external-files-path name="videos" path="videos/" />
+    <external-files-path name="movies" path="Movies/" />
+    <files-path name="videos_internal" path="videos/" />
 </paths>

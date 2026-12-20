@@ -39,44 +39,59 @@ class VideoConverter(private val frameGen: FrameGen?) {
             .coerceIn(16, 1920)
         val smooth = smoothFps > 0 && frameGen != null
         val outFps = if (smooth) smoothFps.toDouble() else avi.fps
-        val raf = RandomAccessFile(input, "r")
-
-        // ---- Video encoder, drawn into by OpenGL
-        val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, (outW * outH * outFps * 0.16).toInt().coerceIn(3_000_000, 12_000_000))
-            setInteger(MediaFormat.KEY_FRAME_RATE, outFps.roundToInt().coerceAtLeast(1))
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-        }
-        val venc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        venc.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val encSurface = venc.createInputSurface()
-        venc.start()
-
-        // ---- Sound encoder (AAC)
         val hasSound = avi.sound.isNotEmpty()
-        val aenc = if (hasSound) MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-            val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, avi.soundRate, 1).apply {
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
-            }
-            configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            start()
-        } else null
-
-        val mux = Muxer(output, hasSound)
-        val egl = EglCore()
-        val eglSurface = egl.windowSurface(encSurface)
-        egl.makeCurrent(eglSurface)
-        val gl = GlUpscaler()
         val info = MediaCodec.BufferInfo()
         var framesOut = 0
         var madeUp = 0
-
+        // Everything is created inside the try, so whatever was made is released however this ends
+        // (an error, a codec that won't start, or Cancel). A cancelled or failed run deletes its output.
+        var raf: RandomAccessFile? = null
+        var venc: MediaCodec? = null
+        var encSurface: android.view.Surface? = null
+        var aenc: MediaCodec? = null
+        var mux: Muxer? = null
+        var egl: EglCore? = null
+        var eglSurface: android.opengl.EGLSurface? = null
+        var gl: GlUpscaler? = null
+        var ok = false
         try {
-            // Sound first: it's small (about 0.5 MB a minute as AAC), and kept until the video catches up
-            if (aenc != null) encodeSound(raf, avi, aenc, mux, info)
+            raf = RandomAccessFile(input, "r")
+            // ---- Video encoder, drawn into by OpenGL
+            val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, (outW * outH * outFps * 0.16).toInt().coerceIn(3_000_000, 12_000_000))
+                setInteger(MediaFormat.KEY_FRAME_RATE, outFps.roundToInt().coerceAtLeast(1))
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+            venc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            venc.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encSurface = venc.createInputSurface()
+            venc.start()
+
+            // ---- Sound encoder (AAC)
+            if (hasSound) {
+                aenc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, avi.soundRate, 1).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+                }
+                aenc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                aenc.start()
+            }
+
+            mux = Muxer(output, hasSound)
+            egl = EglCore()
+            eglSurface = egl.windowSurface(encSurface)
+            egl.makeCurrent(eglSurface)
+            gl = GlUpscaler()
+
+            // Sound is encoded alongside the video, a little ahead of it, so only a moment of it is ever held
+            // in memory (it used to be encoded whole first and kept until the video caught up)
+            // (non-null from here on; the vars above are only for the cleanup in finally)
+            val raf = raf; val venc = venc; val mux = mux; val egl = egl; val gl = gl; val eglSurface = eglSurface
+            val sound = aenc?.let { Sound(raf, avi, it, mux) }
+            sound?.prime()
 
             // The real frames and when each one was taken
             val real = avi.slots.withIndex().filter { it.value.second > 0 }
@@ -99,6 +114,7 @@ class VideoConverter(private val frameGen: FrameGen?) {
                 egl.swap(eglSurface, (tSec * 1e9).toLong())
                 framesOut++
                 drainVideo(venc, mux, info, false)
+                sound?.pump((tSec * 1e6).toLong() + SOUND_LEAD_US)
             }
 
             if (!smooth) {
@@ -151,19 +167,24 @@ class VideoConverter(private val frameGen: FrameGen?) {
                         "Smoothing: ${"%.0f".format(t)} of ${"%.0f".format(endTime)} s")
                 }
             }
+            if (cancelled) throw InterruptedException()
+            sound?.finish()
             venc.signalEndOfInputStream()
             drainVideo(venc, mux, info, true)
             mux.finish()
+            mux.stop()
+            ok = true
             return Result(endTime, real.size, framesOut, madeUp, outFps, outH)
         } finally {
-            runCatching { gl.release() }
-            runCatching { egl.releaseSurface(eglSurface) }
-            runCatching { egl.release() }
-            runCatching { encSurface.release() }
-            runCatching { venc.stop() }; runCatching { venc.release() }
+            runCatching { gl?.release() }
+            eglSurface?.let { e -> runCatching { egl?.releaseSurface(e) } }
+            runCatching { egl?.release() }
+            runCatching { encSurface?.release() }
+            runCatching { venc?.stop() }; runCatching { venc?.release() }
             runCatching { aenc?.stop() }; runCatching { aenc?.release() }
-            runCatching { mux.release() }
-            runCatching { raf.close() }
+            runCatching { mux?.release() }
+            runCatching { raf?.close() }
+            if (!ok) output.delete()
         }
     }
 
@@ -183,51 +204,115 @@ class VideoConverter(private val frameGen: FrameGen?) {
         return sum / (pa.size * 3.0) > 48.0
     }
 
-    private fun encodeSound(raf: RandomAccessFile, avi: AviFile, aenc: MediaCodec, mux: Muxer, info: MediaCodec.BufferInfo) {
-        var samples = 0L
-        val pcm = ByteArray(avi.sound.maxOf { it.second })
-        var ci = 0
-        var pos = 0      // position inside the current chunk
-        var inputDone = false
-        while (true) {
-            if (!inputDone) {
-                val idx = aenc.dequeueInputBuffer(10_000)
-                if (idx >= 0) {
-                    val buf = aenc.getInputBuffer(idx)!!
-                    buf.clear()
-                    if (ci >= avi.sound.size) {
-                        aenc.queueInputBuffer(idx, 0, 0, samples * 1_000_000L / avi.soundRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputDone = true
-                    } else {
-                        val (off, len) = avi.sound[ci]
-                        if (pos == 0) { raf.seek(off); raf.readFully(pcm, 0, len) }
-                        val n = minOf(buf.remaining(), len - pos) and 1.inv()
-                        buf.put(pcm, pos, n)
-                        aenc.queueInputBuffer(idx, 0, n, samples * 1_000_000L / avi.soundRate, 0)
-                        samples += n / 2
-                        pos += n
-                        if (pos >= len - 1) { ci++; pos = 0 }
+    /**
+     * Feeds the clip's sound to the AAC encoder in step with the video and hands the result to the muxer.
+     * Every wait is bounded and checks Cancel, so a stuck codec ends the job instead of hanging it.
+     */
+    private inner class Sound(
+        private val raf: RandomAccessFile, private val avi: AviFile, private val aenc: MediaCodec, private val mux: Muxer,
+    ) {
+        private val info = MediaCodec.BufferInfo()
+        private val pcm = ByteArray(avi.sound.maxOf { it.second })
+        private var samples = 0L
+        private var ci = 0
+        private var pos = 0          // position inside the current chunk
+        private var inputDone = false
+        private var outputDone = false
+
+        private fun inputUs() = samples * 1_000_000L / avi.soundRate
+
+        /** Queues one input buffer if the encoder has one free within [timeoutUs]. */
+        private fun feedOne(timeoutUs: Long): Boolean {
+            val idx = aenc.dequeueInputBuffer(timeoutUs)
+            if (idx < 0) return false
+            val buf = aenc.getInputBuffer(idx)!!
+            buf.clear()
+            if (ci >= avi.sound.size) {
+                aenc.queueInputBuffer(idx, 0, 0, inputUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                inputDone = true
+                return true
+            }
+            val (off, len) = avi.sound[ci]
+            if (len < 2) { aenc.queueInputBuffer(idx, 0, 0, inputUs(), 0); ci++; pos = 0; return true }
+            if (pos == 0) { raf.seek(off); raf.readFully(pcm, 0, len) }
+            val n = minOf(buf.remaining(), len - pos) and 1.inv()
+            buf.put(pcm, pos, n)
+            aenc.queueInputBuffer(idx, 0, n, inputUs(), 0)
+            samples += n / 2
+            pos += n
+            if (pos >= len - 1) { ci++; pos = 0 }
+            return true
+        }
+
+        /** Writes what the encoder has ready; with [wait], keeps going until it signals the end. */
+        private fun drain(wait: Boolean) {
+            var waits = 0
+            while (!outputDone) {
+                if (cancelled) throw InterruptedException()
+                val o = aenc.dequeueOutputBuffer(info, if (wait) 10_000 else 0)
+                when {
+                    o == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (!wait) return
+                        if (++waits > MAX_WAITS) throw java.io.IOException("The sound encoder stopped answering")
+                    }
+                    o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> mux.addSound(aenc.outputFormat)
+                    o >= 0 -> {
+                        waits = 0
+                        val buf = aenc.getOutputBuffer(o)!!
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) mux.writeSound(buf, info)
+                        aenc.releaseOutputBuffer(o, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }
             }
-            val o = aenc.dequeueOutputBuffer(info, 10_000)
-            when {
-                o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> mux.addSound(aenc.outputFormat)
-                o >= 0 -> {
-                    val buf = aenc.getOutputBuffer(o)!!
-                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) mux.writeSound(buf, info)
-                    aenc.releaseOutputBuffer(o, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
-                }
+        }
+
+        /** Encodes until the sound's format is known, so the muxer can start with the first video frame. */
+        fun prime() {
+            var waits = 0
+            while (!mux.hasSound && !outputDone) {
+                if (cancelled) throw InterruptedException()
+                if (!inputDone) feedOne(10_000)
+                drain(false)
+                if (!mux.hasSound && ++waits > MAX_WAITS) throw java.io.IOException("The sound encoder didn't start")
+                if (!mux.hasSound) Thread.sleep(1)
             }
+        }
+
+        /** Feeds sound up to [untilUs] and writes what is ready. */
+        fun pump(untilUs: Long) {
+            var waits = 0
+            while (!inputDone && inputUs() < untilUs) {
+                if (cancelled) throw InterruptedException()
+                if (feedOne(10_000)) waits = 0
+                else if (++waits > MAX_WAITS) throw java.io.IOException("The sound encoder stopped taking sound")
+                drain(false)
+            }
+            drain(false)
+        }
+
+        /** The rest of the sound, then the end of the stream. */
+        fun finish() {
+            var waits = 0
+            while (!inputDone) {
+                if (cancelled) throw InterruptedException()
+                if (feedOne(10_000)) waits = 0
+                else if (++waits > MAX_WAITS) throw java.io.IOException("The sound encoder stopped taking sound")
+                drain(false)
+            }
+            drain(true)
         }
     }
 
     private fun drainVideo(venc: MediaCodec, mux: Muxer, info: MediaCodec.BufferInfo, end: Boolean) {
+        var waits = 0
         while (true) {
+            if (end && cancelled) throw InterruptedException()
             val o = venc.dequeueOutputBuffer(info, if (end) 10_000 else 0)
+            if (o != MediaCodec.INFO_TRY_AGAIN_LATER) waits = 0
             when {
                 o == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
+                    else if (++waits > MAX_WAITS) throw java.io.IOException("The video encoder stopped answering")
                 o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> mux.addVideo(venc.outputFormat)
                 o >= 0 -> {
                     val buf = venc.getOutputBuffer(o)!!
@@ -240,48 +325,59 @@ class VideoConverter(private val frameGen: FrameGen?) {
     }
 
     /**
-     * Writes video and sound into one MP4. The muxer can only start once both tracks are known, and the
-     * sound is ready first, so it waits in memory and goes in alongside the video as the video arrives.
+     * Writes video and sound into one MP4. The muxer can only start once both tracks are known; samples that
+     * arrive before that wait in memory. Sound now runs alongside the video, so that wait is a moment, and it
+     * is capped: a codec that never produces a format fails the job instead of filling memory.
      */
-    private class Muxer(file: File, private val hasSound: Boolean) {
+    private class Muxer(file: File, private val withSound: Boolean) {
         private val m = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         private var vTrack = -1
         private var sTrack = -1
         private var started = false
-        private val sound = ArrayList<Pair<ByteArray, MediaCodec.BufferInfo>>()
-        private var soundNext = 0
+        private var stopped = false
+        private val waiting = ArrayList<Triple<Boolean, ByteArray, MediaCodec.BufferInfo>>()   // (is video, data, info)
+        private var waitingBytes = 0L
 
-        fun addSound(f: MediaFormat) { sTrack = m.addTrack(f) }
-        fun addVideo(f: MediaFormat) {
-            vTrack = m.addTrack(f)
-            if (!hasSound || sTrack >= 0) { m.start(); started = true }
+        val hasSound: Boolean get() = sTrack >= 0
+
+        fun addSound(f: MediaFormat) { if (sTrack < 0) { sTrack = m.addTrack(f); startIfReady() } }
+        fun addVideo(f: MediaFormat) { if (vTrack < 0) { vTrack = m.addTrack(f); startIfReady() } }
+
+        private fun startIfReady() {
+            if (started || vTrack < 0 || (withSound && sTrack < 0)) return
+            m.start(); started = true
+            for ((video, b, i) in waiting) m.writeSampleData(if (video) vTrack else sTrack, ByteBuffer.wrap(b), i)
+            waiting.clear(); waitingBytes = 0
         }
 
-        fun writeSound(buf: ByteBuffer, info: MediaCodec.BufferInfo) {
-            val b = ByteArray(info.size)
-            buf.position(info.offset); buf.get(b, 0, info.size)
-            sound += b to MediaCodec.BufferInfo().apply { set(0, info.size, info.presentationTimeUs, info.flags) }
-        }
-
-        fun writeVideo(buf: ByteBuffer, info: MediaCodec.BufferInfo) {
-            if (!started) return
+        private fun write(video: Boolean, buf: ByteBuffer, info: MediaCodec.BufferInfo) {
             buf.position(info.offset); buf.limit(info.offset + info.size)
-            m.writeSampleData(vTrack, buf, info)
-            flushSound(info.presentationTimeUs)
+            if (started) { m.writeSampleData(if (video) vTrack else sTrack, buf, info); return }
+            waitingBytes += info.size
+            if (waitingBytes > MAX_WAITING) throw java.io.IOException("The video couldn't start (no format from the encoder)")
+            val b = ByteArray(info.size); buf.get(b)
+            waiting += Triple(video, b, MediaCodec.BufferInfo().apply { set(0, info.size, info.presentationTimeUs, info.flags) })
         }
 
-        private fun flushSound(upToUs: Long) {
-            while (soundNext < sound.size && sound[soundNext].second.presentationTimeUs <= upToUs) {
-                val (b, i) = sound[soundNext++]
-                m.writeSampleData(sTrack, ByteBuffer.wrap(b), i)
-            }
-        }
+        fun writeSound(buf: ByteBuffer, info: MediaCodec.BufferInfo) = write(false, buf, info)
+        fun writeVideo(buf: ByteBuffer, info: MediaCodec.BufferInfo) = write(true, buf, info)
 
-        fun finish() { if (started) flushSound(Long.MAX_VALUE) }
+        fun finish() { if (!started) throw java.io.IOException("No video was made") }
+
+        fun stop() { if (started && !stopped) { stopped = true; m.stop() } }
 
         fun release() {
-            if (started) runCatching { m.stop() }
+            if (started && !stopped) runCatching { m.stop() }
             m.release()
         }
+    }
+
+    private companion object {
+        /** How far the sound is encoded ahead of the video. */
+        const val SOUND_LEAD_US = 500_000L
+        /** 10 ms waits on a codec before it counts as stuck (about 10 s). */
+        const val MAX_WAITS = 1000
+        /** Samples held before the muxer starts. */
+        const val MAX_WAITING = 16L * 1024 * 1024
     }
 }

@@ -20,20 +20,22 @@ android {
         versionName = "2.0.$buildNumber"
     }
 
+    // Same key as the phone app (the two must match to talk), from the same protected environment variables.
+    // Debug builds use Android's standard debug key.
+    val releaseSigning = ReleaseSigning.fromEnv()
     signingConfigs {
-        create("release") {
-            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "../app/kotobalens.keystore")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "kotobalens"
-            keyAlias = System.getenv("KEY_ALIAS") ?: "kotobalens"
-            keyPassword = System.getenv("KEY_PASSWORD") ?: "kotobalens"
+        if (releaseSigning != null) create("release") {
+            storeFile = file(releaseSigning.storeFile)
+            storePassword = releaseSigning.storePassword
+            keyAlias = releaseSigning.keyAlias
+            keyPassword = releaseSigning.keyPassword
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
-        debug { signingConfig = signingConfigs.getByName("release") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -56,4 +58,8 @@ dependencies {
     implementation("androidx.wear.compose:compose-material:1.4.1")
     implementation("androidx.wear.compose:compose-foundation:1.4.1")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+}
+
+tasks.matching { it.name == "packageRelease" }.configureEach {
+    doFirst { ReleaseSigning.requireConfigured() }
 }

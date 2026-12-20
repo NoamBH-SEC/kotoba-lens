@@ -94,7 +94,8 @@ fun LearnScreen() {
     val s = Settings.get(ctx)
     val ver by s.changes.collectAsState()
     val store = remember { Store(ctx) }
-    var cards by remember { mutableStateOf(store.cards()) }
+    var cards by remember { mutableStateOf(emptyList<com.kotobalens.data.Card>()) }
+    LaunchedEffect(Unit) { cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() } }
     var recap by remember { mutableStateOf<Pipeline.Recap?>(null) }
     var ankiMsg by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
@@ -151,7 +152,7 @@ fun LearnScreen() {
                 val r = svc.pipeline.dailyRecap(store.today())
                 recap = r
                 message = if (r.error.isNotEmpty()) r.error else "Added ${r.cards} new flashcard(s)."
-                cards = store.cards()
+                cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() }
             }
         }, loading = message == "Making the recap…") { Text("Make today's recap") }
         recap?.let { r ->
