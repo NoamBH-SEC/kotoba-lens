@@ -4,7 +4,8 @@
 #
 # Jobs: the firmware and the app are built and tested side by side; the signed app is made only after the
 # app's tests and lint pass; the release is published (main only) only after everything else succeeded.
-# Only the publish job can write to the repository. Every action is pinned to a commit (its version in the
+# A manual run on a branch can instead publish its firmware as a test pre-release (job publish-test).
+# Only the two publish jobs can write to the repository. Every action is pinned to a commit (its version in the
 # comment), so a moved tag can't change what runs here.
 name: Build
 
@@ -14,6 +15,23 @@ on:
     paths-ignore:        # changes to the README or changelog alone don't need a new build
       - '**.md'
   workflow_dispatch:
+    inputs:
+      test_release:
+        description: "Publish as a test release (pre-release, never 'latest', firmware only). Run it on a branch, not main."
+        type: boolean
+        default: false
+      test_label:
+        description: "Test release tag ending, e.g. probe gives v2.0.N-probe (lowercase letters, digits, hyphens)"
+        type: string
+        default: test
+      test_title:
+        description: "Test release title, after the version, e.g. offline voice test, not for everyday use"
+        type: string
+        default: "test build, not for everyday use"
+      source_run:
+        description: "Earlier run: publish the firmware of this Build run (number from its address) instead; run from main"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -224,7 +242,7 @@ jobs:
   # ------------------------------------------------------------------ publish (main only)
   publish:
     needs: [firmware, app-release]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.test_release   # a manual test release never releases main
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the only job that may write: it creates the release and its tag
@@ -278,3 +296,91 @@ jobs:
           name: Kotoba Lens ${{ env.VERSION }}
           body_path: release-notes.md
           files: release/*
+
+  # ------------------------------------------------------------------ publish a test release (manual only)
+  # "Run workflow" with "Publish as a test release" ticked makes a pre-release tagged v2.0.N-<label>. It is never
+  # "latest", so Check for updates and the speech model install ignore it; it shows only under Clip tab -> Show
+  # earlier versions, for an over-the-air install. Firmware only, no app.
+  #  - On a branch: this run's firmware, on this run's commit.
+  #  - With "Earlier run": that Build run's firmware (artifacts are kept 5 days), on that run's commit and with its
+  #    version, so a test build can be published as it was tested. Run it from main for this; main itself is
+  #    then not released, and main's own firmware is never published as a test release.
+  publish-test:
+    needs: firmware
+    if: github.event_name == 'workflow_dispatch' && inputs.test_release && (github.ref != 'refs/heads/main' || inputs.source_run != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creates the pre-release and its tag
+      actions: read     # reads an earlier run and its firmware
+    steps:
+      - name: Find the firmware to publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$SOURCE_RUN" ]; then
+            echo "SRC_RUN=$GITHUB_RUN_ID" >> "$GITHUB_ENV"; echo "SRC_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+            echo "SRC_VERSION=$VERSION" >> "$GITHUB_ENV"; echo "SRC_BRANCH=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          [[ "$SOURCE_RUN" =~ ^[0-9]{1,15}$ ]] || { echo "::error::Earlier run must be a run number from its address"; exit 1; }
+          J=$(gh api "repos/$REPO/actions/runs/$SOURCE_RUN")
+          [ "$(jq -r .path <<<"$J")" = ".github/workflows/build.yml" ] || { echo "::error::Run $SOURCE_RUN is not a Build run"; exit 1; }
+          [ "$(jq -r .conclusion <<<"$J")" = "success" ] || { echo "::error::Run $SOURCE_RUN did not succeed"; exit 1; }
+          [ "$(jq -r .head_repository.full_name <<<"$J")" = "$REPO" ] || { echo "::error::Run $SOURCE_RUN is from another repository"; exit 1; }
+          B=$(jq -r .head_branch <<<"$J")
+          [ "$B" != "main" ] || { echo "::error::main's builds are released normally, not as test releases"; exit 1; }
+          echo "SRC_RUN=$SOURCE_RUN" >> "$GITHUB_ENV"; echo "SRC_SHA=$(jq -r .head_sha <<<"$J")" >> "$GITHUB_ENV"
+          echo "SRC_VERSION=2.0.$(jq -r .run_number <<<"$J")" >> "$GITHUB_ENV"; echo "SRC_BRANCH=$B" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firmware
+          path: release
+          run-id: ${{ env.SRC_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Check the inputs and the files
+        env:
+          LABEL: ${{ inputs.test_label }}
+          TITLE: ${{ inputs.test_title }}
+        run: |
+          [[ "$LABEL" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || { echo "::error::Tag ending must be lowercase letters, digits and hyphens"; exit 1; }
+          [[ ${#TITLE} -le 80 && "$TITLE" != *$'\n'* ]] || { echo "::error::Title must be one line, at most 80 characters"; exit 1; }
+          cd release
+          ls -la
+          # The app refuses a firmware whose SHA-256 doesn't match, so make sure it does before publishing
+          [ "$(sha256sum firmware-ota.bin | cut -d' ' -f1)" = "$(tr -d ' \n' < firmware-ota.bin.sha256)" ] \
+            || { echo "::error::firmware-ota.bin does not match firmware-ota.bin.sha256"; exit 1; }
+          echo "firmware-ota.bin SHA-256 matches: $(cat firmware-ota.bin.sha256)"
+          # The firmware must carry the version it is published as (the app compares them)
+          grep -qa "$SRC_VERSION" firmware-ota.bin || { echo "::error::firmware-ota.bin does not contain version $SRC_VERSION"; exit 1; }
+          echo "TAG=v$SRC_VERSION-$LABEL" >> "$GITHUB_ENV"
+          echo "TITLE_FULL=Kotoba Lens $SRC_VERSION ($TITLE)" >> "$GITHUB_ENV"
+          {
+            echo "## What changed"
+            echo
+            echo "- **Test firmware, not for everyday use.** Built from branch \`$SRC_BRANCH\`, commit $SRC_SHA (run $SRC_RUN)."
+            echo
+            echo "## Install"
+            echo
+            echo "- **Clip, over the air:** the app's Clip tab → Show earlier versions → $SRC_VERSION. Go back the same way to the newest normal release."
+            echo "- **Clip, USB:** firmware-full.bin (includes this build's speech model)."
+          } > ../release-notes.md
+
+      - name: Publish the test release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ env.SRC_SHA }}   # the tested build's commit, not main
+          name: ${{ env.TITLE_FULL }}
+          body_path: release-notes.md
+          prerelease: true
+          make_latest: "false"
+          fail_on_unmatched_files: true
+          files: |
+            release/firmware-ota.bin
+            release/firmware-ota.bin.sha256
+            release/firmware-full.bin
+            release/firmware.elf
