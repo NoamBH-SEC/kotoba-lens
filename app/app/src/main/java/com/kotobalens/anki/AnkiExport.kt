@@ -137,7 +137,7 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
 
     /** Writes the cards to a tab-separated file in the Kaishi field order, for importing in Anki. */
     fun exportTsv(cards: List<Card>): File {
-        val f = File(ctx.cacheDir, "kotoba_lens_cards.tsv")
+        val f = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "kotoba_lens_cards.tsv")
         val sb = StringBuilder()
         sb.append("#separator:tab\n#html:true\n#notetype:").append(settings.ankiNoteType)
             .append("\n#deck:").append(settings.ankiDeck).append("\n#tags:Kotoba_Lens\n")

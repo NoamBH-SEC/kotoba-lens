@@ -108,7 +108,7 @@ object AppLog {
     /** Both log files as one text file to share (newest last). */
     fun exportFile(ctx: Context): File? = runCatching {
         val dir = File(ctx.filesDir, "logs")
-        val out = File(ctx.cacheDir, "kotoba-lens-log.txt")
+        val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "kotoba-lens-log.txt")
         out.writeText("")
         for (name in listOf("log.1.txt", "log.txt")) File(dir, name).takeIf { it.exists() }?.let { out.appendText(it.readText()) }
         out

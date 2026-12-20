@@ -79,27 +79,37 @@ object Codec {
         return bb.array()
     }
 
-    /** Reads a 16-bit PCM WAV (mono or stereo; stereo is mixed down). Returns null if not one. */
+    /**
+     * Reads a 16-bit PCM WAV (mono or stereo; stereo is mixed down). Returns null if it isn't one or its headers
+     * don't add up: every chunk length is checked against the bytes really there, so a damaged or hostile file
+     * can't loop, read out of bounds or divide by zero. A data chunk longer than the file (a recording cut short)
+     * is read up to the end of the file.
+     */
     fun fromWav(b: ByteArray): Pcm? {
-        if (b.size < 44 || String(b, 0, 4) != "RIFF" || String(b, 8, 4) != "WAVE") return null
+        if (b.size < 44 || String(b, 0, 4, Charsets.US_ASCII) != "RIFF" || String(b, 8, 4, Charsets.US_ASCII) != "WAVE") return null
         val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
-        var pos = 12
-        var rate = 0; var channels = 1; var bits = 16
+        var pos = 12L
+        var rate = 0; var channels = 0; var bits = 0
         while (pos + 8 <= b.size) {
-            val id = String(b, pos, 4)
-            val len = bb.getInt(pos + 4)
+            val p = pos.toInt()
+            val id = String(b, p, 4, Charsets.US_ASCII)
+            val len = bb.getInt(p + 4).toLong() and 0xFFFFFFFFL
+            val body = p + 8
             if (id == "fmt ") {
-                channels = bb.getShort(pos + 10).toInt()
-                rate = bb.getInt(pos + 12)
-                bits = bb.getShort(pos + 22).toInt()
+                if (len < 16 || body + 16 > b.size) return null
+                val format = bb.getShort(body).toInt() and 0xFFFF
+                if (format != 1 && format != 0xFFFE) return null           // PCM, or PCM in the extensible header
+                channels = bb.getShort(body + 2).toInt()
+                rate = bb.getInt(body + 4)
+                bits = bb.getShort(body + 14).toInt()
             } else if (id == "data") {
-                if (bits != 16 || rate == 0) return null
-                val end = minOf(b.size, pos + 8 + (if (len < 0) Int.MAX_VALUE - pos - 8 else len))
-                val frames = (end - pos - 8) / (2 * channels)
+                if (bits != 16 || channels !in 1..2 || rate !in WAV_RATES) return null
+                val end = minOf(b.size.toLong(), body + len).toInt()
+                val frames = (end - body) / (2 * channels)
                 val out = ShortArray(frames)
                 for (i in 0 until frames) {
                     var sum = 0
-                    for (c in 0 until channels) sum += bb.getShort(pos + 8 + (i * channels + c) * 2)
+                    for (c in 0 until channels) sum += bb.getShort(body + (i * channels + c) * 2)
                     out[i] = (sum / channels).toShort()
                 }
                 return Pcm(rate, out)
@@ -108,6 +118,9 @@ object Codec {
         }
         return null
     }
+
+    /** Sample rates accepted from a WAV file (anything else is a damaged header). */
+    val WAV_RATES = 4000..192000
 
     /** Raw little-endian 16-bit mono PCM. */
     fun fromRaw(b: ByteArray, rate: Int): Pcm {
