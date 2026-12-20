@@ -66,7 +66,11 @@ for apk in "$@"; do
   out_new=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 28 "$apk")
   out_old=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 26 --max-sdk-version 27 "$apk")
   grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" <<<"$out_new" || fail "$apk: no v3 signature"
-  grep -qi "Signer #1 certificate SHA-256 digest: $NEW_SHA" <<<"$out_new" || fail "$apk: Android 9+ doesn't see the new key"
+  # (apksigner's wording changes between versions, e.g. "Signer #1 certificate ..." in 36 and
+  # "V3.0 Signer: certificate ..." in 37, so only the stable part of the line is matched)
+  grep -q "^Number of signers: 1$" <<<"$out_new" || fail "$apk: Android 9+ should see exactly one signer"
+  grep -qi "certificate SHA-256 digest: $NEW_SHA" <<<"$out_new" || fail "$apk: Android 9+ doesn't see the new key"
+  if grep -qi "certificate SHA-256 digest: $OLD_SHA" <<<"$out_new"; then fail "$apk: Android 9+ would see the old key"; fi
   grep -qi "certificate SHA-256 digest: $OLD_SHA" <<<"$out_old" || fail "$apk: Android 8 doesn't see the old key"
   if grep -qi "certificate SHA-256 digest: $NEW_SHA" <<<"$out_old"; then fail "$apk: Android 8 would see the new key"; fi
   # The old key must not be allowed to roll back (sign updates on its own) once the new key is in use
