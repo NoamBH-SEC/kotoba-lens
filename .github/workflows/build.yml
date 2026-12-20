@@ -4,7 +4,8 @@
 #
 # Jobs: the firmware and the app are built and tested side by side; the signed app is made only after the
 # app's tests and lint pass; the release is published (main only) only after everything else succeeded.
-# Only the publish job can write to the repository. Every action is pinned to a commit (its version in the
+# A manual run on a branch can instead publish its firmware as a test pre-release (job publish-test).
+# Only the two publish jobs can write to the repository. Every action is pinned to a commit (its version in the
 # comment), so a moved tag can't change what runs here.
 name: Build
 
@@ -14,6 +15,19 @@ on:
     paths-ignore:        # changes to the README or changelog alone don't need a new build
       - '**.md'
   workflow_dispatch:
+    inputs:
+      test_release:
+        description: "Publish as a test release (pre-release, never 'latest', firmware only). Run it on a branch, not main."
+        type: boolean
+        default: false
+      test_label:
+        description: "Test release tag ending, e.g. probe gives v2.0.N-probe (lowercase letters, digits, hyphens)"
+        type: string
+        default: test
+      test_title:
+        description: "Test release title, after the version, e.g. offline voice test, not for everyday use"
+        type: string
+        default: "test build, not for everyday use"
 
 permissions:
   contents: read
@@ -278,3 +292,63 @@ jobs:
           name: Kotoba Lens ${{ env.VERSION }}
           body_path: release-notes.md
           files: release/*
+
+  # ------------------------------------------------------------------ publish a test release (manual, branches only)
+  # "Run workflow" on a branch with "Publish as a test release" ticked: the firmware of this run becomes a
+  # pre-release tagged v2.0.N-<label> on this run's exact commit. It is never "latest", so Check for updates and
+  # the speech model install ignore it; it shows only under Clip tab -> Show earlier versions, for an over-the-air
+  # install. No app is published with it. main never publishes test releases.
+  publish-test:
+    needs: firmware
+    if: github.event_name == 'workflow_dispatch' && inputs.test_release && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creates the pre-release and its tag
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firmware
+          path: release
+
+      - name: Check the inputs and the files
+        env:
+          LABEL: ${{ inputs.test_label }}
+          TITLE: ${{ inputs.test_title }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          [[ "$LABEL" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || { echo "::error::Tag ending must be lowercase letters, digits and hyphens"; exit 1; }
+          [[ ${#TITLE} -le 80 && "$TITLE" != *$'\n'* ]] || { echo "::error::Title must be one line, at most 80 characters"; exit 1; }
+          cd release
+          ls -la
+          # The app refuses a firmware whose SHA-256 doesn't match, so make sure it does before publishing
+          [ "$(sha256sum firmware-ota.bin | cut -d' ' -f1)" = "$(tr -d ' \n' < firmware-ota.bin.sha256)" ] \
+            || { echo "::error::firmware-ota.bin does not match firmware-ota.bin.sha256"; exit 1; }
+          [ "$(sha256sum srmodels.bin | cut -d' ' -f1)" = "$(tr -d ' \n' < srmodels.bin.sha256)" ] \
+            || { echo "::error::srmodels.bin does not match srmodels.bin.sha256"; exit 1; }
+          echo "TAG=v$VERSION-$LABEL" >> "$GITHUB_ENV"
+          echo "TITLE_FULL=Kotoba Lens $VERSION ($TITLE)" >> "$GITHUB_ENV"
+          {
+            echo "## What changed"
+            echo
+            echo "- **Test firmware, not for everyday use.** Built from branch \`$BRANCH\`, commit $GITHUB_SHA (run $GITHUB_RUN_ID)."
+            echo
+            echo "## Install"
+            echo
+            echo "- **Clip, over the air:** the app's Clip tab → Show earlier versions → $VERSION. Go back the same way to the newest normal release."
+            echo "- **Clip, USB:** firmware-full.bin (includes this build's speech model, srmodels.bin)."
+          } > ../release-notes.md
+
+      - name: Publish the test release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}   # this run's commit, not main
+          name: ${{ env.TITLE_FULL }}
+          body_path: release-notes.md
+          prerelease: true
+          make_latest: "false"
+          files: |
+            release/firmware-ota.bin
+            release/firmware-ota.bin.sha256
+            release/firmware-full.bin
+            release/firmware.elf
