@@ -34,10 +34,14 @@ class Gemini(ctx: Context) {
     private val quota = ctx.getSharedPreferences("quota", Context.MODE_PRIVATE)
 
     // Settings a model may reject (Gemma accepts fewer than Gemini). Remembered per model.
-    private val dropped = HashMap<String, Int>()
-    private val missing = HashSet<String>()
-    private val minuteBlock = HashMap<String, Long>()
-    private val noAudio = HashSet<String>()          // answered "Audio input modality is not enabled"
+    // Calls run at the same time (a sentence, a voice, a question), so this state is shared between threads:
+    // concurrent collections, and the per-model option bits are only ever added to (merge with or).
+    private val dropped = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val minuteBlock = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val noAudio: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()   // "Audio input modality is not enabled"
+    /** The daily call counters are read, increased and written back: one call at a time. */
+    private val quotaLock = Any()
 
     companion object {
         const val OPT_RES = 1
@@ -82,11 +86,13 @@ class Gemini(ctx: Context) {
             q.addLast(now)
             while (q.isNotEmpty() && now - q.first() > 60_000) q.removeFirst()
         }
-        val day = pacificDay()
-        val n = if (quota.getString("day", "") == day) quota.getInt("calls", 0) else 0
-        val m = callsToday(model)
-        quota.edit().putString("day", day).putInt("calls", n + 1)
-            .putString("day_$model", day).putInt("calls_$model", m + 1).apply()
+        synchronized(quotaLock) {
+            val day = pacificDay()
+            val n = if (quota.getString("day", "") == day) quota.getInt("calls", 0) else 0
+            val m = callsToday(model)
+            quota.edit().putString("day", day).putInt("calls", n + 1)
+                .putString("day_$model", day).putInt("calls_$model", m + 1).apply()
+        }
     }
 
     /** Calls made today (Pacific time) with one model. */
@@ -246,7 +252,7 @@ class Gemini(ctx: Context) {
             else -> 0
         }
         if (next == 0) return false
-        dropped[model] = d or next
+        dropped.merge(model, next) { a, b -> a or b }
         return true
     }
 
@@ -391,8 +397,8 @@ class Gemini(ctx: Context) {
                     h.code == 401 || h.code == 403 -> return null
                     h.code == 429 -> { handleLimit(model, msg, h.body); break }
                     h.code == 404 -> { missing.add(model); break }
-                    h.code == 400 && d and 1 == 0 -> { d = d or 1; dropped[model] = d }
-                    h.code == 400 && d and 2 == 0 -> { d = d or 2; dropped[model] = d }
+                    h.code == 400 && d and 1 == 0 -> { d = d or 1; dropped.merge(model, d) { a, b -> a or b } }
+                    h.code == 400 && d and 2 == 0 -> { d = d or 2; dropped.merge(model, d) { a, b -> a or b } }
                     else -> break
                 }
             }

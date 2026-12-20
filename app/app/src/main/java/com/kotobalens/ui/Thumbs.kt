@@ -31,10 +31,16 @@ object Thumbs {
         mem.get(key)?.let { return it }
         if (!photo.exists()) return null
         val dir = File(ctx.cacheDir, "thumbs").apply { mkdirs() }
-        if (!pruned) { pruned = true; prune(dir) }
         val small = File(dir, photo.name.substringBeforeLast('.') + "_" + photo.lastModified() + ".jpg")
         val bmp = (if (small.exists()) decode(small, MAX_PX) else null) ?: decode(photo, MAX_PX)?.also { b ->
-            runCatching { small.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+            // Written whole or not at all, so a half-written file is never shown as a grey picture
+            runCatching {
+                val buf = java.io.ByteArrayOutputStream()
+                b.compress(Bitmap.CompressFormat.JPEG, 85, buf)
+                com.kotobalens.data.TextFiles.writeAtomically(small, buf.toByteArray())
+            }
+            // Pruned when the app starts and then every so often (not just once), so it stays bounded
+            if (made.incrementAndGet() % PRUNE_EVERY == 1) runCatching { com.kotobalens.data.CacheDir.prune(dir, MAX_BYTES, keep = small) }
         } ?: return null
         val img = bmp.asImageBitmap()
         mem.put(key, img)
@@ -45,10 +51,8 @@ object Thumbs {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.path, o)
         if (o.outWidth <= 0) return null
-        var sample = 1
-        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxPx) sample *= 2
         val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
-            inSampleSize = sample
+            inSampleSize = Decode.sampleSize(o.outWidth, o.outHeight, maxPx)
             inPreferredConfig = Bitmap.Config.RGB_565      // half the memory; fine for photos
         }) ?: return null
         val scale = maxPx.toFloat() / maxOf(b.width, b.height)
@@ -56,14 +60,10 @@ object Thumbs {
             (b.height * scale).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() }
     }.getOrNull()
 
-    @Volatile private var pruned = false
-
-    /** Keeps the small files under 40 MB, dropping the least recently made first. */
-    private fun prune(dir: File) = runCatching {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return@runCatching
-        var total = 0L
-        for (f in files) { total += f.length(); if (total > 40_000_000L) f.delete() }
-    }
+    /** The small files are kept under 40 MB, the least recently made dropped first. */
+    private const val MAX_BYTES = 40_000_000L
+    private const val PRUNE_EVERY = 50
+    private val made = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** Frees the memory cache (Android asks when memory runs low). */
     fun trim() = mem.evictAll()
