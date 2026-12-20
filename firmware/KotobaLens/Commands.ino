@@ -137,6 +137,7 @@ void handleCommand(const uint8_t *d, size_t n) {
         otaBuf = (uint8_t *)ps_malloc(otaSize);
         if (!otaBuf) { sendOtaAck(0, OTA_TOO_BIG); break; }
         otaActive = true;
+        otaLastRxAt = millis();
         cameraStop();
         sendOtaAck(0, OTA_RECEIVING);
       }
