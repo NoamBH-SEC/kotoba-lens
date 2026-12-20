@@ -1,6 +1,11 @@
 # Builds the phone app and the clip firmware in the cloud, then publishes them as a GitHub "release".
 # It runs every time you change something in the repository (or press "Run workflow" on the Actions tab).
 # The app's Clip tab downloads the newest release to update itself and the clip, with no computer.
+#
+# Jobs: the firmware and the app are built and tested side by side; the signed app is made only after the
+# app's tests and lint pass; the release is published (main only) only after everything else succeeded.
+# Only the publish job can write to the repository. Every action is pinned to a commit (its version in the
+# comment), so a moved tag can't change what runs here.
 name: Build
 
 on:
@@ -11,21 +16,32 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to publish the release
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false      # never cut a release off half-way
+
+env:
+  VERSION: 2.0.${{ github.run_number }}
 
 jobs:
-  build:
+  # ------------------------------------------------------------------ clip firmware
+  firmware:
     runs-on: ubuntu-latest
-    env:
-      VERSION: 2.0.${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0   # full history, so the release notes can list what changed
+          persist-credentials: false
 
-      # ---------------------------------------------------------------- clip firmware
+      - name: Test the firmware's portable code on the computer (settings parser, recording lifecycle, updates)
+        run: |
+          cmake -S firmware/tests -B build/fwtests
+          cmake --build build/fwtests
+          ctest --test-dir build/fwtests --output-on-failure
+
       - name: Install the Arduino tools
-        uses: arduino/setup-arduino-cli@v2
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
 
       - name: Install the ESP32 board support and NimBLE
         run: |
@@ -82,65 +98,157 @@ jobs:
           sha256sum $M | cut -d' ' -f1 > out/srmodels.bin.sha256
           ls -la out/firmware-full.bin
 
-      # ---------------------------------------------------------------- phone app
-      - uses: actions/setup-java@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware
+          path: out/*
+          retention-days: 5
+
+  # ------------------------------------------------------------------ phone and watch app: tests and lint
+  app-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
         with:
           gradle-version: "8.14.3"
 
-      # AI frame generation for the Video screen: ncnn (Tencent, BSD) and the RIFE 4.6 model (MIT, from
-      # rife-ncnn-vulkan). Fetched here rather than kept in the repository; pinned versions.
       - name: Download ncnn and the frame generation model
-        run: |
-          curl -sSfL -o ncnn.zip https://github.com/Tencent/ncnn/releases/download/20250916/ncnn-20250916-android-vulkan.zip
-          echo "27e94224e63a74359e4cbf37b9ad86bdeff9d751f737ab7a32971c01ff048ee8  ncnn.zip" | sha256sum -c -
-          unzip -q ncnn.zip -d ncnn-tmp
-          mkdir -p app/app/src/main/cpp/ncnn
-          mv ncnn-tmp/ncnn-20250916-android-vulkan/arm64-v8a app/app/src/main/cpp/ncnn/
-          M=app/app/src/main/assets/rife-v4.6
-          mkdir -p $M
-          for f in flownet.param flownet.bin; do
-            curl -sSfL -o $M/$f https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7/models/rife-v4.6/$f
-          done
-          ls -la $M app/app/src/main/cpp/ncnn/arm64-v8a/lib
+        run: .github/scripts/fetch-frame-gen.sh
 
-      - name: Unpack the signing key kept in the repository
-        run: base64 -d app/app/kotobalens.keystore.b64 > app/app/kotobalens.keystore
-
-      - name: Use your own signing key, if you added one
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build the app
+      - name: Unit tests, release lint (phone and watch) and debug builds
         working-directory: app
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        # No signing secrets here: none of these tasks sign anything
         run: |
-          # Empty secrets mean "use the key in the repository"
-          [ -z "$KEYSTORE_PASSWORD" ] && unset KEYSTORE_PASSWORD
-          [ -z "$KEY_ALIAS" ] && unset KEY_ALIAS
-          [ -z "$KEY_PASSWORD" ] && unset KEY_PASSWORD
-          # Tests and lint first: a failure stops the build, so nothing broken is published
-          gradle :app:testReleaseUnitTest :app:lintRelease --stacktrace
-          gradle assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
-          unzip -l ../out/KotobaLens.apk | grep -E "\.so$|rife" || true   # frame generation is inside
-          cp wear/build/outputs/apk/release/wear-release.apk ../out/KotobaLens-watch.apk
+          gradle :app:testDebugUnitTest :app:lintRelease :wear:lintRelease :app:assembleDebug :wear:assembleDebug --stacktrace
 
-      # ---------------------------------------------------------------- publish
+      - name: Keep the test and lint reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-reports
+          path: |
+            app/app/build/reports/
+            app/wear/build/reports/
+          retention-days: 5
+
+  # ------------------------------------------------------------------ phone and watch app: signed release APKs
+  # Release APKs are signed with the new key and carry the proof that the old key handed over to it (see
+  # .github/scripts/sign-with-rotation.sh). Without the signing secrets this job fails: there is no fallback key.
+  app-release:
+    needs: app-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Download ncnn and the frame generation model
+        run: .github/scripts/fetch-frame-gen.sh
+
+      - name: Unpack the signing keys (from the repository's Actions secrets)
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          LEGACY_KEYSTORE_BASE64: ${{ secrets.LEGACY_KEYSTORE_BASE64 }}
+          SIGNING_LINEAGE_BASE64: ${{ secrets.SIGNING_LINEAGE_BASE64 }}
+        run: |
+          missing=""
+          [ -n "$RELEASE_KEYSTORE_BASE64" ] || missing="$missing RELEASE_KEYSTORE_BASE64"
+          [ -n "$LEGACY_KEYSTORE_BASE64" ] || missing="$missing LEGACY_KEYSTORE_BASE64"
+          [ -n "$SIGNING_LINEAGE_BASE64" ] || missing="$missing SIGNING_LINEAGE_BASE64"
+          if [ -n "$missing" ]; then echo "::error::Release signing secrets are missing:$missing"; exit 1; fi
+          umask 077
+          K="$RUNNER_TEMP/keys"; mkdir -p "$K"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$K/release.p12"
+          printf '%s' "$LEGACY_KEYSTORE_BASE64" | base64 -d > "$K/legacy.p12"
+          printf '%s' "$SIGNING_LINEAGE_BASE64" | base64 -d > "$K/lineage.bin"
+          echo "KEYS_DIR=$K" >> "$GITHUB_ENV"
+
+      - name: Build the release APKs (signed with the new key)
+        working-directory: app
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          KEYSTORE_FILE: ${{ env.KEYS_DIR }}/release.p12
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleRelease :wear:assembleRelease --stacktrace
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
+          cp wear/build/outputs/apk/release/wear-release.apk ../out/KotobaLens-watch.apk
+          unzip -l ../out/KotobaLens.apk | grep -E "\.so$|rife" || true   # frame generation is inside
+
+      - name: Add the key rotation (old key -> new key) and check what each Android version sees
+        env:
+          NEW_KEYSTORE_FILE: ${{ env.KEYS_DIR }}/release.p12
+          NEW_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          NEW_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          NEW_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          OLD_KEYSTORE_FILE: ${{ env.KEYS_DIR }}/legacy.p12
+          OLD_KEYSTORE_PASSWORD: ${{ secrets.LEGACY_KEYSTORE_PASSWORD }}
+          OLD_KEY_ALIAS: ${{ secrets.LEGACY_KEY_ALIAS }}
+          OLD_KEY_PASSWORD: ${{ secrets.LEGACY_KEY_PASSWORD }}
+          LINEAGE_FILE: ${{ env.KEYS_DIR }}/lineage.bin
+        run: .github/scripts/sign-with-rotation.sh out/KotobaLens.apk out/KotobaLens-watch.apk
+
+      - name: Remove the keys from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app
+          path: out/*
+          retention-days: 5
+
+  # ------------------------------------------------------------------ publish (main only)
+  publish:
+    needs: [firmware, app-release]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the only job that may write: it creates the release and its tag
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # full history, so the release notes can list what changed
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: out
+          merge-multiple: false
+
+      - name: Collect the files to publish
+        run: |
+          mkdir -p release
+          cp out/firmware/* release/
+          cp out/app/* release/
+          ls -la release
+
       - name: Write the release notes (what changed since the last release)
+        env:
+          REPO: ${{ github.repository }}
         run: |
           PREV=$(git describe --tags --abbrev=0 2>/dev/null || true)
           {
@@ -149,7 +257,7 @@ jobs:
             if [ -n "$PREV" ]; then
               git log --no-merges --format='- **%s**%n%n%b' "$PREV"..HEAD | sed '/^Co-Authored-By/d'
               echo
-              echo "Compared with $PREV: https://github.com/${{ github.repository }}/compare/$PREV...v$VERSION"
+              echo "Compared with $PREV: https://github.com/$REPO/compare/$PREV...v$VERSION"
             else
               echo "- First release"
             fi
@@ -163,19 +271,10 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
-      - name: Keep the test build for a few days
-        if: github.ref != 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-build
-          path: out/*
-          retention-days: 5
-
       - name: Publish the release
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ env.VERSION }}
           name: Kotoba Lens ${{ env.VERSION }}
           body_path: release-notes.md
-          files: out/*
+          files: release/*
