@@ -2,6 +2,7 @@ package com.kotobalens.data
 
 import android.content.Context
 import org.json.JSONObject
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -86,6 +87,12 @@ class Store(ctx: Context) {
     companion object {
         /** One lock for every Store, so the screens and the background service never write a file at once. */
         private val lock = Any()
+        /**
+         * Goes up whenever a history line or a photo is saved or deleted, so open screens (History, Photos and
+         * storage) show it straight away instead of only when they're opened again.
+         */
+        val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        private fun changed() { changes.update { it + 1 } }
     }
 
     private val root = ctx.filesDir
@@ -112,13 +119,15 @@ class Store(ctx: Context) {
     fun savePhoto(jpeg: ByteArray, time: Long): String {
         val name = "$time.jpg"
         TextFiles.writeAtomically(File(photos, name), jpeg)
+        changed()
         return name
     }
 
     fun photoFile(name: String): File? = if (name.isBlank()) null else File(photos, name).takeIf { it.exists() }
 
-    fun add(e: Entry) = synchronized(lock) {
-        File(history, dayOf(e.time) + ".jsonl").appendText(e.toJson().toString() + "\n")
+    fun add(e: Entry) {
+        synchronized(lock) { File(history, dayOf(e.time) + ".jsonl").appendText(e.toJson().toString() + "\n") }
+        changed()
     }
 
     fun days(): List<String> = history.list()?.filter { it.endsWith(".jsonl") }
@@ -229,6 +238,7 @@ class Store(ctx: Context) {
     private fun rewrite(f: File, keep: List<Entry>) {
         if (keep.isEmpty()) f.delete()
         else TextFiles.writeAtomically(f, keep.joinToString("") { it.toJson().toString() + "\n" })
+        changed()
     }
 
     /** Photos on flashcards not yet sent to Anki: kept, so the cards still get their picture. */
@@ -246,6 +256,7 @@ class Store(ctx: Context) {
             if (f.name in onCards) { kept++; continue }
             if (f.delete()) { deleted++; gone.add(f.name) }
         }
+        if (gone.isNotEmpty()) changed()
         if (gone.isNotEmpty()) {
             val times = gone.mapNotNull { it.removeSuffix(".jpg").toLongOrNull() }
             val from = times.minOrNull() ?: 0L

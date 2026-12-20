@@ -102,10 +102,15 @@ fun HistoryScreen() {
     var days by remember { mutableStateOf(emptyList<String>()) }
     var daysLoaded by remember { mutableStateOf(false) }
     var day by remember { mutableStateOf(store.today()) }   // journal and summary
+    // Goes up whenever a sentence or photo is saved (or deleted), so the screen shows it straight away
+    val saved by Store.changes.collectAsState()
     LaunchedEffect(Unit) {
         days = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.days() }
         days.firstOrNull()?.let { day = it }
         daysLoaded = true
+    }
+    LaunchedEffect(saved) {
+        if (daysLoaded) days = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.days() }
     }
     val range = rememberRangeState("1d")                                            // sentences
     val allKinds = HistoryKinds.TALK + HistoryKinds.SENTENCES
@@ -122,10 +127,12 @@ fun HistoryScreen() {
     fun changeMemories(block: () -> Unit) {
         scope.launch { memories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block(); store.memories() } }
     }
-    // A new sentence moves "the last hour" forward to now, so it shows up
-    LaunchedEffect(last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
-    LaunchedEffect(range.from, range.to, last) {
-        entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(range.from, range.to, allKinds) }
+    // Anything new moves "the last hour" forward to now, so it shows up. Read once the range has moved, so the
+    // new line is inside it (a read keyed on the old range could miss it).
+    LaunchedEffect(saved, last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
+    LaunchedEffect(range.from, range.to, saved) {
+        val from = range.from; val to = range.to
+        entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.entriesIn(from, to, allKinds) }
     }
 
     // One lazy list: only the rows on screen are built and their photos loaded, however long the range
@@ -161,7 +168,7 @@ fun HistoryScreen() {
             "journal" -> JournalSection(day, store)
             "summary" -> {
                 Title("Summary of $day")
-                if (summary.isNotEmpty() && summary != "Working…") Text(summary)
+                if (summary.isNotEmpty() && summary != "Working…") MarkdownText(summary)
                 else if (summary.isEmpty()) Hint("No summary yet for this day.")
                 OutlinedButton(onClick = {
                     val svc = service() ?: return@OutlinedButton

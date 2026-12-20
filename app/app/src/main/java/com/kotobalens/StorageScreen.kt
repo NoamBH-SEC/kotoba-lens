@@ -101,6 +101,9 @@ fun StorageScreen(onBack: () -> Unit) {
     val progress by StorageJobs.progress.collectAsState()
     val lastVideo by StorageJobs.lastVideo.collectAsState()
     val range = rememberRangeState("1d")
+    // A photo or sentence saved while this is open moves "the last day" forward to now, so it's counted
+    val saved by Store.changes.collectAsState()
+    LaunchedEffect(saved) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
     var pickOne by remember { mutableStateOf(false) }      // choose photos one by one inside the range
     var picked by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf("") }        // "photos", "talk", "sentences" or ""
@@ -115,14 +118,14 @@ fun StorageScreen(onBack: () -> Unit) {
     val all = range.isAll && !pickOne
 
     // What's in the chosen time (loaded off the main thread)
-    val inRange by produceState<Selection?>(null, from, to, changed) {
+    val inRange by produceState<Selection?>(null, from, to, changed, saved) {
         value = withContext(Dispatchers.IO) {
             val p = store.photosIn(from, to)
             Selection(p, store.entriesIn(from, to, HistoryKinds.TALK), store.entriesIn(from, to, HistoryKinds.SENTENCES),
                 p.sumOf { it.length() })
         }
     }
-    val usage by produceState("", changed) {
+    val usage by produceState("", changed, saved) {
         value = withContext(Dispatchers.IO) {
             val all = store.photos.listFiles() ?: emptyArray()
             "Photos on this phone: ${all.size} (${mb(all.sumOf { it.length() })}). " +
