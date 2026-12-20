@@ -27,7 +27,7 @@ class SecretBoxTest {
         }
     }
 
-    private val secret = "AIzaSy-not-a-real-key-0123456789"
+    private val secret = "test-api-key-not-real-0123456789"
 
     @Test fun roundTrip() {
         val c = SecretCipher(MemKeys())
