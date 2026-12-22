@@ -124,6 +124,7 @@ jobs:
 
   # ------------------------------------------------------------------ phone and watch app: tests and lint
   app-checks:
+    if: ${{ !inputs.test_release }}   # a test release is firmware only (app-release waits for this, so it's skipped too)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -285,7 +286,7 @@ jobs:
             echo "- **Phone:** in the app, Clip tab → Check for updates → Update app. Or download KotobaLens.apk below and open it."
             echo "- **Watch (optional):** install KotobaLens-watch.apk on your Galaxy Watch (guide: Watch app)."
             echo "- **Clip, first time:** install firmware-full.bin with the web installer (guide Step 5)."
-            echo "- **Clip, later:** the app's Clip tab → Update clip. To go back, Clip tab → Older versions."
+            echo "- **Clip, later:** the app's Clip tab → Check for updates → Install. To go back, Clip tab → Show earlier versions."
           } > release-notes.md
           cat release-notes.md
 

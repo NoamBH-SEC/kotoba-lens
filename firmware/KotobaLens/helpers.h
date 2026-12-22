@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// ---- Time limits ---------------------------------------------------------
+// True until millis() reaches `until` (0 = no limit set). A limit that has passed must be set back to 0: millis()
+// wraps round, so after 24.8 days an old one would look like it is still ahead.
+static bool limitActive(uint32_t now, uint32_t until) { return until != 0 && (int32_t)(now - until) < 0; }
+
 // ---- Change detection --------------------------------------------------
 // RGB565 pixels (2 bytes each, high byte first) -> 0-255 brightness.
 static void rgb565ToGray(const uint8_t *px, size_t count, uint8_t *out) {

@@ -89,8 +89,23 @@ void sdSendOne() {
   size_t len = f.size();
   uint8_t *buf = (len > 0 && len < SD_PHOTO_MAX) ? (uint8_t *)ps_malloc(len) : nullptr;
   bool ok = buf && f.read(buf, len) == len;
+  bool unreadable = buf && !ok;
   f.close();
   dir.close();
+  // A damaged photo would be tried again for ever and keep every later one waiting: after 10 tries it's moved out
+  // of the way, to the card's main folder (not deleted).
+  static uint8_t readFails = 0;
+  readFails = unreadable ? readFails + 1 : 0;
+  if (readFails >= 10) {
+    readFails = 0;
+    free(buf);
+    String aside = String("/damaged_") + name.substring(8);
+    if (card().rename(name, aside)) {
+      if (sdQueued) sdQueued--;
+      sendLog("A photo on the microSD card couldn't be read; moved out of the queue");
+    }
+    return;
+  }
   uint32_t taken = (uint32_t)strtoul(name.c_str() + 8, nullptr, 10);
   if (ok && wifiPhotos()) {                     // the card's copy is deleted once the phone confirms
     offerPhoto(buf, len, REASON_QUEUED, 0, taken, name);

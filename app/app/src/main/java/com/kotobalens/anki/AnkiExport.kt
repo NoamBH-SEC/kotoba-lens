@@ -101,37 +101,41 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
         var added = 0
         var dupes = 0
         val done = HashSet<Long>()
-        for (c in cards) {
-            AppState.busy.value = "Making card ${added + dupes + 1} of ${cards.size}: ${c.word}"
-            if (api.findDuplicateNotes(modelId, c.word)?.isNotEmpty() == true) { dupes++; done.add(c.id); continue }
-            val needsAudio = fields.any { it.lowercase().contains("audio") || it.lowercase().contains("sound") }
-            var wordAudio = ""
-            var sentAudio = ""
-            if (needsAudio) {
-                val wf = File(store.audio, "kl_word_${c.id}.wav")
-                if (speech.toWavFile(c.word, wf, phoneOnly = true)) wordAudio = api.addMediaFromUri(shareUri(wf), "kl_word_${c.id}", "audio") ?: ""
-                if (c.sentence.isNotBlank()) {
-                    val sf = File(store.audio, "kl_sent_${c.id}.wav")
-                    if (speech.toWavFile(c.sentence, sf, phoneOnly = true)) sentAudio = api.addMediaFromUri(shareUri(sf), "kl_sent_${c.id}", "audio") ?: ""
+        try {
+            for (c in cards) {
+                AppState.busy.value = "Making card ${added + dupes + 1} of ${cards.size}: ${c.word}"
+                if (api.findDuplicateNotes(modelId, c.word)?.isNotEmpty() == true) { dupes++; done.add(c.id); continue }
+                val needsAudio = fields.any { it.lowercase().contains("audio") || it.lowercase().contains("sound") }
+                var wordAudio = ""
+                var sentAudio = ""
+                if (needsAudio) {
+                    val wf = File(store.audio, "kl_word_${c.id}.wav")
+                    if (speech.toWavFile(c.word, wf, phoneOnly = true)) wordAudio = api.addMediaFromUri(shareUri(wf), "kl_word_${c.id}", "audio") ?: ""
+                    if (c.sentence.isNotBlank()) {
+                        val sf = File(store.audio, "kl_sent_${c.id}.wav")
+                        if (speech.toWavFile(c.sentence, sf, phoneOnly = true)) sentAudio = api.addMediaFromUri(shareUri(sf), "kl_sent_${c.id}", "audio") ?: ""
+                    }
                 }
+                // The card's picture choice (or Settings → Anki's): the moment, one from the web, or none. "From the
+                // web" with none picked yet takes the first match for the meaning.
+                var card = c
+                if (c.pic.ifBlank { settings.ankiPicture } == "web" && store.webPicFile(c.webPic) == null) {
+                    val name = WebPictures.firstFor(c.wordMeaning, c.id, store.webPics)
+                    if (name.isNotEmpty()) card = c.copy(webPic = name).also { upd -> store.updateCard(upd) }
+                }
+                var picture = ""
+                store.cardPicture(card, settings.ankiPicture)?.let { f ->
+                    picture = api.addMediaFromUri(shareUri(f), "kl_${c.id}" + (if (f.name.startsWith("web_")) "_web" else ""), "image") ?: ""
+                }
+                val values = fields.map { valueFor(it, c, wordAudio, sentAudio, picture) }.toTypedArray()
+                val id = api.addNote(modelId, deckId, values, setOf("Kotoba_Lens"))
+                if (id != null) { added++; done.add(c.id) }
             }
-            // The card's picture choice (or Settings → Anki's): the moment, one from the web, or none. "From the
-            // web" with none picked yet takes the first match for the meaning.
-            var card = c
-            if (c.pic.ifBlank { settings.ankiPicture } == "web" && store.webPicFile(c.webPic) == null) {
-                val name = WebPictures.firstFor(c.wordMeaning, c.id, store.webPics)
-                if (name.isNotEmpty()) card = c.copy(webPic = name).also { upd -> store.updateCard(upd) }
-            }
-            var picture = ""
-            store.cardPicture(card, settings.ankiPicture)?.let { f ->
-                picture = api.addMediaFromUri(shareUri(f), "kl_${c.id}" + (if (f.name.startsWith("web_")) "_web" else ""), "image") ?: ""
-            }
-            val values = fields.map { valueFor(it, c, wordAudio, sentAudio, picture) }.toTypedArray()
-            val id = api.addNote(modelId, deckId, values, setOf("Kotoba_Lens"))
-            if (id != null) { added++; done.add(c.id) }
+        } finally {
+            // Also if AnkiDroid stops part way: the cards that did go stay marked as sent, and the status line clears
+            AppState.busy.value = ""
+            store.setExported(done.toSet(), true)
         }
-        AppState.busy.value = ""
-        store.setExported(done.toSet(), true)
         return "Added $added card(s) to \"$deckName\"" + (if (dupes > 0) ", skipped $dupes already in Anki" else "") + made + "."
     }
 

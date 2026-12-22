@@ -137,6 +137,7 @@ fun HistoryScreen() {
 
     // One lazy list: only the rows on screen are built and their photos loaded, however long the range
     val sorted = remember(entries) { entries.sortedByDescending { it.time } }
+    val keys = remember(sorted) { com.kotobalens.data.uniqueKeys(sorted) }
     androidx.compose.foundation.lazy.LazyColumn(state = Nav.historyList) {
       item {
         ScreenHeader("History") {
@@ -205,7 +206,7 @@ fun HistoryScreen() {
       }
       if (days.isNotEmpty() && part == "said") {
         val multiDay = range.to - range.from > 86_400_000L || range.isAll
-        items(sorted.size, key = { sorted[it].time }) { i ->
+        items(sorted.size, key = { keys[it] }) { i ->
             val e = sorted[i]
             // A date line whenever the day changes, since a range can cover several days
             val d = store.dayOf(e.time)

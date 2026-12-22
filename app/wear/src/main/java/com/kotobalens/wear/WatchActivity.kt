@@ -62,12 +62,14 @@ data class WatchState(
  */
 class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     private val state = mutableStateOf(WatchState())
+    /** Why the last button press didn't reach the phone, or "". */
+    private val problem = mutableStateOf("")
     private var lastTime = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContent { WatchTheme { Screen(state.value) { send(it) } } }
+        setContent { WatchTheme { Screen(state.value, problem.value) { send(it) } } }
     }
 
     override fun onResume() {
@@ -107,15 +109,19 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 
     /** Sends a button press to the phone app. */
     private fun send(action: String) {
+        problem.value = ""
         val msg = Wearable.getMessageClient(this)
         Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
+            if (nodes.isEmpty()) problem.value = NO_PHONE
             for (n in nodes) msg.sendMessage(n.id, PATH_DO, action.toByteArray())
-        }
+                .addOnFailureListener { problem.value = NO_PHONE }
+        }.addOnFailureListener { problem.value = NO_PHONE }
     }
 
     companion object {
         const val PATH_STATE = "/kotoba/state"
         const val PATH_DO = "/kotoba/do"
+        private const val NO_PHONE = "The phone isn't connected to the watch"
     }
 }
 
@@ -143,7 +149,7 @@ fun WatchTheme(content: @Composable () -> Unit) =
     MaterialTheme(colors = watchColors) { Box(Modifier.fillMaxSize().background(W.Bg)) { content() } }
 
 @Composable
-fun Screen(s: WatchState, send: (String) -> Unit) {
+fun Screen(s: WatchState, problem: String, send: (String) -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -170,6 +176,8 @@ fun Screen(s: WatchState, send: (String) -> Unit) {
                     (if (s.battery >= 0) "  ·  ${s.battery}%" else ""), fontSize = 11.sp, color = W.Muted)
             }
         }
+        if (problem.isNotEmpty()) Text(problem, textAlign = TextAlign.Center, fontSize = 12.sp, color = W.Amber,
+            modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Small(WIcons.Look, "Look now", primary = true) { send("describe") }

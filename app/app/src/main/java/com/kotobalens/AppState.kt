@@ -69,6 +69,12 @@ object AppState {
     val talkStep = MutableStateFlow("")
     @Volatile var talkAt = 0L
     const val TALK_KEEP_MS = 30 * 60_000L
+    /**
+     * You're talking to it right now (or it's working out what you said): automatic sentences stay quiet. Only for
+     * a minute after the last step, so a recording that never arrives can't keep them quiet for good.
+     */
+    fun talking(now: Long = System.currentTimeMillis()): Boolean =
+        talkStep.value in setOf("wake", "recording", "understanding") && now - talkAt < 60_000L
     fun talkStepTo(step: String) { talkAt = System.currentTimeMillis(); talkStep.value = step }
     fun talkAdd(heard: String, answer: String, sub: String = "") {
         talkAt = System.currentTimeMillis()

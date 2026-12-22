@@ -300,8 +300,9 @@ fun LastHour(last: Entry?) {
     if (entries.isEmpty()) { Hint("Nothing in the last hour yet. Everything is on the History tab."); return }
     Hint("${entries.size} in the last hour, newest first. Scroll inside the box; older ones are on the History tab.")
     Panel(Modifier.padding(top = K.s8)) {
+        val keys = remember(entries) { com.kotobalens.data.uniqueKeys(entries) }
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
-            items(entries.size, key = { entries[it].time }) { i -> HistoryRow(entries[i]) }
+            items(entries.size, key = { keys[it] }) { i -> HistoryRow(entries[i]) }
         }
     }
 }

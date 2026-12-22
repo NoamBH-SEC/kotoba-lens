@@ -65,8 +65,9 @@ object Prompts {
         else "- \"card\": null\n"
 
     private fun recentText(recent: List<Entry>): String {
-        if (recent.isEmpty()) return "This is the first sentence today."
-        return "Previous sentences (newest first): " + recent.reversed().take(3).joinToString(" / ") { it.ja } +
+        val said = recent.map { it.ja }.filter { it.isNotBlank() }      // (questions answered in English have none)
+        if (said.isEmpty()) return "This is the first sentence today."
+        return "Previous sentences (newest first): " + said.reversed().take(3).joinToString(" / ") +
             "\nIf the scene is the same, still write a fresh sentence about a different detail, and set changed to false."
     }
 
@@ -135,8 +136,34 @@ object Prompts {
     private fun memoryText(s: Settings, memories: List<Memory>, max: Int) =
         if (s.summaries && memories.isNotEmpty())
             "Things the wearer asked you to remember (use them when relevant):\n" +
-                memories.takeLast(max).joinToString("\n") { "- " + it.text } + "\n\n"
+                memories.takeLast(max).joinToString("\n") { "- " + memoryLine(it) } + "\n\n"
         else ""
+
+    /** How many saved memories go with a question, and with a photo. Older ones are left out. */
+    private const val MEMORIES_ASK = 200
+    private const val MEMORIES_LOOK = 60
+
+    /** A memory with the day it was saved, so "tomorrow" or "last week" in it can be understood later. */
+    internal fun memoryLine(m: Memory): String = if (m.time <= 0) m.text else
+        m.text + " (saved " + java.time.Instant.ofEpochMilli(m.time).atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.US)) + ")"
+
+    /** The date and time: the AI has no clock, so without this "what day is it" or "in two hours" was a guess. */
+    internal fun nowText(now: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): String =
+        "It is now " + now.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", java.util.Locale.US)) +
+            " (" + now.zone.id + ")."
+
+    /**
+     * What you asked in the last 10 minutes and the answers, oldest first, so a follow-up ("and how much is it?")
+     * is understood even when automatic sentences came in between. "" if there was nothing.
+     */
+    internal fun recentTalk(recent: List<Entry>, now: Long = System.currentTimeMillis()): String {
+        val turns = recent.filter { it.kind == "voice" && it.heard.isNotBlank() && now - it.time in 0..600_000L }.takeLast(4)
+        if (turns.isEmpty()) return ""
+        return "Your conversation with them in the last few minutes (oldest first; what they say now may follow on from " +
+            "it):\n" + turns.joinToString("\n") { "They: " + it.heard + "\nYou: " +
+                listOf(it.en, it.ja).filter { t -> t.isNotBlank() }.joinToString(" / ") } + "\n"
+    }
 
     /** What the assistant said recently, so it doesn't repeat itself. */
     private fun recentAnswers(recent: List<Entry>): String {
@@ -147,7 +174,7 @@ object Prompts {
 
     /** Assistant mode, a photo: the single most useful thing to know about what's in front of the wearer. */
     fun assistant(s: Settings, recent: List<Entry>, memories: List<Memory>, button: Boolean): Pair<String, String> {
-        val sys = GLASSES + "\n" + memoryText(s, memories, 30) +
+        val sys = GLASSES + "\n" + memoryText(s, memories, MEMORIES_LOOK) +
             "Tell the wearer the single most useful thing about what is in front of them right now, like a " +
             "knowledgeable friend would. For example: what an object, product, dish, plant, animal, building or " +
             "place is; what a sign, label, menu, screen or document says (translate text that isn't in English, " +
@@ -192,7 +219,7 @@ object Prompts {
         val sys = GLASSES + "You get a short voice recording of the wearer speaking" +
             (if (hasPhoto) ", and a photo of what they see" else "") + ".\n" +
             "First write down exactly what they said in \"heard\", in the language they spoke. Then decide which " +
-            "of these they want:\n" + jobs + "\n" + memoryText(s, memories, 40) + GLASSES_RULES +
+            "of these they want:\n" + jobs + "\n" + memoryText(s, memories, MEMORIES_ASK) + GLASSES_RULES +
             (if (japanese) "- They are learning Japanese (level: " + levelText(s.level) + "). Answer in English. If " +
                 "the answer includes Japanese (a translation, how to say something, what a word or sign means), " +
                 "keep \"say\" in English with no Japanese script, and put the Japanese in \"say_ja\" (natural, " +
@@ -204,12 +231,20 @@ object Prompts {
             "\nReply only with JSON: {\"intent\": one of the names above, \"heard\": string, \"say\": what to " +
             "say out loud, " + (if (japanese) "\"say_ja\": string, \"reading\": string, " else "") +
             "\"remember\": string}"
-        return sys to (recentAnswers(recent) + "\nHere is what they said.")
+        return sys to (nowText() + "\n" + recentTalk(recent) + recentAnswers(recent.takeLast(5)) + "\nHere is what they said.")
     }
 
     /** Assistant mode: the Ask box on the Home tab. */
     const val ASSISTANT_ASK = "You are a helpful assistant. Answer briefly and clearly in the language of the " +
         "question. Plain text, no markdown."
+
+    /** The Ask box: the same knowledge as a spoken question (the time, what you asked it to remember, recent talk). */
+    fun askTyped(s: Settings, question: String, recent: List<Entry>, memories: List<Memory>, japanese: Boolean): Pair<String, String> =
+        (ASSISTANT_ASK +
+            // In Japanese mode any Japanese gets its reading
+            (if (japanese) " If the answer includes Japanese, add its reading in hiragana in brackets." else "") +
+            "\n\n" + memoryText(s, memories, MEMORIES_ASK)).trim() to
+            (nowText() + "\n" + recentTalk(recent) + "\nTheir question: " + question)
 
     /** Assistant mode, for the phone's built-in offline model (Gemini Nano): keep it simple. */
     const val ASSISTANT_OFFLINE = "This photo shows what the wearer of smart glasses sees. In one or two short " +
@@ -264,7 +299,7 @@ object Prompts {
         jobs.append(COMMANDS)
 
         val mem = if (s.summaries && memories.isNotEmpty())
-            "Things you were asked to remember:\n" + memories.takeLast(40).joinToString("\n") { "- " + it.text } + "\n\n"
+            "Things you were asked to remember:\n" + memories.takeLast(MEMORIES_ASK).joinToString("\n") { "- " + memoryLine(it) } + "\n\n"
         else ""
         val sys = "You are a Japanese learner's wearable assistant. You receive a short voice recording of them " +
             "speaking" + (if (hasPhoto) ", and a photo from the camera on their clothing (their point of view)" else "") +
@@ -279,7 +314,7 @@ object Prompts {
             (if (s.extras && s.flashcards) "for how_to_say, pronunciation or quiz_answer a flashcard $CARD_FIELDS, otherwise null"
             else "null") + "}\n" +
             "Keep spoken answers short: this is heard through earbuds while walking around."
-        return sys to "Here is what they said."
+        return sys to (nowText() + "\nHere is what they said.")
     }
 
     /**

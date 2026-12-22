@@ -75,7 +75,20 @@ class Pipeline(
         } finally { small.recycle() }
     }.getOrDefault(jpeg)
 
+    /** Automatic speech stays quiet: paused or stopped while the sentence was being made, or you're talking to it. */
+    private fun quietNow() = AppState.paused.value || !AppState.capturing.value || AppState.talking()
+
     suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
+        // Paused: nothing is looked at, saved or sent, "Keep every photo" included (a photo can still arrive if it
+        // was on its way when you paused, or if the clip's button is pressed). Not capturing: only a press counts.
+        if (AppState.paused.value) {
+            AppState.log("Photo not used: paused")
+            if (reason == Protocol.REASON_BUTTON) beep(Protocol.BEEP_PAUSED)   // so a press isn't met with silence
+            return
+        }
+        if (!AppState.capturing.value && (reason == Protocol.REASON_AUTO || reason == Protocol.REASON_QUEUED)) {
+            AppState.log("Photo not used: not capturing"); return
+        }
         // With Blur faces on, a photo that couldn't be checked is dropped: it is never sent, shown or saved
         val full = if (!s.blurFaces) original else when (val b = com.kotobalens.privacy.FaceBlur.blur(original)) {
             is com.kotobalens.privacy.BlurResult.Ok -> { if (b.faces > 0) AppState.log("Blurred ${b.faces} face(s)"); b.jpeg }
@@ -92,11 +105,11 @@ class Pipeline(
             if (AppState.paused.value || !AppState.capturing.value) { AppState.log("A photo from the card was dropped (paused)"); return }
             onAwayPhoto(full, jpeg, takenAt); return
         }
+        if (AppState.paused.value) return            // (paused while its faces were being blurred)
         // "Keep every photo" (for time-lapses): saved now, even if no sentence is made for it
         val kept = if (s.keepAllPhotos) store.savePhoto(full, System.currentTimeMillis()) else ""
         lastPhoto = jpeg
         lastPhotoAt = System.currentTimeMillis()
-        if (AppState.paused.value) return
         val pressed = reason != Protocol.REASON_AUTO
         // Not capturing (connected only): a press still gets an answer, automatic photos don't
         if (!pressed && !AppState.capturing.value) return
@@ -125,6 +138,10 @@ class Pipeline(
      */
     private suspend fun onAwayPhoto(full: ByteArray, jpeg: ByteArray, takenAt: Long) {
         val time = if (takenAt > 1_700_000_000L) takenAt * 1000 else System.currentTimeMillis()
+        // The clip sends a photo again if it didn't hear that the phone has it: already in History, so skip it
+        if (takenAt > 1_700_000_000L && store.entries(store.dayOf(time)).any { it.time == time }) {
+            AppState.log("A photo from the card was already here; skipped"); return
+        }
         val kept = if (s.keepAllPhotos) store.savePhoto(full, time) else ""
         busy.withLock {
             try {
@@ -194,6 +211,7 @@ class Pipeline(
         saveCard(o.optJSONObject("card"), photo)
         if (silent) return
         AppState.last.value = e
+        if (!pressed && quietNow()) return
 
         val online = !o.optBoolean("offline")
         // English first, Japanese first, or Japanese only (Settings); the note is a tip about a sign or menu
@@ -227,6 +245,7 @@ class Pipeline(
         store.add(e)
         if (silent) return
         AppState.last.value = e
+        if (!pressed && quietNow()) return
         status("Speaking…")
         speech.speak(listOf(Say(say, true)), !o.optBoolean("offline"))
     }
@@ -267,7 +286,7 @@ class Pipeline(
     // ------------------------------------------------------------ button presses
     /** Two presses: repeat the last sentence (or give the quiz answer). */
     suspend fun onDoublePress() {
-        if (quizQuestion.isNotEmpty()) {
+        if (quizQuestion.isNotEmpty() && !assistantMode) {
             busy.withLock {
                 speech.speak(listOf(Say("The answer is", true)) + quizSay)
                 saveCard(quizCard, quizPhoto)
@@ -287,7 +306,11 @@ class Pipeline(
     suspend fun onVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean = false) {
         if (data.size < rate / 4) { AppState.log("Recording too short"); return }
         busy.withLock {
-            try { handleVoice(data, rate, codec, wake) } finally { status("") }
+            try { handleVoice(data, rate, codec, wake) } finally {
+                status("")
+                // Every way out sets the next step; if something failed unexpectedly, don't show "Understanding…" forever
+                if (AppState.talkStep.value == "understanding") AppState.talkStepTo("Something went wrong. Try again.")
+            }
         }
     }
 
@@ -372,7 +395,7 @@ class Pipeline(
      */
     private suspend fun assistantVoice(wav: ByteArray, photoFresh: Boolean) {
         val japanese = !assistantMode
-        val (sys, user) = Prompts.assistantVoice(s, store.recent(5), store.memories(), photoFresh, japanese)
+        val (sys, user) = Prompts.assistantVoice(s, store.recent(40), store.memories(), photoFresh, japanese)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
         if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
@@ -522,7 +545,7 @@ class Pipeline(
         val entries = store.entries(day).filter { it.ja.isNotBlank() }
         if (entries.isEmpty()) return Recap("", "", "", 0, "Nothing was said on that day yet.")
         val (sys, user) = Prompts.recap(s, entries.takeLast(150))
-        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.5)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.5, maxTokens = Gemini.MAX_TOKENS_LONG)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) return Recap("", "", "", 0, r.error.ifBlank { "The answer couldn't be read" })
         var added = 0
@@ -548,7 +571,7 @@ class Pipeline(
         if (entries.isEmpty()) return null to "Nothing was recorded on $day."
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
         val (sys, user) = Prompts.journal(s, entries.takeLast(150), vocab)
-        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.6)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.6, maxTokens = Gemini.MAX_TOKENS_LONG)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) return null to r.error.ifBlank { "The answer couldn't be read" }
         o.put("edited", false)
@@ -559,7 +582,7 @@ class Pipeline(
     /** Checks your edited diary. Returns notes and the corrected version, and saves both. */
     suspend fun checkJournal(day: String, text: String): Pair<JSONObject?, String> {
         val (sys, user) = Prompts.journalCheck(s, text)
-        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.3)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.3, maxTokens = Gemini.MAX_TOKENS_LONG)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) return null to r.error.ifBlank { "The answer couldn't be read" }
         val saved = JSONObject().put("ja", o.optString("corrected", text)).put("reading", o.optString("reading"))
@@ -578,7 +601,7 @@ class Pipeline(
             java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() == day
         }
         val (sys, user) = Prompts.summary(entries.takeLast(200), dayMems, japanese = !assistantMode)
-        val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, temperature = 0.4)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, temperature = 0.4, maxTokens = Gemini.MAX_TOKENS_LONG)
         if (!r.ok) return "Couldn't make a summary: ${r.error}"
         store.saveSummary(day, r.text.trim())
         return r.text.trim()
@@ -586,12 +609,8 @@ class Pipeline(
 
     /** "Ask" box in the app: type a question instead of speaking it. */
     suspend fun askTyped(question: String): String {
-        val r = gemini.generate(
-            // Assistant-style in both modes; in Japanese mode any Japanese gets its reading
-            if (assistantMode) Prompts.ASSISTANT_ASK
-            else Prompts.ASSISTANT_ASK + " If the answer includes Japanese, add its reading in hiragana in brackets.",
-            listOf(Part.Text(question)), json = false, search = s.search, temperature = 0.5,
-        )
+        val (sys, user) = Prompts.askTyped(s, question, store.recent(40), store.memories(), japanese = !assistantMode)
+        val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, search = s.search, temperature = 0.5)
         return if (r.ok) r.text.trim() else r.error
     }
 }

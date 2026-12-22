@@ -244,7 +244,7 @@ const char *wifiStateText() {
 // The LED shares its pin with the microSD card's chip select, so it stays dark while a card is in use.
 void led(bool on) { if (!sdMounted) digitalWrite(PIN_LED, on ? LOW : HIGH); }
 
-bool pairingOpen() { return bondsAtConnect == 0 || (int32_t)(millis() - pairingUntil) < 0; }
+bool pairingOpen() { return bondsAtConnect == 0 || limitActive(millis(), pairingUntil); }
 
 uint16_t maxPayload() {
   uint16_t m = peerMtu;
@@ -412,7 +412,8 @@ void loop() {
     if (secured) sendStatus();
   }
 
-  if ((int32_t)(millis() - pairingUntil) < 0) led((millis() / 250) % 2);   // blink while pairing
+  if (pairingUntil && !limitActive(millis(), pairingUntil)) pairingUntil = 0;   // the 2 minutes to pair are over
+  if (pairingUntil) led((millis() / 250) % 2);   // blink while pairing
   else if (!recording) led(false);
 
   // A new firmware is kept only once your phone has connected to it.
@@ -429,7 +430,7 @@ void loop() {
   // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
   uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
                       ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
-  if (!connected && !otaActive && !vidRun && !voiceRun && (int32_t)(millis() - pairingUntil) >= 0 &&
+  if (!connected && !otaActive && !vidRun && !voiceRun && !pairingUntil &&
       millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 

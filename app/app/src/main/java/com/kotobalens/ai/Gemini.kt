@@ -62,6 +62,21 @@ class Gemini(ctx: Context) {
             if (a < 0 || b <= a) return null
             return runCatching { JSONObject(text.substring(a, b + 1)) }.getOrNull()
         }
+
+        /**
+         * Whether an answer counts against the free allowance: the request has to have reached Google (not "no
+         * connection") and not been turned away for being over a limit. Counting those made the usage bars, the
+         * pacing and the limits the app learns wrong after a while offline or a busy minute.
+         */
+        fun countsAsCall(httpCode: Int): Boolean = httpCode > 0 && httpCode != 429
+
+        /** True if the answer stopped because it reached the length limit (so its JSON is cut off). */
+        fun cutOff(body: String): Boolean = runCatching {
+            JSONObject(body).getJSONArray("candidates").getJSONObject(0).optString("finishReason") == "MAX_TOKENS"
+        }.getOrDefault(false)
+
+        const val MAX_TOKENS = 1500        // a sentence with its word list and card, or a spoken answer
+        const val MAX_TOKENS_LONG = 6000   // the recap with its cards, the journal, a day's summary
     }
 
     // ---------------------------------------------------------------- allowance tracking
@@ -212,7 +227,7 @@ class Gemini(ctx: Context) {
     }
 
     private fun buildRequest(system: String, parts: List<Part>, json: Boolean, search: Boolean,
-                             temperature: Double, drop: Int): String {
+                             temperature: Double, drop: Int, maxTokens: Int): String {
         val req = JSONObject()
         val userParts = JSONArray()
         parts.forEach { userParts.put(partJson(it)) }
@@ -224,7 +239,7 @@ class Gemini(ctx: Context) {
             }
         }
         req.put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", userParts)))
-        val gen = JSONObject().put("temperature", temperature).put("maxOutputTokens", 1500)
+        val gen = JSONObject().put("temperature", temperature).put("maxOutputTokens", maxTokens)
         // JSON mode can't be combined with the search tool, so with search the prompt asks for JSON instead.
         if (json && !search && drop and OPT_JSON == 0) gen.put("responseMimeType", "application/json")
         if (drop and OPT_RES == 0 && parts.any { it is Part.Image }) gen.put("mediaResolution", "MEDIA_RESOLUTION_LOW")
@@ -280,6 +295,7 @@ class Gemini(ctx: Context) {
         search: Boolean = false,
         temperature: Double = 0.8,
         models: List<String> = settings.activeVisionModels(),
+        maxTokens: Int = MAX_TOKENS,
     ): AiResult {
         if (settings.apiKey.isBlank()) return AiResult(false, "", "", "No Gemini API key yet: add it in Settings")
         if (callsToday() >= settings.dailyLimit) return AiResult(false, "", "", "Daily safety limit reached (Settings)")
@@ -307,10 +323,10 @@ class Gemini(ctx: Context) {
             if (!available(model)) continue
             triedAny = true
             for (attempt in 0 until 6) {
-                val body = buildRequest(system, parts, json, search, temperature, dropped[model] ?: 0)
+                val body = buildRequest(system, parts, json, search, temperature, dropped[model] ?: 0, maxTokens)
                 val t0 = System.currentTimeMillis()
                 val h = post(model, body)
-                countCall(model)
+                if (countsAsCall(h.code)) countCall(model)
                 if (h.code == 200) AppState.log("$model: answered in ${System.currentTimeMillis() - t0} ms")   // failures: post()
                 if (h.code == 200) {
                     val text = runCatching {
@@ -325,6 +341,7 @@ class Gemini(ctx: Context) {
                     }.getOrDefault("")
                     if (text.isNotBlank()) {
                         AppState.modelUsed.value = model
+                        if (cutOff(h.body)) AppState.log("$model: the answer was cut off at $maxTokens tokens")
                         return AiResult(true, text, model)
                     }
                     lastError = "$model gave an empty answer"
@@ -347,8 +364,10 @@ class Gemini(ctx: Context) {
             }
         }
         if (!triedAny) lastError = if (hasAudio) "the Gemini models that understand speech are used up for now " +
-            "(per minute or for today; Gemma models can't take speech)" else
-            "all free models are used up for today (they reset at midnight Pacific)"
+            "(per minute or for today; Gemma models can't take speech)"
+        else if (order.any { it !in missing && !usedUpToday(it) })      // only this minute's limit
+            "the free models are busy for this minute; try again in a moment"
+        else "all free models are used up for today (they reset at midnight Pacific)"
         return AiResult(false, "", "", lastError)
     }
 
@@ -371,7 +390,7 @@ class Gemini(ctx: Context) {
                         .put("responseModalities", JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject().put("voiceConfig", voice)))
                 val h = post(model, req.toString())
-                countCall(model)
+                if (countsAsCall(h.code)) countCall(model)
                 if (h.code == 200) {
                     val pcm = runCatching {
                         val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)

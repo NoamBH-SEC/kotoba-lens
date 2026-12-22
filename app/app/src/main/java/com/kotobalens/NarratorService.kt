@@ -89,6 +89,7 @@ class NarratorService : Service(), BleClient.Listener {
     private var notifyJob: Job? = null
     @Volatile private var stopping = false
     private var lastText = ""
+    private var lastButtons = ""
     private val startedAt = System.currentTimeMillis()
     private var wake: PowerManager.WakeLock? = null
 
@@ -118,7 +119,7 @@ class NarratorService : Service(), BleClient.Listener {
         wifi = WifiPhotos(this, scope) { ble }
         wifi.start()
         scope.launch { AppState.conn.collectLatest { if (it != Conn.READY) wifi.onDisconnected() } }
-        privacy = com.kotobalens.privacy.PrivacyGuard(this, scope) { setPaused(it) }
+        privacy = com.kotobalens.privacy.PrivacyGuard(this, scope) { applyPaused(it) }
         scope.launch {
             settings.changes.collectLatest {
                 if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty()) privacy.start() else privacy.stop()
@@ -133,25 +134,31 @@ class NarratorService : Service(), BleClient.Listener {
         // Keep the home screen widget and the watch up to date
         watch = WatchLink(this) { action(it) }
         watch.start()
-        scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService); watch.push(vibrate = true) } }
+        scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService); watch.push(vibrate = it != null) } }
         scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService); watch.push() } }
         scope.launch { AppState.conn.collectLatest { watch.push() } }
         scope.launch { AppState.quizQuestion.collectLatest { watch.push(vibrate = it.isNotEmpty()) } }
-        scope.launch { store.cleanUp(settings.historyDays) }
-        // Compress old photos once a day, if switched on (History → Photos and storage)
+        // Once a day: delete what's older than Settings → History keeps, and compress old photos if switched on
+        // (History → Photos and storage). The service can run for weeks, so once at the start isn't enough.
         scope.launch(Dispatchers.IO) {
             while (true) {
+                runCatching { store.cleanUp(settings.historyDays) }
+                    .onFailure { AppState.log("Couldn't clean up old history: ${it.message}") }
                 if (settings.compressAuto) runCatching { compressNow(store, settings) }
                 delay(24 * 60 * 60_000L)
             }
         }
-        scope.launch { if (settings.useAnkiProgress) ankiProgress.refreshIfOld() }
-        // Keep the notification up to date
-        notifyJob = scope.launch {
-            AppState.conn.collectLatest { c ->
-                val text = statusText(c)
-                post(text)
+        // Your Anki words, read again when they're more than 6 hours old (looked at every hour, for the same reason)
+        scope.launch {
+            while (true) {
+                if (settings.useAnkiProgress) ankiProgress.refreshIfOld()
+                delay(60 * 60_000L)
             }
+        }
+        // Keep the notification up to date with everything it shows: its text and its Pause/Resume/Start buttons
+        notifyJob = scope.launch {
+            kotlinx.coroutines.flow.combine(AppState.conn, AppState.paused, AppState.capturing, AppState.battery,
+                AppState.clipResting) { c, _, _, _, _ -> c }.collectLatest { c -> post(statusText(c)) }
         }
         // Send changed settings to the clip
         scope.launch {
@@ -188,6 +195,7 @@ class NarratorService : Service(), BleClient.Listener {
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
+        watch.push()            // the watch would otherwise go on showing "Connected"
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         super.onDestroy()
@@ -279,7 +287,13 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
 
+    /** You paused or resumed (app, notification, widget, watch, earbuds, voice): it wins over the location pause. */
     fun setPaused(p: Boolean) {
+        privacy.userChanged()
+        applyPaused(p)
+    }
+
+    private fun applyPaused(p: Boolean) {
         AppState.paused.value = p
         sendPause()
         speech.stop()
@@ -290,7 +304,7 @@ class NarratorService : Service(), BleClient.Listener {
     fun setCapturing(c: Boolean) {
         settings.capturing = c
         AppState.capturing.value = c
-        if (c && AppState.paused.value) AppState.paused.value = false
+        if (c && AppState.paused.value) { privacy.userChanged(); AppState.paused.value = false }
         sendPause()
         if (!c) speech.stop()
         post(statusText(AppState.conn.value))
@@ -314,8 +328,11 @@ class NarratorService : Service(), BleClient.Listener {
     /** Updates the notification, only when its text has changed, and never after the service has stopped. */
     @Synchronized
     private fun post(text: String) {
-        if (stopping || text == lastText) return
+        // The buttons too: "Pause" has to become "Resume" even when the text stays the same (not connected)
+        val buttons = "${AppState.capturing.value} ${AppState.paused.value}"
+        if (stopping || (text == lastText && buttons == lastButtons)) return
         lastText = text
+        lastButtons = buttons
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 
@@ -360,8 +377,8 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.talkStepTo("recording")
         talkWatch?.cancel()
         talkWatch = scope.launch {
-            delay(14_000)   // 8 s of recording plus sending it
-            if (AppState.talkStep.value == "recording") {
+            delay(14_000)   // 8 s of recording plus sending it (a recording that arrives cancels this)
+            if (AppState.talkStep.value == "recording" || AppState.talkStep.value == "understanding") {
                 AppState.log("Talk: the clip sent no recording")
                 AppState.talkStepTo("The clip didn't send a recording (it may be recording video, or busy). Try again.")
             }
@@ -451,7 +468,8 @@ class NarratorService : Service(), BleClient.Listener {
                 talkWatch?.cancel()
                 talkWatch = scope.launch {
                     delay(16_000)
-                    if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording")
+                    if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording" ||
+                        AppState.talkStep.value == "understanding")
                         AppState.talkStepTo("The clip didn't send a recording. Try again.")
                 }
             }
@@ -529,7 +547,4 @@ class NarratorService : Service(), BleClient.Listener {
     }
 
     override fun onOtaAck(offset: Long, state: Int) = updater.onOtaAck(offset, state)
-
-    @Suppress("unused")
-    private fun geminiFor(): Gemini = gemini
 }

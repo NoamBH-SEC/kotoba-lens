@@ -81,6 +81,19 @@ data class Card(
     }
 }
 
+/**
+ * A different key for every line of a list, for LazyColumn: its key has to be unique (two the same crash the
+ * app), and two lines can carry the same time (two photos kept on the clip in the same second).
+ */
+fun uniqueKeys(entries: List<Entry>): List<String> {
+    val seen = HashMap<Long, Int>()
+    return entries.map { e ->
+        val n = (seen[e.time] ?: 0) + 1
+        seen[e.time] = n
+        if (n == 1) "${e.time}" else "${e.time}#$n"
+    }
+}
+
 data class Memory(val time: Long, val text: String)
 
 class Store(ctx: Context) {
@@ -277,16 +290,18 @@ class Store(ctx: Context) {
     }
 
     /** Deletes history and photos older than the number of days in Settings (0 = keep forever). */
-    fun cleanUp(keepDays: Int) {
-        if (keepDays <= 0) return
+    fun cleanUp(keepDays: Int) = synchronized(lock) {
+        if (keepDays <= 0) return@synchronized
         val cutoff = LocalDate.now().minusDays(keepDays.toLong()).toString()
-        history.listFiles()?.forEach { if (it.name.removeSuffix(".jsonl") < cutoff) it.delete() }
+        var removed = 0
+        history.listFiles()?.forEach { if (it.name.removeSuffix(".jsonl") < cutoff && it.delete()) removed++ }
         val cutoffMs = System.currentTimeMillis() - keepDays * 86_400_000L
         val inCards = cards().map { it.photo }.toSet()
         photos.listFiles()?.forEach { f ->
             val t = f.name.removeSuffix(".jpg").toLongOrNull() ?: return@forEach
-            if (t < cutoffMs && f.name !in inCards) f.delete()
+            if (t < cutoffMs && f.name !in inCards && f.delete()) removed++
         }
         audio.listFiles()?.forEach { if (it.lastModified() < System.currentTimeMillis() - 86_400_000L) it.delete() }
+        if (removed > 0) changed()
     }
 }

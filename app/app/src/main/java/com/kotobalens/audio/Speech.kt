@@ -43,7 +43,12 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     private var tts: TextToSpeech? = null
     @Volatile private var ttsOk = false
     @Volatile private var track: AudioTrack? = null
-    @Volatile private var stopRequested = false
+    /**
+     * Goes up on every [stop]. Speech remembers the number from when it was asked for and plays only while it's
+     * unchanged, so a stop (Pause, Talk, "Hi ESP") also silences speech that is still being made or is waiting
+     * for its turn, not only what is already playing.
+     */
+    private val stops = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** Runs after each piece of speech (used to keep the earbud buttons pointed at this app). */
     var afterSpeaking: () -> Unit = {}
@@ -160,6 +165,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     // ------------------------------------------------------------ playing
     /** Prepares every part first (so the pauses are even), then plays them as one. */
     suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false) {
+        val since = stops.get()
         val parts = ArrayList<Pcm>()
         for ((i, s) in says.withIndex()) {
             val p = synth(s, online, played = played) ?: continue
@@ -170,23 +176,26 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         val all = Codec.concat(parts)
         lastAudio = all
         lastSays = says
-        play(all)
+        play(all, since)
     }
 
     /** Plays the last speech again (free: it is kept from last time). */
     suspend fun repeat() {
-        lastAudio?.let { play(it) }
+        val since = stops.get()
+        lastAudio?.let { play(it, since) }
     }
 
     /** Says the last Japanese again, slowly and clearly (makes a new voice request). */
     suspend fun repeatSlowly() {
+        val since = stops.get()
         val ja = lastSays.lastOrNull { !it.english } ?: return
         val p = synth(ja, true, Gemini.STYLE_SLOW, played = true) ?: synth(ja, false) ?: return
-        play(p)
+        play(p, since)
     }
 
-    suspend fun play(p: Pcm) = playLock.withLock {
-        stopRequested = false
+    /** [since]: the value of [stops] when this speech was asked for; it's dropped if there was a stop since. */
+    private suspend fun play(p: Pcm, since: Int) = playLock.withLock {
+        if (stops.get() != since) return@withLock
         if (useClipSpeaker()) {
             val b = ble() ?: return@withLock
             val pcm16k = Codec.resample(p, 16000)
@@ -197,10 +206,10 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             }
             AppState.log("Clip speaker didn't answer, playing on the phone instead")
         }
-        playOnPhone(p)
+        playOnPhone(p, since)
     }
 
-    private suspend fun playOnPhone(p: Pcm) = withContext(Dispatchers.IO) {
+    private suspend fun playOnPhone(p: Pcm, since: Int) = withContext(Dispatchers.IO) {
         // Same kind of sound as navigation directions: goes to your earbuds when connected,
         // and turns music down while it talks.
         val attrs = AudioAttributes.Builder()
@@ -233,7 +242,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             t.play()
             t.write(lead, 0, lead.size)
             var off = 0
-            while (off < p.samples.size && !stopRequested && isActive) {
+            while (off < p.samples.size && stops.get() == since && isActive) {
                 val n = minOf(4096, p.samples.size - off)
                 val w = t.write(p.samples, off, n)
                 if (w <= 0) break
@@ -241,7 +250,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             }
             val total = lead.size + off
             var waited = 0
-            while (!stopRequested && t.playbackHeadPosition < total && waited < 60000) { delay(20); waited += 20 }
+            while (stops.get() == since && t.playbackHeadPosition < total && waited < 60000) { delay(20); waited += 20 }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -255,7 +264,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     fun stop() {
-        stopRequested = true
+        stops.incrementAndGet()
         // (the track may be released by the playing thread at the same moment: that is harmless here)
         track?.let { runCatching { it.pause(); it.flush() } }
     }
@@ -280,6 +289,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         if (wasThis) return
         nowPlaying.value = id
         preparing.value = true
+        val since = stops.get()
         buttonJob = scope.launch {
             try {
                 val parts = ArrayList<Pcm>()
@@ -290,7 +300,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
                 }
                 preparing.value = false
                 if (parts.isEmpty()) { AppState.log("No voice available"); return@launch }
-                play(Codec.concat(parts))
+                play(Codec.concat(parts), since)
             } finally {
                 if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }
             }
@@ -308,12 +318,13 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         stop()
         nowPlaying.value = id
         preparing.value = true
+        val since = stops.get()
         buttonJob = scope.launch {
             try {
                 val p = synthAndroid(Say(text, false))
                 preparing.value = false
                 if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"$text\""); return@launch }
-                play(p)
+                play(p, since)
             } finally {
                 if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }
             }
