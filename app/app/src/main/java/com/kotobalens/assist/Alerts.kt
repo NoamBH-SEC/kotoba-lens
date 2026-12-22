@@ -25,8 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
@@ -124,17 +127,19 @@ class AlertReceiver : BroadcastReceiver() {
             DUE -> AlertService.ring(app)
             DONE -> AlertService.finish(app, snooze = false)
             SNOOZE -> AlertService.finish(app, snooze = true)
-            CANCEL -> { Reminders.remove(app, setOf(intent.getLongExtra("id", 0))); AppState.log("Timer cancelled from its notification") }
+            CANCEL -> safely { Reminders.remove(app, setOf(intent.getLongExtra("id", 0))); AppState.log("Timer cancelled from its notification") }
             CLEAR -> Alerts.clear(app, intent.getIntExtra("note", 0))
             Intent.ACTION_BOOT_COMPLETED -> {
                 // Anything that should have gone off while the phone was off is shown, not lost
-                Reminders.rescheduleAll(app)
-                for (r in Reminders.takeDue(app)) Alerts.leave(app, r, "Missed while the phone was off")
+                safely { for (r in Reminders.takeDue(app)) Alerts.leave(app, r, "Missed while the phone was off") }
+                safely { Reminders.rescheduleAll(app) }
             }
             Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
-            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> Reminders.rescheduleAll(app)
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> safely { Reminders.rescheduleAll(app) }
         }
     }
+
+    private fun safely(block: () -> Unit) { runCatching(block).onFailure { AppState.log("Reminders: $it") } }
 }
 
 /**
@@ -145,18 +150,24 @@ class AlertReceiver : BroadcastReceiver() {
 class AlertService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    @Volatile private var last = 0
     private var own: Speech? = null
     private var wake: PowerManager.WakeLock? = null
 
     companion object {
         @Volatile private var instance: AlertService? = null
+        private var hold: PowerManager.WakeLock? = null
 
         fun ring(ctx: Context) {
+            // Android keeps the phone awake only until the receiver returns: hold it until the service is up
+            val h = hold ?: ctx.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:due")
+                .apply { setReferenceCounted(false) }.also { hold = it }
+            h.acquire(10_000)
             try { ctx.startForegroundService(Intent(ctx, AlertService::class.java)) }
             catch (e: Exception) {
                 // Android didn't allow it: the notification still comes, with its sound
                 AppState.log("Reminder: couldn't start speaking (${e.javaClass.simpleName}); shown as a notification")
-                for (r in Reminders.takeDue(ctx)) Alerts.leave(ctx, r, if (r.timer) "Time's up" else "Reminder")
+                for (r in Reminders.due(ctx)) Alerts.leave(ctx, r, if (r.timer) "Time's up" else "Reminder")
             }
         }
 
@@ -176,8 +187,9 @@ class AlertService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         instance = this
-        val due = Reminders.takeDue(this)
-        Alerts.ringing.value = Alerts.ringing.value + due
+        last = startId
+        val due = Reminders.due(this)
+        Alerts.ringing.update { it + due }
         val now = Alerts.ringing.value
         val n = Alerts.ringingNotification(this, now)
         if (Build.VERSION.SDK_INT >= 34) startForeground(Alerts.RINGING_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
@@ -194,14 +206,16 @@ class AlertService : Service() {
 
     private suspend fun say() {
         delay(1200)                                             // after the notification's own sound
-        val speech = NarratorService.instance?.speech ?: own ?: Speech(applicationContext, Gemini(applicationContext)) { null }.also { own = it }
         for (gap in listOf(20_000L, 30_000L, 40_000L, 0L)) {
+            // (looked up each time: the clip may connect or disconnect in between)
+            val speech = NarratorService.instance?.speech ?: own ?: Speech(applicationContext, Gemini(applicationContext)) { null }.also { own = it }
             var waited = 0
             while (AppState.talking() && waited < 15_000) { delay(500); waited += 500 }      // you're talking: let you finish
             val list = Alerts.ringing.value
             if (list.isEmpty()) return
             val text = list.joinToString(" ") { Spoken.due(it, System.currentTimeMillis(), ZoneId.systemDefault()) }
             val heard = runCatching { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            currentCoroutineContext().ensureActive()            // answered while it was speaking: nothing more to show
             if (!heard) {
                 AppState.log("Reminder couldn't be spoken (a call, or the volume is off): sounding the notification again")
                 getSystemService(NotificationManager::class.java).notify(Alerts.RINGING_ID, Alerts.ringingNotification(this, list))
@@ -223,8 +237,8 @@ class AlertService : Service() {
 
     private fun quit() {
         job?.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Not if another one has just come due and is on its way in: stopping then would crash the app
+        if (stopSelfResult(last)) stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     override fun onDestroy() {

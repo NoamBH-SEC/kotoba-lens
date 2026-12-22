@@ -160,7 +160,8 @@ class NarratorService : Service(), BleClient.Listener {
             kotlinx.coroutines.flow.combine(AppState.conn, AppState.paused, AppState.capturing, AppState.battery,
                 AppState.clipResting) { c, _, _, _, _ -> c }.collectLatest { c -> post(statusText(c)) }
         }
-        com.kotobalens.assist.Reminders.rescheduleAll(this)      // (also after a force stop, which clears alarms)
+        // (also after a force stop, which clears alarms)
+        scope.launch(Dispatchers.IO) { runCatching { com.kotobalens.assist.Reminders.rescheduleAll(this@NarratorService) }.onFailure { AppState.log("Reminders: couldn't set the alarm again: $it") } }
         // "Add it? Say yes or no" with no answer: say that nothing was added
         scope.launch {
             AppState.pending.collectLatest { p ->
@@ -194,6 +195,7 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onDestroy() {
         instance = null
         stopping = true
+        if (::pipeline.isInitialized) pipeline.assistant.closing()
         // Stop the notification updates first: ble.stop() below reports "off", and an update posted
         // after the service has gone would leave a stuck notification that can't be swiped away.
         notifyJob?.cancel()
@@ -489,12 +491,12 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_TALK_START -> {
                 speech.stop()
                 AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
-                AppState.talkStepTo(if (arg == 2) "wake" else "recording")
+                if (arg == 2 || AppState.talkStep.value != "answer") AppState.talkStepTo(if (arg == 2) "wake" else "recording")
                 talkWatch?.cancel()
                 talkWatch = scope.launch {
                     delay(16_000)
                     if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording" ||
-                        AppState.talkStep.value == "understanding")
+                        AppState.talkStep.value == "answer" || AppState.talkStep.value == "understanding")
                         AppState.talkStepTo("The clip didn't send a recording. Try again.")
                 }
             }

@@ -302,12 +302,25 @@ object TimeWords {
     private val REMIND = Regex("\\b(?:remind me|set (?:a|me a|another) reminder|(?:add|create|make) a reminder|reminder)\\b(?: (?:to|that|about|for|of)\\b)?")
 
     /**
+     * The AI's date for an event, checked against the weekday that was said: "on Thursday" must be a Thursday. If it
+     * isn't, the day comes from [own] (worked out here) and the time of day stays.
+     */
+    fun rightDay(said: String, ai: LocalDateTime, own: LocalDateTime?): LocalDateTime {
+        val named = java.time.DayOfWeek.entries.filter { Regex("\\b" + it.name.lowercase(Locale.US) + "s?\\b").containsMatchIn(said.lowercase(Locale.US)) }
+        if (named.size != 1 || ai.dayOfWeek == named[0] || own?.dayOfWeek != named[0]) return ai
+        return own.toLocalDate().atTime(ai.toLocalTime())
+    }
+
+    /**
      * A timer or reminder said in plain English, or null if it isn't clearly exactly one of them. Used for typed
      * requests (no AI or internet needed) and to check the AI's arithmetic for spoken ones.
      */
     fun request(said: String, now: LocalDateTime): Request? {
         val text = normal(said)
-        if (Regex("\\b(cancel|delete|remove|stop|clear|what|which|how (much|long)|when|where|do i have|don't|dont|list|show)\\b").containsMatchIn(text)) return null
+        if (Regex("\\b(cancel|delete|remove|stop|clear|what|which|how (much|long)|when|where|do i have|don't|dont|list|show|why|who|said|say|says|mean|means|translate|" +
+            "change|extend|restart|reset|update|move|longer|shorter|instead|add \\d+|to the timer|undo)\\b").containsMatchIn(text)) return null
+        // A question about one ("did I set a timer…", "is there a timer…") isn't a request for one
+        if (Regex("^((hey|ok|okay|so|and|please) )*(did|do|does|is|are|was|were|has|have|had|am|should|if)\\b").containsMatchIn(text)) return null
         if (TIMER.containsMatchIn(text) && !REMIND.containsMatchIn(text)) {
             val all = DURATION.findAll(text).toList()
             if (all.size != 1 || Regex("\\d+ and \\d+ $UNIT").containsMatchIn(text) || CLOCK_RE.containsMatchIn(text)) return null
@@ -315,7 +328,7 @@ object TimeWords {
             val whole = Regex("\\d+ and a half $UNIT").find(text)?.value ?: m.value
             val secs = seconds(whole) ?: return null
             var label = text.replace(whole, " ")
-            label = label.replace(Regex("\\b(please|can you|could you|set|start|make|create|add|me|a|an|the|new|another|hey|ok|and|timer|count ?down|of|in|now)\\b"), " ")
+            label = label.replace(Regex("\\b(please|can you|could you|can i|could i|i need|i want|for me|set|start|make|create|add|me|a|an|the|new|another|hey|ok|and|timer|count ?down|of|in|now)\\b"), " ")
                 .replace(Regex("\\b(called|named|to|with|label)\\b"), " for ").replace(Regex("\\s+"), " ").trim()
             label = label.replace(Regex("^(for( |$))+"), "").replace(Regex("(( |^)for)+$"), "").trim()
             return if (secs in 1..86_400) Request.Timer(secs, label) else null
@@ -330,6 +343,9 @@ object TimeWords {
         while (lead.containsMatchIn(what)) what = what.replace(lead, "").trim()
         what = what.replace(Regex("(( |^)(please|at|on|by|starting|to|and))+$"), "").trim()
         if (what.isEmpty()) return null
+        // Words about time that weren't understood ("at 6 the day after Christmas"): not certain, so it isn't guessed
+        if (Regex("\\b(before|after|until|till|next|last|days?|weeks?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|noon|midnight|" +
+            "today|tomorrow|tonight|yesterday|christmas|easter|every|each|except|then|twice|times)\\b").containsMatchIn(what)) return null
         // The words as they were typed (capitals kept) when they appear in one piece
         val kept = said.replace('’', '\'').let { o -> o.lowercase(Locale.US).indexOf(what).let { i -> if (i < 0) what else o.substring(i, i + what.length) } }
         return Request.Reminder(f.at.withNano(0).let { if (f.seconds == null) it.withSecond(0) else it }, kept, f.repeat, clock = f.seconds == null)

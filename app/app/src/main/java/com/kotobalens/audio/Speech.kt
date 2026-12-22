@@ -75,7 +75,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         t.language = if (s.english) Locale.US else Locale.JAPAN
         t.setSpeechRate(settings.androidRate)
         t.setPitch(1.0f)
-        val file = File(ctx.cacheDir, "tts.wav")
+        val file = File(ctx.cacheDir, "tts-${System.identityHashCode(this)}.wav")    // (its own: a reminder may be speaking too)
         file.delete()
         val done = CompletableDeferred<Boolean>()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -86,8 +86,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             override fun onError(utteranceId: String?, errorCode: Int) { done.complete(false) }
         })
         if (t.synthesizeToFile(s.text, Bundle(), file, "u" + System.nanoTime()) != TextToSpeech.SUCCESS) return null
-        if (withTimeoutOrNull(20000) { done.await() } != true) return null
-        Codec.fromWav(file.readBytes())
+        if (withTimeoutOrNull(20000) { done.await() } != true) { ttsOk = false; return null }      // (started afresh next time)
+        try { Codec.fromWav(file.readBytes()) } finally { file.delete() }
     }
 
     /**
@@ -334,8 +334,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         }
     }
 
-    /** True if the volume this speech plays at is turned all the way down. */
-    fun volumeOff(): Boolean = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+    /** True if the volume this speech plays at is turned all the way down (the clip's speaker has its own). */
+    fun volumeOff(): Boolean = !useClipSpeaker() && am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     /** Saves speech to a WAV file (for Anki cards). */
     /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
@@ -349,5 +349,6 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         stop()
         tts?.shutdown()
         tts = null
+        ttsOk = false
     }
 }

@@ -232,6 +232,8 @@ object Prompts {
             "An hour without AM or PM is the next time the clock shows it.\n" +
             "- \"reminder_list\": which timers or reminders are set, or how long is left.\n" +
             "- \"reminder_cancel\": cancel or stop a timer or reminder. \"target\": the words that say which one, or \"all\".\n" +
+            "- \"reminder_change\": change one that's already set. \"target\": the words that say which one. For a new time or length, \"items\" " +
+            "with one item as above; for \"5 more minutes\", \"add_seconds\": 300 (negative for less).\n" +
             "- \"undo\": take back the last thing you added or saved.\n" +
             "- \"event\": put something in their calendar (an appointment, a meeting, \"add to my calendar\"). \"event\": {\"title\", " +
             "\"start\" and \"end\" as YYYY-MM-DDTHH:MM (end: an hour later if not said), \"all_day\": boolean, \"place\"}.\n" +
@@ -264,7 +266,7 @@ object Prompts {
             "- Keep it short" + (if (typed == null) ": it's heard through earbuds while walking around" else "") + ".\n" +
             "\nReply only with JSON: {\"intent\": one of the names above" + (if (typed == null) ", \"heard\": string" else "") +
             ", \"say\": string" + (if (japanese) ", \"say_ja\": string, \"reading\": string" else "") +
-            "} and, only for the intents that have them, \"items\", \"target\", \"event\", \"from\", \"to\", \"terms\", \"item\", " +
+            "} and, only for the intents that have them, \"items\", \"target\", \"add_seconds\", \"event\", \"from\", \"to\", \"terms\", \"item\", " +
             "\"place\" and \"remember\"."
         return sys to (nowText() + "\n" + recentTalk(recent) + recentAnswers(recent.takeLast(5)) + "\n" +
             (if (typed == null) "Here is what they said." else "They typed: $typed"))
@@ -345,6 +347,8 @@ object Prompts {
             "\"$quizQuestion\" (correct answer: $quizAnswer). Say if they were right (accept any natural correct " +
             "answer), and give the answer in \"say_ja\".\n")
         jobs.append("- \"translate\": they want something translated. Translate it.\n")
+        jobs.append("- \"assistant\": anything about timers, alarms, reminders, their calendar, where something is, or what they saw before. " +
+            "Leave everything else empty: another part of the app does it and tells them.\n")
         jobs.append(COMMANDS)
 
         val mem = if (memories.isNotEmpty())
@@ -380,6 +384,7 @@ object Prompts {
             "- If what they said had a mistake or sounded unnatural, give a short, kind correction in English in " +
             "\"correction\" and the natural way to say it in \"better\". Otherwise leave both empty.\n" +
             "- If they speak English, answer in Japanese anyway, and put how to say their sentence in \"better\".\n" +
+            "- You can't set timers or reminders or use their calendar. If they ask, tell them to say it after \"Hi ESP\".\n" +
             "- If they say goodbye or ask to stop, reply with a short goodbye and set \"end\" to true.\n" +
             (if (opening) "- They haven't said anything yet: open the conversation with one easy question about " +
                 (if (hasPhoto) "what they're looking at or doing." else "their day.") + "\n" else "") +

@@ -91,6 +91,13 @@ object ReminderList {
     fun snoozed(r: Reminder, id: Long, now: Long, minutes: Int) =
         Reminder(id, r.timer, r.text, now + minutes * 60_000L, seconds = if (r.timer) minutes * 60L else 0)
 
+    /** The same one, [seconds] later (or earlier). Null if it would already be over. */
+    fun shifted(r: Reminder, seconds: Long, now: Long, zone: ZoneId): Reminder? {
+        val due = r.due + seconds * 1000
+        if (due <= now || r.repeat.isNotEmpty()) return null
+        return r.copy(due = due, at = if (r.at.isEmpty()) "" else local(due, zone).toString(), seconds = if (r.timer) (r.seconds + seconds).coerceAtLeast(1) else 0)
+    }
+
     /**
      * The ones you mean by "the pasta timer", "my 6 o'clock reminder" or "the 10 minute timer". Empty: nothing like
      * it. More than one: it's unclear, so nothing should be cancelled yet.

@@ -47,6 +47,10 @@ object Reminders {
         list.value = new
     }
 
+    private var lastId = 0L
+    /** The time, but never the same twice (two can be added in the same millisecond). */
+    private fun newId(): Long = synchronized(lock) { maxOf(System.currentTimeMillis(), lastId + 1).also { lastId = it } }
+
     class Added(val saved: List<Reminder>, val exact: Boolean)
 
     /**
@@ -55,15 +59,20 @@ object Reminders {
      */
     fun add(ctx: Context, requests: List<TimeWords.Request>): Added {
         val now = System.currentTimeMillis()
-        val made = requests.mapIndexed { i, r -> ReminderList.make(r, now + i, now, zone()) }
+        val made = requests.map { r -> ReminderList.make(r, newId(), now, zone()) }
         return restore(ctx, made)
     }
 
-    /** Puts back ones that were cancelled (Undo), or adds a snoozed one. */
+    /** Puts back ones that were cancelled (Undo), adds a snoozed one, or saves a changed one in place of itself. */
     fun restore(ctx: Context, made: List<Reminder>): Added {
         val ids = made.map { it.id }.toSet()
-        change(ctx) { l -> l.filter { it.id !in ids } + made }
-        val exact = schedule(ctx)
+        var before = emptyList<Reminder>()
+        change(ctx) { l -> before = l; l.filter { it.id !in ids } + made }
+        val exact = try { schedule(ctx) } catch (e: Exception) {
+            // No alarm would ever come, so it isn't kept either: "nothing was added" has to be true
+            runCatching { change(ctx) { l -> l.filter { it.id !in ids } + before.filter { it.id in ids } } }
+            throw IllegalStateException("Android didn't let me set the alarm", e)
+        }
         val back = ReminderList.read(file(ctx).readText()).filter { it.id in ids }
         check(back.size == made.size) { "it couldn't be saved" }
         return Added(back.sortedBy { it.due }, exact)
@@ -82,9 +91,16 @@ object Reminders {
         return fired
     }
 
+    /** [takeDue], but one that's due is never lost, even if the phone's storage is full. */
+    fun due(ctx: Context): List<Reminder> = try { takeDue(ctx) } catch (e: Exception) {
+        AppState.log("Reminders: $e")
+        val now = System.currentTimeMillis()
+        list.value.filter { it.active && it.due <= now }
+    }
+
     fun snooze(ctx: Context, r: Reminder, minutes: Int = 10): Added {
         val now = System.currentTimeMillis()
-        return restore(ctx, listOf(ReminderList.snoozed(r, now, now, minutes)))
+        return restore(ctx, listOf(ReminderList.snoozed(r, newId(), now, minutes)))
     }
 
     /** A new time zone, a changed clock, a restart or an update: work the times out again and set the alarm. */
@@ -108,7 +124,8 @@ object Reminders {
         val am = app.getSystemService(AlarmManager::class.java)
         val pi = alarmIntent(app)
         val next = ReminderList.next(list.value)
-        Alerts.countdown(app, list.value.filter { it.active && it.timer }.minByOrNull { it.due })
+        // (the countdown is only for show: if Android refuses it, the alarm is still set)
+        runCatching { Alerts.countdown(app, list.value.filter { it.active && it.timer }.minByOrNull { it.due }) }
         if (next == null) { am.cancel(pi); return true }
         val at = maxOf(next.due, System.currentTimeMillis() + 100)
         if (exactAllowed(app)) try {

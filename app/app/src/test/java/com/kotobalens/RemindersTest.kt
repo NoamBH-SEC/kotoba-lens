@@ -61,6 +61,15 @@ class RemindersTest {
         eq(m("cancel the 7 o'clock reminder").size,0)
     }
 
+    @Test fun changesTheTime() {
+        val more = ReminderList.shifted(t, 300, ms, z)!!
+        eq(more.seconds, 900L); eq(more.due, t.due + 300_000); eq(more.id, t.id)
+        eq(Spoken.added(more, now, z), "15 minute timer set. It ends at 2:20 PM.")
+        eq(ReminderList.shifted(t, -900, ms, z), null)                    // it would already be over
+        eq(ReminderList.shifted(r, 3600, ms, z)!!.at, "2026-12-22T19:00")
+        eq(ReminderList.shifted(dly, 3600, ms, z), null)                  // a repeating one gets a new time instead
+    }
+
     @Test fun savesAndReadsBack() = eq(ReminderList.read(ReminderList.write(listOf(t, p, r, dly))), listOf(t, p, r, dly))
 
     @Test fun saysWhatHappened() {

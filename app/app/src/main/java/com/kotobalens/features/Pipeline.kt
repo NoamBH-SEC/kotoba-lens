@@ -215,7 +215,7 @@ class Pipeline(
     private suspend fun describe(jpeg: ByteArray, pressed: Boolean, silent: Boolean = false,
                                  time: Long = System.currentTimeMillis(), full: ByteArray = jpeg, kept: String = "") {
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
-        val recent = store.recent(5)
+        val recent = store.recentForAi(5)
         if (assistantMode) { describeAssistant(jpeg, pressed, silent, time, full, kept, recent); return }
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt(weakPicks = 3) else null
         val (sys, user) = Prompts.narrate(s, recent, pressed, vocab)
@@ -285,7 +285,7 @@ class Pipeline(
     private suspend fun quizFromPhoto(jpeg: ByteArray, pressed: Boolean, full: ByteArray = jpeg, kept: String = "") {
         if (quizQuestion.isNotEmpty() && !pressed) return       // still waiting for an answer
         status("Making a quiz question…")
-        val (sys, user) = Prompts.quiz(s, store.recent(5))
+        val (sys, user) = Prompts.quiz(s, store.recentForAi(5))
         val r = gemini.generate(sys, listOf(Part.Image(jpeg), Part.Text(user)))
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log(r.error); return }
@@ -332,7 +332,12 @@ class Pipeline(
     suspend fun onVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean = false) {
         if (data.size < rate / 4) { AppState.log("Recording too short"); return }
         busy.withLock {
-            try { handleVoice(data, rate, codec, wake) } finally {
+            try { handleVoice(data, rate, codec, wake) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                AppState.log("Voice failed: $e")
+                speech.speak(listOf(Say("That didn't work. Nothing was added or changed.", true)), online = false)
+            } finally {
                 status("")
                 // Every way out sets the next step; if something failed unexpectedly, don't show "Understanding…" forever
                 if (AppState.talkStep.value == "understanding") AppState.talkStepTo("Something went wrong. Try again.")
@@ -371,7 +376,7 @@ class Pipeline(
         val learner = practice == "pronunciation" || (!wake && !waiting && !assistantMode && s.extras && quizQuestion.isNotEmpty())
         if (!learner) { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = !assistantMode); return }
         if (practice == "pronunciation") AppState.practiceAt = System.currentTimeMillis()
-        val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
+        val (sys, user) = Prompts.voice(s, store.recentForAi(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
             pronounce = if (practice == "pronunciation") pronounceTarget else null)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
@@ -388,6 +393,9 @@ class Pipeline(
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
+        // Not for practice after all (a timer, the calendar, where something is): the assistant takes it, and says what it did
+        if (assistant.setIfClear(heard)) return
+        if (intent == "assistant") { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = true); return }
         if (command(intent, heard)) return
 
         if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly(); return }
@@ -496,6 +504,7 @@ class Pipeline(
             return
         }
         val heard = typed.ifBlank { o.optString("heard") }
+        if (input != null && assistant.setIfClear(heard)) return
         val reply = o.optString("reply")
         val lines = ArrayList(history)
         if (heard.isNotBlank()) lines.add("You" to heard)
@@ -549,7 +558,7 @@ class Pipeline(
 
     /** Writes the diary entry for a day and saves it. Returns the JSON {ja, reading, en} or an error. */
     suspend fun writeJournal(day: String): Pair<JSONObject?, String> {
-        val entries = store.entries(day).filter { it.ja.isNotBlank() || it.en.isNotBlank() }
+        val entries = store.entries(day).filter { it.kind != Entry.CALENDAR && (it.ja.isNotBlank() || it.en.isNotBlank()) }
         if (entries.isEmpty()) return null to "Nothing was recorded on $day."
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
         val (sys, user) = Prompts.journal(s, entries.takeLast(150), vocab)
@@ -577,7 +586,7 @@ class Pipeline(
 
     /** Summary of a day for the Memories screen. */
     suspend fun summarise(day: String): String {
-        val entries = store.entries(day)
+        val entries = store.entries(day).filter { it.kind != Entry.CALENDAR }
         if (entries.isEmpty()) return "Nothing recorded on $day."
         val dayMems = store.memories().filter {
             java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() == day

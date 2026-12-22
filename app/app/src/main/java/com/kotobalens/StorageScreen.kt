@@ -71,7 +71,7 @@ import java.util.Locale
 /** Kinds of history line, so photos, talk and sentences can be deleted separately. */
 object HistoryKinds {
     /** What you said to the clip and its answers, and conversation practice. */
-    val TALK = setOf("voice", "conversation")
+    val TALK = setOf("voice", "conversation", Entry.CALENDAR)
     /** The sentences it made about what you saw, with their word breakdowns. */
     val SENTENCES = setOf("narrate", "assistant", "sign", "quiz", "recap", "away")
 }

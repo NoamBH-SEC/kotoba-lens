@@ -57,7 +57,9 @@ class Assistant(
         val asked = System.currentTimeMillis()
         /** You've been told that nothing was added, so running out of time needs no second message. */
         @Volatile var told = false
-        class AddEvent(question: String, val event: Spoken.Event) : Pending(question)
+        /** [plain]: the question without what's already in the calendar (that is never sent to the AI). */
+        class AddEvent(question: String, val event: Spoken.Event, val plain: String = question) : Pending(question)
+        val forAi get() = if (this is AddEvent) plain else question
         class ReminderTime(question: String, val text: String) : Pending(question)
     }
 
@@ -66,19 +68,39 @@ class Assistant(
         private const val UNDO_MS = 10 * 60_000L
         private const val NOT_FOUND = "I didn't find that in your history"
         private const val NOT_SEEN = "I haven't seen or been told about"
+        /** An answer that claims something was done. Only the phone does things, so that would be untrue. */
+        private val CLAIM = Regex("\\b(i've|i have|i'll|i will|i just) (now |just |also )?(set|add(ed)?|sav(e|ed)|schedul(e|ed)|creat(e|ed)|cancel(l?ed)?|delet(e|ed)|remind|remember(ed)?|put)\\b", RegexOption.IGNORE_CASE)
+        fun claims(say: String) = CLAIM.containsMatchIn(say.replace('\u2019', '\''))
     }
 
     private class Undo(val done: String, val act: () -> Unit) { val at = System.currentTimeMillis() }
     @Volatile private var undo: Undo? = null
 
-    /** One thing you said ([audio]) or typed ([typed]). Returns the answer, for the screen. */
-    suspend fun turn(audio: Part.Audio?, photo: ByteArray?, typed: String?, japanese: Boolean): String {
+    /** One thing you said ([audio]) or typed ([typed]). Returns the answer, for the screen. Whatever fails, you're told. */
+    suspend fun turn(audio: Part.Audio?, photo: ByteArray?, typed: String?, japanese: Boolean): String =
+        try { understand(audio, photo, typed, japanese) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            AppState.log("Assistant failed: $e")
+            confirm(typed ?: "", "That didn't work: ${e.message ?: "something went wrong"}. Nothing was added or changed.", ok = false)
+        }
+
+    /** Practice or a quiz is open and you clearly asked for a timer or reminder instead: it's set. False if you didn't. */
+    suspend fun setIfClear(heard: String): Boolean {
+        val r = TimeWords.request(heard, LocalDateTime.now()) ?: return false
+        try { addReminders(listOf(r), heard) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { confirm(heard, "It couldn't be saved: ${e.message}. Nothing was added.", ok = false) }
+        return true
+    }
+
+    private suspend fun understand(audio: Part.Audio?, photo: ByteArray?, typed: String?, japanese: Boolean): String {
         val now = LocalDateTime.now()
         // Typed, and clearly one timer or reminder: no AI or internet needed
         if (typed != null && AppState.pending.value == null) TimeWords.request(typed, now)?.let { return addReminders(listOf(it), typed) }
-        val recent = store.recent(40)
+        val recent = store.recentForAi(40)
         val (sys, user) = Prompts.assistantVoice(s, recent, store.memories(), photo != null, japanese,
-            typed = typed, pending = AppState.pending.value?.question ?: "", ringing = Alerts.ringing.value.isNotEmpty())
+            typed = typed, pending = AppState.pending.value?.forAi ?: "", ringing = Alerts.ringing.value.isNotEmpty())
         val parts = listOfNotNull(audio, photo?.let { Part.Image(it) }, Part.Text(user))
         val r = gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.3)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
@@ -101,7 +123,7 @@ class Assistant(
                 intent == "yes" -> return answerEvent(true, heard)
                 intent == "no" -> return answerEvent(false, heard)
                 heard.isBlank() -> { p.told = true
-                    return confirm("", "I didn't hear a yes, so it isn't in your calendar. Say Hi ESP, yes, or tap Add.", ok = false) }
+                    return confirm("", "I didn't hear a yes, so it isn't in your calendar. To add it, say Hi ESP, yes, or tap Add it.", ok = false) }
                 intent == "event" -> AppState.pending.value = null        // corrected: asked again below
             }
             is Pending.ReminderTime -> {
@@ -124,10 +146,11 @@ class Assistant(
                 else { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat() }
                 return ""
             }
-            "done", "snooze" -> AlertService.finish(ctx, snooze = intent == "snooze").let { if (it.isNotEmpty()) return confirm(heard, it) }
+            "done", "snooze" -> return confirm(heard, AlertService.finish(ctx, snooze = intent == "snooze").ifEmpty { "Nothing is going off right now." })
             "reminder" -> return reminders(heard, o.optJSONArray("items"), now)
             "reminder_list" -> return tell(heard, Spoken.list(loaded(), System.currentTimeMillis(), zone), model = model, aloud = !typed)
             "reminder_cancel" -> return cancel(heard, o.optString("target"))
+            "reminder_change" -> return change(heard, o, now)
             "undo" -> return undoLast(heard)
             "remember" -> return remember(heard, o.optString("remember").trim())
             "put" -> return put(heard, o.optString("item").trim(), o.optString("place").trim())
@@ -136,20 +159,23 @@ class Assistant(
             "event" -> return askEvent(heard, o.optJSONObject("event"), now, typed)
         }
         // ---- A question: the AI's own answer
+        // (clearly a timer or reminder, but taken for a question: set it)
+        if (setIfClear(heard)) return ""
         val ja = if (japanese) o.optString("say_ja").trim() else ""
         val reading = if (ja.isEmpty()) "" else o.optString("reading").trim()
         val say = o.optString("say").trim()
         if (say.isEmpty() && ja.isEmpty()) return confirm(heard, "I don't have an answer for that.", ok = false)
+        if (claims(say)) return confirm(heard, "I didn't catch what to do, so nothing was added or changed. Say it another way, like: set a timer for 10 minutes.", ok = false)
         return tell(heard, say, ja, reading, model, aloud = !typed)
     }
 
     // ================================================================== saying things
     /** An answer: shown, kept in History, and said (unless you typed). */
     private suspend fun tell(heard: String, say: String, ja: String = "", reading: String = "", model: String = "", aloud: Boolean = true,
-                             photo: String = ""): String {
+                             photo: String = "", kind: String = "voice"): String {
         val sub = if (say.isNotEmpty() && ja.isNotEmpty()) ja + (if (reading.isNotEmpty() && reading != ja) "  ($reading)" else "") else ""
         AppState.talkAdd(heard, say.ifEmpty { ja }, sub, photo)
-        val e = Entry(System.currentTimeMillis(), "voice", ja, reading, say, "", heard, model, photo)
+        val e = Entry(System.currentTimeMillis(), kind, ja, reading, say, "", heard, model, photo)
         store.add(e)
         AppState.last.value = e
         if (aloud) {
@@ -180,7 +206,7 @@ class Assistant(
     private suspend fun failed(noConnection: Boolean, error: String, typed: String?): String {
         AppState.log(if (noConnection) "Assistant: no internet" else "Assistant: $error")
         val text = if (noConnection) "There's no internet, so I couldn't do that. Nothing was added."
-            else "Gemini didn't answer, so nothing was added. Try again in a moment."
+            else "Gemini didn't answer. Nothing was added. Try again in a moment."
         return confirm(typed ?: "", text, ok = false)
     }
 
@@ -245,14 +271,50 @@ class Assistant(
         if (hit.isEmpty()) return confirm(heard, "I didn't find that one, so nothing was cancelled. " + Spoken.list(all, now, zone), ok = false)
         if (hit.size > 1 && !everything) return confirm(heard, "Which one? " + Spoken.list(hit, now, zone) + " Nothing was cancelled.", ok = false)
         Reminders.remove(ctx, hit.map { it.id }.toSet())
-        undo = Undo("it's set again") { Reminders.restore(ctx, hit.filter { it.due > System.currentTimeMillis() || it.repeat.isNotEmpty() }) }
+        undo = Undo("it's set again") {
+            val back = hit.filter { it.due > System.currentTimeMillis() || it.repeat.isNotEmpty() }
+            check(back.isNotEmpty()) { "its time has already passed" }
+            Reminders.restore(ctx, back)
+        }
         return confirm(heard, Spoken.cancelled(hit, now, zone))
+    }
+
+    /** "Add 5 minutes to the timer", "make the call Dana reminder 7 o'clock". */
+    private suspend fun change(heard: String, o: JSONObject, now: LocalDateTime): String {
+        val ms = System.currentTimeMillis()
+        val target = o.optString("target").trim()
+        val all = loaded()
+        val hit = ReminderList.matching(all, target.ifEmpty { heard }, target, ms, zone)
+        if (hit.isEmpty()) return confirm(heard, "I didn't find that one, so nothing was changed. " + Spoken.list(all, ms, zone), ok = false)
+        if (hit.size > 1) return confirm(heard, "Which one? " + Spoken.list(hit, ms, zone) + " Nothing was changed.", ok = false)
+        val old = hit[0]
+        val more = o.optLong("add_seconds")
+        val to = o.optJSONArray("items")?.optJSONObject(0)
+        val at = time(to?.optString("at") ?: "")
+        val repeat = to?.optString("repeat")?.takeIf { it in ReminderList.REPEATS } ?: old.repeat
+        val new = when {
+            more != 0L -> ReminderList.shifted(old, more, ms, zone)
+            old.timer && (to?.optLong("seconds") ?: 0) in 1..86_400 -> ReminderList.make(TimeWords.Request.Timer(to!!.optLong("seconds"), old.text), old.id, ms, zone)
+            !old.timer && at != null -> (if (at.isAfter(now)) at else if (repeat.isNotEmpty()) TimeWords.nextAfter(at, repeat, now) else null)
+                ?.let { ReminderList.make(TimeWords.Request.Reminder(it, old.text, repeat), old.id, ms, zone) }
+            !old.timer && (to?.optLong("seconds") ?: 0) > 0 -> ReminderList.make(TimeWords.Request.Reminder(now.plusSeconds(to!!.optLong("seconds")).withNano(0),
+                old.text, clock = false), old.id, ms, zone)
+            else -> null
+        } ?: return confirm(heard, "I couldn't work out the new time, so nothing was changed. It's still ${Spoken.describe(old, ms, zone)}.", ok = false)
+        val saved = Reminders.restore(ctx, listOf(new)).saved
+        undo = Undo("it's back to how it was") { check(old.due > System.currentTimeMillis()) { "its time has already passed" }; Reminders.restore(ctx, listOf(old)) }
+        return confirm(heard, "Changed. " + Spoken.addedAll(saved, LocalDateTime.now(), zone))
     }
 
     private suspend fun undoLast(heard: String): String {
         val u = undo
+        // A question still open is what "cancel that" means, unless something was done after it was asked
+        val p = AppState.pending.value
+        if (p != null && (u == null || u.at < p.asked)) {
+            AppState.pending.value = null
+            return confirm(heard, if (p is Pending.AddEvent) "OK, ${p.event.title} wasn't added." else "OK, no reminder was set.")
+        }
         undo = null
-        if (AppState.pending.value != null) { AppState.pending.value = null; return confirm(heard, "OK, nothing was added.") }
         if (u == null || System.currentTimeMillis() - u.at > UNDO_MS) return confirm(heard, "There's nothing recent to undo.", ok = false)
         u.act()
         return confirm(heard, "Undone: ${u.done}.")
@@ -310,9 +372,9 @@ class Assistant(
         val from = time(o.optString("from"))?.let { ReminderList.millis(it, zone) } ?: 0L
         val to = time(o.optString("to"))?.let { ReminderList.millis(it, zone) } ?: Long.MAX_VALUE
         // (earlier searches that found nothing are left out, so it doesn't quote itself)
-        var found = store.search(terms, from, to, 40).filterNot { it.en.startsWith(NOT_FOUND) || it.en.startsWith(NOT_SEEN) }
+        var found = store.search(terms, from, to, 40).filterNot { it.kind == Entry.CALENDAR || it.en.startsWith(NOT_FOUND) || it.en.startsWith(NOT_SEEN) }
         if (found.isEmpty() && (from > 0 || to != Long.MAX_VALUE))
-            found = Search.spread(store.entriesIn(from, to, com.kotobalens.HistoryKinds.TALK + com.kotobalens.HistoryKinds.SENTENCES), 60)
+            found = Search.spread(store.entriesIn(from, to, com.kotobalens.HistoryKinds.TALK + com.kotobalens.HistoryKinds.SENTENCES - Entry.CALENDAR), 60)
         if (found.isEmpty()) return tell(heard, (if (item.isNotEmpty()) NOT_SEEN + " " + item + ". " else "$NOT_FOUND. ") + "Next time, say \"remember where I put this\".", aloud = !typed)
         // The best few photos go along: a sign's words may be in the picture but not in the sentence
         val withPhoto = found.filter { it.photo.isNotEmpty() }.take(3)
@@ -348,7 +410,7 @@ class Assistant(
             }
             else -> Spoken.agenda(calendar.events(if (from.toLocalDate() == now.toLocalDate() && from < now) now else from, to), from, to, now)
         }
-        return tell(heard, say, aloud = !typed)
+        return tell(heard, say, aloud = !typed, kind = Entry.CALENDAR)
     }
 
     private suspend fun askEvent(heard: String, e: JSONObject?, now: LocalDateTime, typed: Boolean): String {
@@ -356,7 +418,8 @@ class Assistant(
         val title = e?.optString("title")?.trim() ?: ""
         val allDay = e?.optBoolean("all_day") == true
         val said = TimeWords.find(TimeWords.normal(heard), now)?.takeIf { it.seconds == null && !allDay }?.at
-        val start = said ?: time(e?.optString("start") ?: "") ?: runCatching { LocalDate.parse(e?.optString("start")?.take(10)).atStartOfDay() }.getOrNull()
+        val start = (time(e?.optString("start") ?: "") ?: runCatching { LocalDate.parse(e?.optString("start")?.take(10)).atStartOfDay() }.getOrNull())
+            ?.let { ai -> TimeWords.rightDay(heard, ai, said) } ?: said
         if (title.isEmpty() || start == null) return confirm(heard, "I didn't catch " + (if (title.isEmpty()) "what to add" else "the time") +
             ". Nothing was added. Say it again with the day and time.", ok = false)
         // The length as the AI understood it, on the start worked out here
@@ -369,14 +432,14 @@ class Assistant(
         if (if (allDay) ev.end <= now.toLocalDate().atStartOfDay() else ev.end <= now)
             return confirm(heard, "That's " + Spoken.eventTime(ev, now) + ", which has passed. Nothing was added. Say it again with the day.", ok = false)
         val clash = if (allDay) emptyList() else calendar.events(ev.start, ev.end).filter { !it.allDay && it.end > ev.start }
-        return ask(heard, Pending.AddEvent(Spoken.askToAdd(ev, clash, now), ev), speakIt = !typed)
+        return ask(heard, Pending.AddEvent(Spoken.askToAdd(ev, clash, now), ev, Spoken.askToAdd(ev, emptyList(), now)), speakIt = !typed)
     }
 
     /** Asks, out loud and with buttons in the app, and listens for the answer. */
     private suspend fun ask(heard: String, p: Pending, speakIt: Boolean = true): String {
         AppState.pending.value = p
         AppState.talkAdd(heard, p.question)
-        store.add(Entry(System.currentTimeMillis(), "voice", "", "", p.question, "", heard))
+        store.add(Entry(System.currentTimeMillis(), if (p.forAi == p.question) "voice" else Entry.CALENDAR, "", "", p.question, "", heard))
         if (!speakIt) return p.question
         AppState.busy.value = "Speaking…"
         val heardIt = runCatching { speech.speak(listOf(Say(p.question, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
@@ -387,8 +450,9 @@ class Assistant(
 
     /** Yes or no to adding the event, said or tapped. */
     suspend fun answerEvent(yes: Boolean, heard: String = ""): String {
-        val p = AppState.pending.value as? Pending.AddEvent ?: return confirm(heard, "There's nothing waiting to be added.", ok = false)
-        AppState.pending.value = null
+        val p = AppState.pending.value as? Pending.AddEvent
+        // (said and tapped at the same moment: only one of them adds it)
+        if (p == null || !AppState.pending.compareAndSet(p, null)) return confirm(heard, "There's nothing waiting to be added.", ok = false)
         if (!yes) return confirm(heard, "OK. It wasn't added.")
         return try {
             val e = calendar.add(p.event)
@@ -404,10 +468,17 @@ class Assistant(
     suspend fun expirePending() {
         val p = AppState.pending.value ?: return
         if (System.currentTimeMillis() - p.asked < PENDING_MS || AppState.talking()) return
-        AppState.pending.value = null
-        if (!p.told) confirm("", when (p) {
-            is Pending.AddEvent -> "No answer, so ${p.event.title} wasn't added to your calendar."
-            is Pending.ReminderTime -> "No answer, so no reminder was set."
-        }, ok = false)
+        if (AppState.pending.compareAndSet(p, null) && !p.told) confirm("", unanswered(p), ok = false)
+    }
+
+    /** The app is disconnecting with a question still open: shown, since the voice is going away too. */
+    fun closing() {
+        val p = AppState.pending.value ?: return
+        if (AppState.pending.compareAndSet(p, null) && !p.told) Alerts.confirmation(ctx, unanswered(p))
+    }
+
+    private fun unanswered(p: Pending) = when (p) {
+        is Pending.AddEvent -> "No answer, so ${p.event.title} wasn't added to your calendar."
+        is Pending.ReminderTime -> "No answer, so no reminder was set."
     }
 }

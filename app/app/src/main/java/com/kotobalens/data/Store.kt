@@ -11,7 +11,7 @@ import java.time.ZoneId
 /** One thing the app said (or heard). Saved one per line in history/<date>.jsonl. */
 data class Entry(
     val time: Long,
-    val kind: String,          // "narrate", "assistant", "sign", "quiz", "voice", "recap"
+    val kind: String,          // "narrate", "assistant", "sign", "quiz", "voice", "calendar", "recap"
     val ja: String,
     val reading: String,
     val en: String,
@@ -29,6 +29,8 @@ data class Entry(
         .also { if (seen.isNotEmpty()) it.put("seen", seen) }
 
     companion object {
+        /** Read out from your calendar: shown in History, but never sent to the AI. */
+        const val CALENDAR = "calendar"
         fun from(o: JSONObject) = Entry(
             o.optLong("time"), o.optString("kind"), o.optString("ja"), o.optString("reading"),
             o.optString("en"), o.optString("note"), o.optString("heard"), o.optString("model"),
@@ -168,6 +170,13 @@ class Store(ctx: Context) {
     fun recent(n: Int): List<Entry> = synchronized(lock) {
         TextFiles.tailLines(File(history, today() + ".jsonl"), n).mapNotNull { runCatching { Entry.from(JSONObject(it)) }.getOrNull() }
     }
+
+    /**
+     * [recent], as the AI may see it: what you asked about your calendar stays, what was read out from it doesn't.
+     * Your calendar is never sent to the AI.
+     */
+    fun recentForAi(n: Int): List<Entry> = recent(n).map {
+        if (it.kind == Entry.CALENDAR) it.copy(kind = "voice", en = "(read out from the calendar on the phone)") else it }
 
     // ---- Summaries ----
     fun saveSummary(day: String, text: String) = synchronized(lock) { TextFiles.writeAtomically(File(summaries, "$day.txt"), text) }

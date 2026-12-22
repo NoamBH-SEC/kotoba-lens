@@ -93,6 +93,24 @@ class TimeWordsTest {
         chk("remind me at 5 o'clock in the morning to run", Reminder(d(23,5),"run"))
     }
 
+    @Test fun questionsAndChangesAreNotRequests() {
+        for (said in listOf("how do I say remind me at 6 to call Dana in Japanese", "what does set a timer for 5 minutes mean",
+            "translate remind me at 6 to call mom", "did I set a timer for 10 minutes", "is there a timer for 5 minutes",
+            "why did you set a timer for 5 minutes", "did you remind me at 6 to call Dana", "change the timer to 5 minutes",
+            "add 5 minutes to the timer", "who said remind me at 6 to eat", "restart the 10 minute timer", "make the 10 minute timer 15 minutes",
+            "remind me at 6 the day after Christmas to call Dana", "don't set a timer for 10 minutes")) chk(said, null)
+        chk("could you set a timer for 5 minutes", Timer(300, ""))
+        chk("can I set a timer for me for 5 minutes", Timer(300, ""))
+        chk("will you remind me at 6 to call Dana", Reminder(d(22, 18), "call Dana"))
+    }
+
+    @Test fun eventsLandOnTheDayYouSaid() {
+        eq(TimeWords.rightDay("add dentist on Thursday at 3", d(25, 15), d(24, 15)), d(24, 15))       // the AI said a Friday
+        eq(TimeWords.rightDay("add dentist on Thursday at 3", d(24, 15), d(24, 15)), d(24, 15))
+        eq(TimeWords.rightDay("meeting tomorrow from 3 to 5 pm", d(23, 15), d(23, 17)), d(23, 15))
+        eq(TimeWords.rightDay("trip from Friday to Sunday", d(25, 0), null), d(25, 0))
+    }
+
     @Test fun saysTimesClearly() {
         eq(TimeWords.duration(5400),"1 hour 30 minutes")
         eq(TimeWords.duration(60),"1 minute")
