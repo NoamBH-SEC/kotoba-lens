@@ -36,7 +36,11 @@ jobs:
 
       - name: Compile, unit tests and screens
         working-directory: app
-        run: gradle :app:testDebugUnitTest :wear:compileDebugKotlin --stacktrace
+        run: gradle :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug --continue --stacktrace
+
+      - name: Print what lint found
+        if: always()
+        run: cat app/app/build/reports/lint-results-debug.txt 2>/dev/null | head -150 || true
 
       - name: Print the screens
         if: always()

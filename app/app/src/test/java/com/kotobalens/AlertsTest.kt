@@ -44,7 +44,7 @@ class AlertsTest {
     private fun note(id: Int) = notes.getNotification(id)
     private fun texts() = notes.allNotifications.map { it.extras.getCharSequence("android.text")?.toString() ?: "" }
 
-    @Before fun start() { clean() }
+    @Before fun start() { org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true); clean() }
     @After fun clean() {
         Reminders.remove(ctx, Reminders.list.value.map { it.id }.toSet())
         Alerts.ringing.value = emptyList(); Alerts.keepRinging(ctx, emptyList())

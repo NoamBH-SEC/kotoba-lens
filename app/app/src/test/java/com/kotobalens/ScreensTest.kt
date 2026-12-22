@@ -54,6 +54,7 @@ class ScreensTest {
     }
 
     @Before fun sample() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val s = Settings.get(ctx)
         s.extras = true; s.summaries = true; s.voiceCommands = true; s.batteryFitted = true; s.mode = "narrate"; s.theme = "dark"
         s.githubRepo = "NoamBH-SEC/kotoba-lens"
