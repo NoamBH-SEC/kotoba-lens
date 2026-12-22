@@ -118,6 +118,22 @@ class ScreensTest {
     @Test @Config(qualifiers = "w400dp-h2100dp-xhdpi") fun learn() { tab(Nav.LEARN); shoot("learn") { LearnScreen() } }
     @Test @Config(qualifiers = "w400dp-h2000dp-xhdpi") fun clip() { tab(Nav.CLIP); shoot("clip") { ClipScreen() } }
     @Test @Config(qualifiers = "w400dp-h1750dp-xhdpi") fun settings() { tab(Nav.SETTINGS); shoot("settings") { SettingsScreen() } }
+    @Test fun cards() {
+        val st = Store(ctx)
+        for ((i, c) in listOf(Triple("湯気", "ゆげ", "steam"), Triple("本棚", "ほんだな", "bookshelf"), Triple("曇り", "くもり", "cloudy")).withIndex())
+            st.addCard(com.kotobalens.data.Card.fromAi(org.json.JSONObject().put("word", c.first).put("reading", c.second).put("meaning", c.third)
+                .put("sentence", c.first + "が見えます。").put("sentence_reading", "").put("sentence_english", "You can see it."), "")!!.copy(id = 1000L + i))
+        tab(Nav.LEARN); Nav.learnView.value = "cards"; shoot("cards") { LearnScreen() }
+        Nav.learnView.value = ""
+    }
+    @Test fun ringing() {
+        tab(Nav.AGENDA); com.kotobalens.assist.Alerts.ringing.value = listOf(Reminders.list.value[0])
+        shoot("agenda_ringing", "light") { AgendaScreen() }
+        com.kotobalens.assist.Alerts.ringing.value = emptyList()
+    }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun homeNarrow() { tab(Nav.HOME); shoot("home_narrow") { HomeScreen() } }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun agendaNarrow() { tab(Nav.AGENDA); shoot("agenda_narrow") { AgendaScreen() } }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun clipNarrow() { tab(Nav.CLIP); shoot("clip_narrow") { ClipScreen() } }
     private fun page(id: String, theme: String = "dark") { Nav.openSettings(id); shoot("settings_$id", theme) { SettingsScreen() } }
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsCamera() = page("camera")
     @Test @Config(qualifiers = "w400dp-h1400dp-xhdpi") fun settingsListening() = page("listening", "light")

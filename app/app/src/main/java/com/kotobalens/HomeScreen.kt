@@ -299,11 +299,12 @@ fun TalkBox(working: Boolean = false) {
     val ctx = LocalContext.current
     val turns by AppState.talk.collectAsState()
     val step by AppState.talkStep.collectAsState()
+    val pending by AppState.pending.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val listening = step in setOf("recording", "wake", "understanding", "answer")
     if (turns.isEmpty() && step.isEmpty() && !working) return
-    if (!listening && !working && now - AppState.talkAt > AppState.TALK_KEEP_MS && AppState.pending.value == null) {
+    if (!listening && !working && now - AppState.talkAt > AppState.TALK_KEEP_MS && pending == null) {
         LaunchedEffect(AppState.talkAt) { AppState.talkClear() }
         return
     }
