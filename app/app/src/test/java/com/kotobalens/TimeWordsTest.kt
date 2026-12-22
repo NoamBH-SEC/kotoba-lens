@@ -108,6 +108,7 @@ class TimeWordsTest {
         chk("set a timer for 1 hour 30", Timer(5400, "")); chk("set a timer for an hour twenty", Timer(4800, "")); chk("timer for 2 minutes thirty", Timer(150, ""))
         chk("remind me at twenty past five to leave", Reminder(d(22, 17, 20), "leave")); chk("remind me at ten to six to leave", Reminder(d(22, 17, 50), "leave"))
         chk("remind me at five past six to leave", Reminder(d(22, 18, 5), "leave")); chk("remind me at 5 to one to leave", Reminder(d(23, 12, 55), "leave"))
+        chk("remind me at ten past to go", null)
         chk("remind me at 5 to go to the 2nd floor", Reminder(d(22, 17), "go to the 2nd floor"))
         chk("remind me on the 5th at 9 am to call", Reminder(d(5, 9, 0, 1, 2027), "call"))
         chk("set a timer for 10 minutes and remind me tomorrow to buy milk", null)

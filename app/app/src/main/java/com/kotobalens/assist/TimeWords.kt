@@ -89,6 +89,7 @@ object TimeWords {
         // "1 hour 30" and "2 minutes 30": the next unit down
         s = s.replace(Regex("\\b(\\d+|an?) (hours?|hrs?|h) (?:and )?(\\d{1,2})(?= (?:to|for|that|timer|from|please|called)\\b|$)"), "$1 $2 $3 minutes")
             .replace(Regex("\\b(\\d+|an?) (minutes?|mins?|m) (?:and )?(\\d{1,2})(?= (?:to|for|that|timer|from|please|called)\\b|$)"), "$1 $2 $3 seconds")
+        s = s.replace(Regex("\\b(\\d{1,2} (?:past|to)) one\\b"), "$1 1")
         // "at 20 past 5", "at 10 to 6": as the clock shows it
         return s.replace(Regex("\\b(at|by|around|for) (\\d{1,2})(?: minutes?)? (past|after|to|before) (\\d{1,2})\\b(?![:.]\\d| (?:$UNIT|people|days?|weeks?)\\b)")) { m ->
             val min = m.groupValues[2].toInt(); val h = m.groupValues[4].toInt(); val to = m.groupValues[3] in setOf("to", "before")
@@ -355,7 +356,7 @@ object TimeWords {
         what = what.replace(Regex("(( |^)(please|at|on|by|starting|to|and))+$"), "").trim()
         if (what.isEmpty()) return null
         // Words about time that weren't understood ("at 6 the day after Christmas"): not certain, so it isn't guessed
-        if (Regex("\\b(before|after|until|till|next|last|days?|weeks?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|noon|midnight|" +
+        if (what.startsWith("past ") || Regex("\\b(before|after|until|till|next|last|days?|weeks?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|noon|midnight|" +
             "today|tomorrow|tonight|yesterday|christmas|easter|every|each|except|then|twice|times)\\b").containsMatchIn(what)) return null
         // The words as they were typed (capitals kept) when they appear in one piece
         val kept = said.replace('’', '\'').let { o -> o.lowercase(Locale.US).indexOf(what).let { i -> if (i < 0) what else o.substring(i, i + what.length) } }
