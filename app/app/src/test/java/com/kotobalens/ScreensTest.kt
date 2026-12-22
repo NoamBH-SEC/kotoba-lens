@@ -83,6 +83,7 @@ class ScreensTest {
     }
 
     private fun shoot(name: String, theme: String = "dark", wait: Long = 1500, content: @Composable () -> Unit) {
+        rule.mainClock.autoAdvance = false   // (screens with a ticking clock never go idle on their own)
         rule.setContent { KotobaTheme(theme) {
             Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(Nav.tab.value, false) {} }) { pad ->
                 Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) { content() }
