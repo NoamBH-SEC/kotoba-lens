@@ -93,9 +93,14 @@ object Reminders {
 
     /** [takeDue], but one that's due is never lost, even if the phone's storage is full. */
     fun due(ctx: Context): List<Reminder> = try { takeDue(ctx) } catch (e: Exception) {
-        AppState.log("Reminders: $e")
-        val now = System.currentTimeMillis()
-        list.value.filter { it.active && it.due <= now }
+        AppState.log("Reminders: couldn't save that it went off ($e)")
+        synchronized(lock) {
+            // Remembered for now, though not in the file, so it doesn't ring over and over; and the next one still gets its alarm
+            val f = ReminderList.fire(list.value, System.currentTimeMillis(), zone())
+            list.value = f.list
+            runCatching { schedule(ctx) }
+            f.fired
+        }
     }
 
     fun snooze(ctx: Context, r: Reminder, minutes: Int = 10): Added {
@@ -118,7 +123,7 @@ object Reminders {
         ctx.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     /** Sets the phone's alarm for the next one. False if Android only allows an inexact one (a few minutes late). */
-    fun schedule(ctx: Context): Boolean {
+    fun schedule(ctx: Context): Boolean = synchronized(lock) {          // (two at once could leave the later alarm set)
         val app = ctx.applicationContext
         load(app)
         val am = app.getSystemService(AlarmManager::class.java)
@@ -126,16 +131,16 @@ object Reminders {
         val next = ReminderList.next(list.value)
         // (the countdown is only for show: if Android refuses it, the alarm is still set)
         runCatching { Alerts.countdown(app, list.value.filter { it.active && it.timer }.minByOrNull { it.due }) }
-        if (next == null) { am.cancel(pi); return true }
+        if (next == null) { am.cancel(pi); return@synchronized true }
         val at = maxOf(next.due, System.currentTimeMillis() + 100)
         if (exactAllowed(app)) try {
             // An alarm clock alarm: exact even while the phone sleeps, and Android shows its alarm icon
             val show = PendingIntent.getActivity(app, 7, Intent(app, MainActivity::class.java).putExtra(MainActivity.OPEN, "agenda"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
-            return true
+            return@synchronized true
         } catch (e: SecurityException) { AppState.log("Reminders: Android refused an exact alarm") }
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        return false
+        false
     }
 }

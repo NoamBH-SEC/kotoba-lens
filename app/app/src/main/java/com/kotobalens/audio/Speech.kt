@@ -70,7 +70,10 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         return if (ttsOk) tts else null
     }
 
-    private suspend fun synthAndroid(s: Say): Pcm? = ttsLock.withLock {
+    /** Tried twice, the second time with the voice started afresh: Android can end or update it while the app runs. */
+    private suspend fun synthAndroid(s: Say): Pcm? = ttsLock.withLock { synthOnce(s) ?: run { ttsOk = false; synthOnce(s) } }
+
+    private suspend fun synthOnce(s: Say): Pcm? {
         val t = androidTts() ?: return null
         t.language = if (s.english) Locale.US else Locale.JAPAN
         t.setSpeechRate(settings.androidRate)
@@ -86,8 +89,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             override fun onError(utteranceId: String?, errorCode: Int) { done.complete(false) }
         })
         if (t.synthesizeToFile(s.text, Bundle(), file, "u" + System.nanoTime()) != TextToSpeech.SUCCESS) return null
-        if (withTimeoutOrNull(20000) { done.await() } != true) { ttsOk = false; return null }      // (started afresh next time)
-        try { Codec.fromWav(file.readBytes()) } finally { file.delete() }
+        if (withTimeoutOrNull(20000) { done.await() } != true) return null
+        return try { Codec.fromWav(file.readBytes()) } finally { file.delete() }
     }
 
     /**
@@ -163,8 +166,11 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     // ------------------------------------------------------------ playing
-    /** Prepares every part first (so the pauses are even), then plays them as one. True if it played to the end. */
-    suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false): Boolean {
+    /**
+     * Prepares every part first (so the pauses are even), then plays them as one. True if it played to the end.
+     * [alert]: a timer or reminder, which may use the alarm volume when the media volume is off.
+     */
+    suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false, alert: Boolean = false): Boolean {
         val since = stops.get()
         val parts = ArrayList<Pcm>()
         for ((i, s) in says.withIndex()) {
@@ -176,7 +182,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         val all = Codec.concat(parts)
         lastAudio = all
         lastSays = says
-        return play(all, since)
+        return play(all, since, alert)
     }
 
     /** Plays the last speech again (free: it is kept from last time). */
@@ -194,7 +200,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     /** [since]: the value of [stops] when this speech was asked for; it's dropped if there was a stop since. */
-    private suspend fun play(p: Pcm, since: Int): Boolean = playLock.withLock {
+    private suspend fun play(p: Pcm, since: Int, alert: Boolean = false): Boolean = playLock.withLock {
         if (stops.get() != since) return@withLock false
         if (useClipSpeaker()) {
             val b = ble() ?: return@withLock false
@@ -206,14 +212,17 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             }
             AppState.log("Clip speaker didn't answer, playing on the phone instead")
         }
-        playOnPhone(p, since)
+        playOnPhone(p, since, alert)
     }
 
-    private suspend fun playOnPhone(p: Pcm, since: Int): Boolean = withContext(Dispatchers.IO) {
+    /** The media volume is off, but the phone isn't on silent or vibrate: a reminder speaks at the alarm volume, like a clock would. */
+    private fun asAlarm() = am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 && am.ringerMode == AudioManager.RINGER_MODE_NORMAL
+
+    private suspend fun playOnPhone(p: Pcm, since: Int, alert: Boolean): Boolean = withContext(Dispatchers.IO) {
         // Same kind of sound as navigation directions: goes to your earbuds when connected,
         // and turns music down while it talks.
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setUsage(if (alert && asAlarm()) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         // If another app takes the sound for good or for a while (a phone call, a voice message), this
@@ -335,7 +344,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     /** True if the volume this speech plays at is turned all the way down (the clip's speaker has its own). */
-    fun volumeOff(): Boolean = !useClipSpeaker() && am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+    fun volumeOff(alert: Boolean = false): Boolean = !useClipSpeaker() &&
+        am.getStreamVolume(if (alert && asAlarm()) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC) == 0
 
     /** Saves speech to a WAV file (for Anki cards). */
     /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */

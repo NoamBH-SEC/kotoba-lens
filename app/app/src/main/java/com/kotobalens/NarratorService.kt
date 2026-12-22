@@ -161,7 +161,7 @@ class NarratorService : Service(), BleClient.Listener {
                 AppState.clipResting) { c, _, _, _, _ -> c }.collectLatest { c -> post(statusText(c)) }
         }
         // (also after a force stop, which clears alarms)
-        scope.launch(Dispatchers.IO) { runCatching { com.kotobalens.assist.Reminders.rescheduleAll(this@NarratorService) }.onFailure { AppState.log("Reminders: couldn't set the alarm again: $it") } }
+        scope.launch(Dispatchers.IO) { runCatching { com.kotobalens.assist.Alerts.recover(this@NarratorService); com.kotobalens.assist.Reminders.rescheduleAll(this@NarratorService) }.onFailure { AppState.log("Reminders: couldn't set the alarm again: $it") } }
         // "Add it? Say yes or no" with no answer: say that nothing was added
         scope.launch {
             AppState.pending.collectLatest { p ->
@@ -392,11 +392,33 @@ class NarratorService : Service(), BleClient.Listener {
             delay(14_000)   // 8 s of recording plus sending it (a recording that arrives cancels this)
             if (AppState.talkStep.value == "recording" || AppState.talkStep.value == "understanding") {
                 AppState.log("Talk: the clip sent no recording")
-                AppState.talkStepTo("The clip didn't send a recording (it may be recording video, or busy). Try again.")
+                nothingCame("The clip didn't send a recording (it may be recording video, or busy). Try again.")
             }
         }
     }
     private var talkWatch: kotlinx.coroutines.Job? = null
+
+    /** You spoke, but no recording came from the clip: said out loud too, so silence never means "maybe". */
+    private fun nothingCame(shown: String) {
+        AppState.talkStepTo(shown)
+        work {
+            val text = "I didn't get that. Nothing was added. Try again."
+            val heard = runCatching { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            if (!heard) com.kotobalens.assist.Alerts.confirmation(this, text)
+        }
+    }
+
+    /** "Add it" or "Don't add" tapped. If the clip is recording a spoken answer at that moment, that recording is dropped. */
+    fun answerTapped(yes: Boolean) = scope.launch {
+        if (AppState.talkStep.value == "answer") {
+            dropAnswerUntil = System.currentTimeMillis() + 10_000
+            AppState.talkStepTo("")
+            ble?.command(Protocol.CMD_STOP_RECORD)
+        }
+        speech.stop()
+        pipeline.assistant.answerEvent(yes)
+    }
+    @Volatile private var dropAnswerUntil = 0L
 
     /** After it asked something: records 5 s on the clip, so you can just say yes. */
     private suspend fun listenForAnswer(): Boolean {
@@ -475,6 +497,7 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.log("Recording ${data.size * 1000L / rate} ms")
         talkWatch?.cancel()
         val wake = purpose == 2
+        if (!wake && System.currentTimeMillis() < dropAnswerUntil) { dropAnswerUntil = 0; AppState.log("Not used: you had already tapped an answer"); return }
         if (data.size < rate / 4) scope.launch {
             speech.speak(listOf(com.kotobalens.audio.Say("I didn't hear anything.", true)), online = false)
         }
@@ -497,7 +520,7 @@ class NarratorService : Service(), BleClient.Listener {
                     delay(16_000)
                     if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording" ||
                         AppState.talkStep.value == "answer" || AppState.talkStep.value == "understanding")
-                        AppState.talkStepTo("The clip didn't send a recording. Try again.")
+                        nothingCame("The clip didn't send a recording. Try again.")
                 }
             }
             Protocol.EV_PAUSE -> {

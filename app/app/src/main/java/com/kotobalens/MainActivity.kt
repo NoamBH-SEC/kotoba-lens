@@ -112,7 +112,10 @@ class MainActivity : ComponentActivity() {
         AppLog.init(this)
         settings = Settings.get(this)
         if (savedInstanceState == null) openFrom(intent)
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.kotobalens.assist.Reminders.load(this@MainActivity) }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.kotobalens.assist.Reminders.load(this@MainActivity)
+            runCatching { com.kotobalens.assist.Alerts.recover(this@MainActivity) }
+        }
         setContent {
             val ver by settings.changes.collectAsState()
             ver.hashCode()

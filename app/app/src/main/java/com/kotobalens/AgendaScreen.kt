@@ -115,7 +115,9 @@ fun AgendaScreen() {
             Spoken.addedAll(Reminders.add(ctx, listOf(r)).saved, LocalDateTime.now(), ZoneId.systemDefault()).also { replaces?.let { Reminders.remove(ctx, setOf(it.id)) } }
         } catch (e: Exception) { "It couldn't be saved: ${e.message}. Nothing was added." })
     }
-    fun remove(r: Reminder) { agendaScope.launch { Reminders.remove(ctx, setOf(r.id)) }; removed = r }
+    fun remove(r: Reminder) = agendaScope.launch {
+        try { Reminders.remove(ctx, setOf(r.id)); removed = r } catch (e: Exception) { Voice.say(ctx, "It couldn't be deleted: ${e.message}. It's still set.") }
+    }
 
     Column(Modifier.verticalScroll(Nav.agendaScroll)) {
         ScreenHeader("Agenda")
@@ -132,7 +134,9 @@ fun AgendaScreen() {
         }
         removed?.let { r -> Row(Modifier.fillMaxWidth().padding(top = K.s8), verticalAlignment = Alignment.CenterVertically) {
             Text(if (r.timer) "Timer cancelled" else "Reminder deleted", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.weight(1f).padding(start = K.s4))
-            TextButton(onClick = { removed = null; agendaScope.launch { Reminders.restore(ctx, listOf(r)) } }) { Text("Undo") }
+            TextButton(onClick = { removed = null; agendaScope.launch {
+                Voice.say(ctx, try { Spoken.addedAll(Reminders.restore(ctx, listOf(r)).saved, LocalDateTime.now(), ZoneId.systemDefault()) }
+                    catch (e: Exception) { "It couldn't be put back: ${e.message}." }) } }) { Text("Undo") }
         } }
 
         val active = list.filter { it.active }.sortedBy { it.due }
@@ -197,6 +201,7 @@ private fun CalendarSection(s: Settings) {
     val said by AppState.last.collectAsState()                  // an event was just added by voice
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); tick++ } }
+    LaunchedEffect(allowed) { while (!allowed) { delay(1000); allowed = CalendarBook.allowed(ctx) } }       // allowed in the phone's settings meanwhile
     if (!allowed) {
         Group("Calendar") { GroupItem {
             Text("See what's next, and add events by voice", style = MaterialTheme.typography.bodyMedium)

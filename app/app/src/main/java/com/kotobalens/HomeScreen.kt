@@ -263,7 +263,7 @@ private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
     }
     TalkBox(working)
     pending?.let { p -> if (p is Assistant.Pending.AddEvent) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-        fun answer(yes: Boolean) { service()?.let { svc -> svc.scope.launch { svc.pipeline.assistant.answerEvent(yes) } } }
+        fun answer(yes: Boolean) { service()?.answerTapped(yes) }
         Button(onClick = { answer(true) }) { Text("Add it") }
         OutlinedButton(onClick = { answer(false) }) { Text("Don't add") }
     } }

@@ -55,7 +55,10 @@ object ReminderList {
 
     fun make(r: TimeWords.Request, id: Long, now: Long, zone: ZoneId): Reminder = when (r) {
         is TimeWords.Request.Timer -> Reminder(id, true, r.label, now + r.seconds * 1000, seconds = r.seconds)
-        is TimeWords.Request.Reminder -> Reminder(id, false, r.text, millis(r.at, zone), if (r.clock) r.at.toString() else "", r.repeat)
+        is TimeWords.Request.Reminder -> {
+            val at = if (r.repeat == "weekdays") TimeWords.nextAfter(r.at, r.repeat, local(now, zone)) else r.at
+            Reminder(id, false, r.text, millis(at, zone), if (r.clock) at.toString() else "", r.repeat)
+        }
     }
 
     /** The next one to go off, or null. */
@@ -98,6 +101,9 @@ object ReminderList {
         return r.copy(due = due, at = if (r.at.isEmpty()) "" else local(due, zone).toString(), seconds = if (r.timer) (r.seconds + seconds).coerceAtLeast(1) else 0)
     }
 
+    /** "All my timers", "every reminder": but not "my every day pills reminder", which is one that repeats. */
+    fun everyOne(said: String) = Regex("\\b(all|both|everything|every (one|single|timer|reminder|alarm)|each (one|timer|reminder))\\b").containsMatchIn(said.lowercase())
+
     /**
      * The ones you mean by "the pasta timer", "my 6 o'clock reminder" or "the 10 minute timer". Empty: nothing like
      * it. More than one: it's unclear, so nothing should be cancelled yet.
@@ -108,7 +114,7 @@ object ReminderList {
         val reminders = Regex("\\breminders?\\b|\\bremind\\b").containsMatchIn(text)
         val pool = list.filter { it.active && (timers == reminders || it.timer == timers) }.sortedBy { it.due }
         if (pool.isEmpty()) return emptyList()
-        if (Regex("\\b(all|every|both|everything)\\b").containsMatchIn(text)) return pool
+        if (everyOne(text)) return pool
         val generic = setOf("timer", "reminder", "cancel", "delete", "remove", "stop", "clear", "turn", "off", "please", "remind", "set", "minute",
             "hour", "second", "oclock", "pm", "am", "can", "you", "about", "one", "no")
         // By name

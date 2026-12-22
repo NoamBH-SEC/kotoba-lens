@@ -52,6 +52,8 @@ class RemindersTest {
         eq(m("cancel the 10 minute timer"),listOf(1L))
         eq(m("cancel my timer"),listOf(2L,1L))
         eq(m("cancel all timers"),listOf(2L,1L))
+        eq(m("cancel my every day vitamins reminder"),listOf(4L))
+        eq(ReminderList.everyOne("cancel my every day pills reminder"), false); eq(ReminderList.everyOne("cancel every reminder"), true)
         eq(m("cancel my 6 o'clock reminder"),listOf(3L))
         eq(m("cancel the reminder to call Dana"),listOf(3L))
         eq(m("delete the vitamins reminder"),listOf(4L))

@@ -85,7 +85,16 @@ object TimeWords {
         s = s.replace(Regex("\\bone (?=(hour|minute|min|second|sec|day|week)\\b)"), "1 ")
             .replace(Regex("(?<=\\b(at|by|for) )one\\b"), "1")
         s = s.replace(Regex("(\\d+)[ -](hour|minute|min|second|sec)\\b"), "$1 $2").replace(Regex("(\\d)(h|hr|hrs|m|mins?|s|secs?)(?=\\b|\\d)"), "$1 $2 ")
-        return s.replace(Regex("\\b(h|m) ?(?=\\d)"), "$1 ").replace(Regex("\\s+"), " ").trim()
+        s = s.replace(Regex("\\b(h|m) ?(?=\\d)"), "$1 ").replace(Regex("\\s+"), " ").trim()
+        // "1 hour 30" and "2 minutes 30": the next unit down
+        s = s.replace(Regex("\\b(\\d+|an?) (hours?|hrs?|h) (?:and )?(\\d{1,2})(?= (?:to|for|that|timer|from|please|called)\\b|$)"), "$1 $2 $3 minutes")
+            .replace(Regex("\\b(\\d+|an?) (minutes?|mins?|m) (?:and )?(\\d{1,2})(?= (?:to|for|that|timer|from|please|called)\\b|$)"), "$1 $2 $3 seconds")
+        // "at 20 past 5", "at 10 to 6": as the clock shows it
+        return s.replace(Regex("\\b(at|by|around|for) (\\d{1,2})(?: minutes?)? (past|after|to|before) (\\d{1,2})\\b(?![:.]\\d| (?:$UNIT|people|days?|weeks?)\\b)")) { m ->
+            val min = m.groupValues[2].toInt(); val h = m.groupValues[4].toInt(); val to = m.groupValues[3] in setOf("to", "before")
+            // (only minutes people say this way: "at 3 to 4" is more likely a range)
+            if (h !in 1..12 || min !in setOf(5, 10, 15, 20, 25) || (m.groupValues[1] == "for" && to)) m.value
+            else "%s %d:%02d".format(Locale.US, m.groupValues[1], if (to) (h + 10) % 12 + 1 else h, if (to) 60 - min else min) }
     }
 
     private const val UNIT = "(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)"
@@ -117,7 +126,7 @@ object TimeWords {
     private val HALF_PAST = Regex("\\b(?:at )?(half past|quarter past|quarter to) (\\d{1,2})\\b")
     private val MONTH_NAMES = MONTHS.keys.sortedByDescending { it.length }.joinToString("|")
     private val DATE_RE = Regex("\\b(?:on )?(?:the )?(?:(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ($MONTH_NAMES)|($MONTH_NAMES) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?)\\b(?: (20\\d\\d)\\b)?")
-    private val DOM_RE = Regex("\\b(?:on )?the (\\d{1,2})(?:st|nd|rd|th)\\b(?! (?:of|$MONTH_NAMES))")
+    private val DOM_RE = Regex("\\b(?:on )?the (\\d{1,2})(?:st|nd|rd|th)\\b(?= (?:at|to|that|for|in|by|about|and|remind|every|please|around|$CLOCK)\\b|$)")
     private val DAY_RE = Regex("\\b(the day after tomorrow|day after tomorrow|tomorrow|today|tonight|this morning|this afternoon|this evening|" +
         "(?:(?:on|this|next) )?(?:${DAYS.keys.joinToString("|")}))\\b(?: (morning|afternoon|evening|night)\\b)?")
     private val REPEAT_RE = Regex("\\b(every day|daily|each day|every morning|every evening|every night|every weekday|on weekdays|every month|" +
@@ -277,6 +286,7 @@ object TimeWords {
 
     /** The first time after [now] in a series that started at [first]. */
     fun nextAfter(first: LocalDateTime, repeat: String, now: LocalDateTime): LocalDateTime {
+        if (repeat == "weekdays" && first.dayOfWeek.value > 5) return nextAfter(first.plusDays(8L - first.dayOfWeek.value), repeat, now)   // never a weekend
         if (first.isAfter(now) || repeat.isEmpty()) return first
         val days = java.time.temporal.ChronoUnit.DAYS.between(first.toLocalDate(), now.toLocalDate()).coerceAtLeast(0)
         when (repeat) {
@@ -321,6 +331,7 @@ object TimeWords {
             "change|extend|restart|reset|update|move|longer|shorter|instead|add \\d+|to the timer|undo)\\b").containsMatchIn(text)) return null
         // A question about one ("did I set a timer…", "is there a timer…") isn't a request for one
         if (Regex("^((hey|ok|okay|so|and|please) )*(did|do|does|is|are|was|were|has|have|had|am|should|if)\\b").containsMatchIn(text)) return null
+        if (TIMER.containsMatchIn(text) && Regex("\\bremind me\\b").containsMatchIn(text)) return null          // two things at once
         if (TIMER.containsMatchIn(text) && !REMIND.containsMatchIn(text)) {
             val all = DURATION.findAll(text).toList()
             if (all.size != 1 || Regex("\\d+ and \\d+ $UNIT").containsMatchIn(text) || CLOCK_RE.containsMatchIn(text)) return null
@@ -331,7 +342,7 @@ object TimeWords {
             label = label.replace(Regex("\\b(please|can you|could you|can i|could i|i need|i want|for me|set|start|make|create|add|me|a|an|the|new|another|hey|ok|and|timer|count ?down|of|in|now)\\b"), " ")
                 .replace(Regex("\\b(called|named|to|with|label)\\b"), " for ").replace(Regex("\\s+"), " ").trim()
             label = label.replace(Regex("^(for( |$))+"), "").replace(Regex("(( |^)for)+$"), "").trim()
-            return if (secs in 1..86_400) Request.Timer(secs, label) else null
+            return if (secs in 1..86_400 && !label.any(Char::isDigit)) Request.Timer(secs, label) else null
         }
         val r = REMIND.find(text) ?: return null
         if (REMIND.findAll(text).count() != 1) return null

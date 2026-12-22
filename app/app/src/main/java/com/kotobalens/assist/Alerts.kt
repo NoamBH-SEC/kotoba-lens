@@ -105,6 +105,18 @@ object Alerts {
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setTimeoutAfter(10 * 60_000L).build())
     }
 
+    // What is ringing is also kept in storage: if Android ends the app in the middle, it's shown as missed, not lost
+    private fun kept(ctx: Context) = ctx.applicationContext.getSharedPreferences("alerts", Context.MODE_PRIVATE)
+    fun keepRinging(ctx: Context, list: List<Reminder>) { kept(ctx).edit().putString("ringing", ReminderList.write(list)).commit() }
+    /** Anything that was ringing when the app was last ended. */
+    fun recover(ctx: Context) {
+        if (ringing.value.isNotEmpty()) return
+        val was = runCatching { ReminderList.read(kept(ctx).getString("ringing", "") ?: "") }.getOrDefault(emptyList())
+        if (was.isEmpty()) return
+        keepRinging(ctx, emptyList())
+        for (r in was) leave(ctx, r, "You may have missed this")
+    }
+
     fun clear(ctx: Context, note: Int) = ctx.getSystemService(NotificationManager::class.java).cancel(note)
 
     fun notificationsOff(ctx: Context) = !ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
@@ -132,6 +144,7 @@ class AlertReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> {
                 // Anything that should have gone off while the phone was off is shown, not lost
                 safely { for (r in Reminders.takeDue(app)) Alerts.leave(app, r, "Missed while the phone was off") }
+                safely { Alerts.recover(app) }
                 safely { Reminders.rescheduleAll(app) }
             }
             Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
@@ -175,6 +188,7 @@ class AlertService : Service() {
         fun finish(ctx: Context, snooze: Boolean): String {
             val was = Alerts.ringing.value
             Alerts.ringing.value = emptyList()
+            if (was.isNotEmpty()) Alerts.keepRinging(ctx, emptyList())
             instance?.quit()
             if (was.isEmpty()) return ""
             if (!snooze) return "Done."
@@ -188,17 +202,21 @@ class AlertService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         instance = this
         last = startId
+        Alerts.recover(this)
         val due = Reminders.due(this)
         Alerts.ringing.update { it + due }
+        if (due.isNotEmpty()) Alerts.keepRinging(this, Alerts.ringing.value)
         val now = Alerts.ringing.value
         val n = Alerts.ringingNotification(this, now)
-        if (Build.VERSION.SDK_INT >= 34) startForeground(Alerts.RINGING_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+        // (media playback: from Android 17 on, a "short service" isn't allowed to make a sound)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(Alerts.RINGING_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         else startForeground(Alerts.RINGING_ID, n)
         if (now.isEmpty()) { quit(); return START_NOT_STICKY }
         if (due.isEmpty()) return START_NOT_STICKY            // already being said
         AppState.log("Going off: " + due.joinToString("; ") { if (it.timer) Spoken.timerName(it) else it.text })
-        if (wake == null) wake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:reminder").apply { setReferenceCounted(false); acquire(170_000) }
+        // (again for each one, so a second reminder in the middle gets its full time too)
+        (wake ?: getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:reminder")
+            .apply { setReferenceCounted(false) }.also { wake = it }).acquire(5 * 60_000L)
         job?.cancel()
         job = scope.launch { say() }
         return START_NOT_STICKY
@@ -214,7 +232,7 @@ class AlertService : Service() {
             val list = Alerts.ringing.value
             if (list.isEmpty()) return
             val text = list.joinToString(" ") { Spoken.due(it, System.currentTimeMillis(), ZoneId.systemDefault()) }
-            val heard = runCatching { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            val heard = runCatching { speech.speak(listOf(Say(text, true)), online = false, alert = true) }.getOrDefault(false) && !speech.volumeOff(alert = true)
             currentCoroutineContext().ensureActive()            // answered while it was speaking: nothing more to show
             if (!heard) {
                 AppState.log("Reminder couldn't be spoken (a call, or the volume is off): sounding the notification again")
@@ -228,12 +246,10 @@ class AlertService : Service() {
     private fun leaveAndQuit(why: String) {
         val list = Alerts.ringing.value
         Alerts.ringing.value = emptyList()
+        Alerts.keepRinging(applicationContext, emptyList())
         quit()
         for (r in list) Alerts.leave(applicationContext, r, why)
     }
-
-    /** Android allows about 3 minutes for this kind of service. */
-    override fun onTimeout(startId: Int) = leaveAndQuit("You may have missed this")
 
     private fun quit() {
         job?.cancel()

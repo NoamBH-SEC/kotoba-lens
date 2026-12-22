@@ -318,7 +318,7 @@ private fun CalendarSettings(s: Settings) {
     }
     val exact = remember { com.kotobalens.assist.Reminders.exactAllowed(ctx) }
     val notes = remember { !com.kotobalens.assist.Alerts.notificationsOff(ctx) }
-    Group("Timers and reminders", footer = "Said out loud, up to 4 times until you answer. Press the clip twice, or say \"Hi ESP, done\".") {
+    Group("Timers and reminders", footer = "Said out loud, up to 4 times until you answer. Press the clip twice, or say \"Hi ESP, done\". After the phone restarts, unlock it once so reminders can go off.") {
         ListRow("On time", value = if (exact) "Yes" else "Not allowed", sub = if (exact) "" else "Tap to allow exact alarms", chevron = false, onClick = if (exact) null else ({
             if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName))) }
         }))

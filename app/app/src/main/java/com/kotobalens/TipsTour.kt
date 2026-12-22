@@ -41,7 +41,7 @@ private val TIPS = listOf(
         "\"What does that sign say?\" \"How do I say I'm hungry?\" \"Say that again.\""), "What you can say", { Nav.openSettings("listening") }),
     Tip("Timers and reminders", listOf(
         "\"Set a timer for 10 minutes.\" \"Remind me tomorrow at 9 to buy milk.\" You always hear back what was set, or that nothing was.",
-        "When one is due, it's said out loud until you answer. Press the clip twice when you've heard it."), "Agenda", { Nav.go(Nav.AGENDA) }),
+        "When one is due, it's said up to 4 times, then left as a notification. Press the clip twice when you've heard it."), "Agenda", { Nav.go(Nav.AGENDA) }),
     Tip("Your calendar", listOf(
         "\"What's on tomorrow?\" reads it out. \"Add dentist on Thursday at 3\" asks you to say yes first, and then tells you it's in.",
         "Your calendar stays on the phone. It's never sent to the AI."), "Agenda", { Nav.go(Nav.AGENDA) }),

@@ -22,6 +22,8 @@
     <!-- Video: downloading from the clip and making MP4s keeps going with the screen off -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <!-- Saying a timer or reminder out loud while the app is closed -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Timers and reminders: exactly on time, and set again after a restart -->
@@ -77,11 +79,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
 
-        <!-- Says a timer or reminder when it's due (at most 3 minutes) -->
+        <!-- Says a timer or reminder when it's due, for up to 2 or 3 minutes -->
         <service
             android:name=".assist.AlertService"
             android:exported="false"
-            android:foregroundServiceType="shortService" />
+            android:foregroundServiceType="mediaPlayback" />
 
         <receiver
             android:name=".assist.AlertReceiver"
