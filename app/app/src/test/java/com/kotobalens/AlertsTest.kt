@@ -14,7 +14,9 @@ import com.kotobalens.audio.Speech
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
 import com.kotobalens.features.Assistant
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +34,7 @@ import org.robolectric.annotation.Config
 import java.time.LocalDateTime
 
 /** The Android side of timers, reminders and confirmations: the real alarm, service and notifications, on a simulated phone. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AlertsTest {
@@ -118,10 +121,21 @@ class AlertsTest {
         assertFalse(Reminders.list.value.single().active)
     }
 
+    /** Off the main thread, which goes on running meanwhile, as in the app. */
+    private fun inBackground(block: suspend () -> Unit) {
+        val job = CoroutineScope(Dispatchers.Default).async { block() }
+        val end = System.currentTimeMillis() + 60_000
+        while (!job.isCompleted) {
+            assertTrue("took too long", System.currentTimeMillis() < end)
+            shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10)
+        }
+        job.getCompletionExceptionOrNull()?.let { throw it }
+    }
+
     private fun assistant() = Assistant(ctx, Store(ctx), Gemini(ctx), Speech(ctx, Gemini(ctx)) { null }, { }, { null }, { it }, { false }, { _, _ -> false })
 
     /** The simulated phone has no voice: exactly the case where the confirmation has to be shown instead. */
-    @Test fun aTypedTimerIsSetAndConfirmedWithoutInternetOrVoice() = runBlocking {
+    @Test fun aTypedTimerIsSetAndConfirmedWithoutInternetOrVoice() = inBackground {
         val said = assistant().turn(null, null, "Set a timer for 5 minutes for pasta", japanese = false)
         assertTrue(said, said.startsWith("5 minute pasta timer set. It ends at"))
         assertEquals(300L, Reminders.list.value.single().seconds)
@@ -129,13 +143,13 @@ class AlertsTest {
         assertEquals(said, AppState.talk.value.last().answer)
     }
 
-    @Test fun whenTheAiCannotBeAskedItSaysNothingWasAdded() = runBlocking {
+    @Test fun whenTheAiCannotBeAskedItSaysNothingWasAdded() = inBackground {
         val said = assistant().turn(null, null, "Put lunch with Dana on Friday in my calendar", japanese = false)
         assertTrue(said, "Nothing was added" in said)
         assertTrue(texts().toString(), texts().any { "Nothing was added" in it })
     }
 
-    @Test fun anEventIsOnlyAnsweredOnceAndAFailureIsSaid() = runBlocking {
+    @Test fun anEventIsOnlyAnsweredOnceAndAFailureIsSaid() = inBackground {
         val a = assistant()
         val t = LocalDateTime.now().plusDays(1)
         AppState.pending.value = Assistant.Pending.AddEvent("Add Dentist?", Spoken.Event("Dentist", t, t.plusHours(1)))
