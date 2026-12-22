@@ -121,7 +121,7 @@ class ScreensTest {
     @Test fun cards() {
         val st = Store(ctx)
         for ((i, c) in listOf(Triple("湯気", "ゆげ", "steam"), Triple("本棚", "ほんだな", "bookshelf"), Triple("曇り", "くもり", "cloudy")).withIndex())
-            st.addCard(com.kotobalens.data.Card.fromAi(org.json.JSONObject().put("word", c.first).put("reading", c.second).put("meaning", c.third)
+            st.addCard(com.kotobalens.data.Card.fromAi(org.json.JSONObject().put("word", c.first).put("word_reading", c.second).put("word_meaning", c.third)
                 .put("sentence", c.first + "が見えます。").put("sentence_reading", "").put("sentence_english", "You can see it."), "")!!.copy(id = 1000L + i))
         tab(Nav.LEARN); Nav.learnView.value = "cards"; shoot("cards") { LearnScreen() }
         Nav.learnView.value = ""

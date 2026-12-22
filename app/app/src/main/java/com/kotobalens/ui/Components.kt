@@ -108,7 +108,7 @@ fun KButton(
             .background(bg)
             .border(if (focused) 2.dp else 1.dp, edge, K.control)
             .clickable(interaction, indication = null, enabled = enabled && !loading, role = Role.Button) { onClick() }
-            .padding(horizontal = if (kind == Kind.Ghost) 12.dp else 18.dp),
+            .padding(horizontal = if (kind == Kind.Ghost) 12.dp else 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {

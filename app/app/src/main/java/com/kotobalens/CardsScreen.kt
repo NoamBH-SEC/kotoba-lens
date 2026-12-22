@@ -169,14 +169,17 @@ fun CardsScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f))
                 TextButton(onClick = { val back = undo; undo = emptyList(); change { store.restoreCards(back) } }) { Text("Undo") }
             }
-            HorizontalDivider(Modifier.padding(top = K.s12), color = K.BorderSubtle)
+            Spacer(Modifier.height(K.s12))
             if (shown.isEmpty()) EmptyState(
                 when { query.isNotBlank() -> "No card matches \"$query\""; tab == "waiting" -> "Nothing waiting"; else -> "Nothing sent yet" },
                 if (tab == "waiting") "Cards are added as the clip teaches you words, and by the daily recap." else
                     "Cards you send to AnkiDroid move here.")
         }
         items(shown, key = { it.id }) { c ->
-            CardItem(c, c.id in chosen, duplicate = c.word in dupes, alreadySent = tab == "waiting" && c.word in sentWords, store,
+            // One rounded group, a row at a time (the list can be long)
+            val first = c.id == shown.first().id; val last = c.id == shown.last().id
+            CardItem(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(if (first) 20.dp else 0.dp, if (first) 20.dp else 0.dp,
+                if (last) 20.dp else 0.dp, if (last) 20.dp else 0.dp)).background(K.Panel), !last, c, c.id in chosen, duplicate = c.word in dupes, alreadySent = tab == "waiting" && c.word in sentWords, store,
                 onToggle = { chosen = if (c.id in chosen) chosen - c.id else chosen + c.id },
                 onOpen = { editing = c.id })
         }
@@ -204,9 +207,9 @@ fun CardsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun CardItem(c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: Boolean, store: Store,
+private fun CardItem(modifier: Modifier, line: Boolean, c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: Boolean, store: Store,
                      onToggle: () -> Unit, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = K.s8), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier) { Row(Modifier.fillMaxWidth().padding(start = K.s4, end = K.s12, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tick box
         Box(Modifier.size(44.dp).clickable(role = Role.Checkbox, onClickLabel = "Choose") { onToggle() },
             contentAlignment = Alignment.Center) {
@@ -222,14 +225,14 @@ private fun CardItem(c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: 
                 if (duplicate) Badge("Twice")
                 if (alreadySent) Badge("Sent before")
             }
-            Text(c.wordMeaning, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (c.wordMeaning.isNotBlank()) Text(c.wordMeaning, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (c.sentence.isNotBlank()) Text(c.sentence, style = MaterialTheme.typography.bodySmall, color = K.TextMuted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         CardThumb(store, c, 56.dp)
         Icon(KIcons.ChevronRight, "Edit", Modifier.size(16.dp).padding(start = 2.dp), tint = K.Solid)
     }
-    HorizontalDivider(color = K.BorderSubtle)
+    if (line) HorizontalDivider(Modifier.padding(start = 52.dp, end = K.s16), color = K.BorderSubtle) }
 }
 
 @Composable

@@ -128,9 +128,10 @@ fun AgendaScreen() {
                 OutlinedButton(onClick = { val m = AlertService.finish(ctx, snooze = true); agendaScope.launch { Voice.say(ctx, m) } }) { Text("In 10 minutes") }
             }
         }
+        val icons = androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.2f        // (with large text the words need the room)
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-            OutlinedButton(onClick = { timerOpen = true }, icon = KIcons.Timer, modifier = Modifier.weight(1f)) { Text("Timer") }
-            OutlinedButton(onClick = { newOpen = true }, icon = KIcons.Bell, modifier = Modifier.weight(1f)) { Text("Reminder") }
+            OutlinedButton(onClick = { timerOpen = true }, icon = KIcons.Timer.takeIf { icons }, modifier = Modifier.weight(1f)) { Text("Timer") }
+            OutlinedButton(onClick = { newOpen = true }, icon = KIcons.Bell.takeIf { icons }, modifier = Modifier.weight(1f)) { Text("Reminder") }
         }
         removed?.let { r -> Row(Modifier.fillMaxWidth().padding(top = K.s8), verticalAlignment = Alignment.CenterVertically) {
             Text(if (r.timer) "Timer cancelled" else "Reminder deleted", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.weight(1f).padding(start = K.s4))
