@@ -33,7 +33,7 @@ The step-by-step build guide is the "Kotoba Lens: Build Plan" document.
 Every change is a separate commit with a description of what changed and why, and every build becomes a numbered release (`v2.0.5`, `v2.0.6`, …) listing the changes since the one before.
 
 - **What changed:** the [Releases](../../releases) page, or `CHANGELOG.md`.
-- **The clip's firmware went wrong:** in the app, open **Clip → Older versions** and put an earlier version back on the clip.
+- **The clip's firmware went wrong:** in the app, open **Clip → Show earlier versions** and put an earlier version back on the clip.
 - **The app went wrong:** Android won't install an older app over a newer one, so undo the change instead. On GitHub, open **Commits**, find the change, and ask Claude to revert it (or revert it yourself). That makes a new build that behaves like the old one, and the app updates to it as usual.
 - **Exactly as it was on a given day:** every release keeps its own `KotobaLens.apk` and firmware files. Uninstall the app and install the older APK from that release. This loses the app's settings and history, but not cards already in Anki.
 

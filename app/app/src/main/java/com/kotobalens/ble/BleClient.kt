@@ -24,7 +24,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.ByteArrayOutputStream
 
 /**
  * The Bluetooth Low Energy link to the clip.
@@ -55,9 +54,10 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     @Volatile private var gatt: BluetoothGatt? = null
     private fun isCurrent(g: BluetoothGatt) = synchronized(gattLock) { g === gatt }
     private var rx: BluetoothGattCharacteristic? = null
-    private var wanted = false
+    @Volatile private var wanted = false
     private var reconnectJob: Job? = null
-    private var scanning = false
+    private var scanTimeout: Job? = null
+    @Volatile private var scanning = false
     @Volatile var mtu = 23
         private set
     val ready: Boolean get() = AppState.conn.value == Conn.READY
@@ -136,8 +136,15 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         scanning = true
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(Protocol.SERVICE)).build()
         val ss = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        sc.startScan(listOf(filter), ss, scanCb)
-        scope.launch {
+        // (Android throws if Bluetooth is switched off at this very moment)
+        try { sc.startScan(listOf(filter), ss, scanCb) } catch (e: RuntimeException) {
+            scanning = false
+            AppState.log("Bluetooth scan couldn't start (${e.javaClass.simpleName}); trying again")
+            return scheduleReconnect(5000)
+        }
+        // One timer per scan: an earlier scan's timer must not cut this one short
+        scanTimeout?.cancel()
+        scanTimeout = scope.launch {
             delay(20000)                      // scan in bursts to save phone battery
             if (scanning) { stopScan(); AppState.connDetail.value = "Clip not found. Is it on?"; scheduleReconnect(15000) }
         }
@@ -389,6 +396,4 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         }
     }
 
-    @Suppress("unused")
-    private fun debugBytes(b: ByteArray) = ByteArrayOutputStream().apply { write(b) }.size()
 }

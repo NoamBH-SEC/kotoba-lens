@@ -12,6 +12,14 @@ TEST(crc32_matches_java_crc32) {
   CHECK_EQ(crc32Update(0, nullptr, 0), 0u);
 }
 
+TEST(time_limits_end_and_stay_ended) {
+  CHECK(!limitActive(0, 0));
+  CHECK(!limitActive(0x90000000u, 0));                 // no limit set, after 24.8 days: still none
+  CHECK(limitActive(1000, 121001));
+  CHECK(!limitActive(121001, 121001));
+  CHECK(limitActive(0xFFFFFF00u, 0x00000101u));        // across millis() wrapping round
+}
+
 static std::string hex(const uint8_t *h) { char s[65]; for (int i = 0; i < 32; i++) sprintf(s + 2 * i, "%02x", h[i]); return s; }
 
 TEST(sha256_known_vectors_and_pieces) {

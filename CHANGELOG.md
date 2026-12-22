@@ -2,6 +2,32 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.141
+- **Pause, Talk and "Hi ESP" now silence a sentence that's still being made.** They only stopped speech that was already playing, so a sentence could start a few seconds after you paused, or over your question. Automatic sentences also stay quiet while you're talking.
+- **Privacy: nothing is saved while paused.** With "Keep every photo" on, a photo that arrived while paused (one already on its way, or a press of the clip's button) was still saved. A press while paused now gives the paused beep.
+- **Private places work as described.** The automatic pause could resume inside a private place on an old location, undo your own Resume in the app after 2 minutes, or lift a pause you had made yourself when you left. Your own choice now wins, from the app, notification, watch or earbuds as well as the clip.
+- **The assistant knows the date and time**, and follows on from what you asked in the last 10 minutes even if automatic sentences came in between.
+- **Memories are no longer forgotten.** Only the latest 40 were used, and older ones were silently left out. Questions now use up to 200, each with the day it was saved. The typed Ask box uses them too (it had none).
+- **The recap, journal and day summary have room for the whole answer.** A long day could be cut off, and showed "The answer couldn't be read".
+- **Google Search being refused no longer uses up the model.** Search has its own free allowance, and some models have none; when it's refused the question is answered without it, instead of the model being marked as used up for the day.
+- **Usage counts are right.** Tries without internet and requests Google turned away were counted as used, which slowed automatic sentences for the rest of the day.
+- **Notification:** its Pause/Resume button and battery follow every change (a pause on the clip, or while the clip isn't connected, left it wrong).
+- **While the app runs for days:** old history is deleted every day and your Anki words are re-read every 6 hours. Both only happened when the app started.
+- Fixed: the Talk box could stay on "Understanding what you said…" when no recording arrived.
+- Fixed: a crash in History and Last hour when two lines had the same time. A card photo the clip sends twice is only added once.
+- Fixed: cards already sent to Anki weren't marked as sent if AnkiDroid stopped part way.
+- **Watch:** shows when the phone app has disconnected (it kept saying "Connected"), and says so if a button press can't reach the phone.
+- **Clip:** after 25 days without a restart the pairing window could open again by itself; it can't now. A damaged photo on the microSD card no longer blocks the ones behind it: it's moved to the card's main folder. Needs the new clip firmware.
+
+## 2.0.137
+- Build only: "Publish as a test release" on the Actions page puts test firmware under Show earlier versions. The app and firmware are the same as 2.0.136.
+
+## 2.0.136
+- **History: day summaries are shown formatted**, and new photos and sentences appear in History and Photos and storage straight away.
+
+## 2.0.133
+- Fixes from a full code audit (Bluetooth, video recording, updates, saved files and secrets), and the first release signed with the new key.
+
 ## 2.0.129
 - **Asking always works like the assistant, in both modes.** "Hi ESP", Talk, the Ask box and 3 presses give a command or one plain answer. In Japanese mode the answer is in English, and any Japanese in it (a translation, "how do I say…") is said after it in a Japanese voice, with its reading in the Talk box and History. A spoken question no longer makes a flashcard by itself; cards come from sentences.
 - **Practice only when you start it: Learn → Practice.** "Start a conversation" or "Check my pronunciation" (it says the last sentence; say it back for a score and a tip). While practice is open, Talk and 3 presses go to it, and Home says so with an End button. "Hi ESP" still asks as usual. Practice ends with End, or after 10 minutes without talking. The "Talk in conversations", "Pronunciation practice" and "How do I say…?" switches are gone; the buttons replace them. An open quiz question still takes Talk and 3 presses as its answer.

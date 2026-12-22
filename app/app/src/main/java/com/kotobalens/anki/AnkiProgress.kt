@@ -45,8 +45,9 @@ class AnkiProgress(private val ctx: Context) {
 
     private fun save(s: Snapshot) {
         cached = s
-        cacheFile.writeText(JSONObject().put("known", JSONArray(s.known)).put("recent", JSONArray(s.recent))
-            .put("next", JSONArray(s.next)).put("time", s.time).put("weak", JSONArray(s.weak)).toString())
+        com.kotobalens.data.TextFiles.writeAtomically(cacheFile, JSONObject().put("known", JSONArray(s.known))
+            .put("recent", JSONArray(s.recent)).put("next", JSONArray(s.next)).put("time", s.time)
+            .put("weak", JSONArray(s.weak)).toString())
     }
 
     /** Words from notes matching an Anki search, using each note type's "Word" field. */
@@ -148,7 +149,7 @@ class AnkiProgress(private val ctx: Context) {
         val hit = offered.firstOrNull { it in forms || ja.contains(it) } ?: return ""
         val counts = usedToday().toMutableMap()
         counts[hit] = (counts[hit] ?: 0) + 1
-        runCatching { usedFile.writeText(JSONObject().put("day", today()).put("counts", JSONObject(counts as Map<*, *>)).toString()) }
+        runCatching { com.kotobalens.data.TextFiles.writeAtomically(usedFile, JSONObject().put("day", today()).put("counts", JSONObject(counts as Map<*, *>)).toString()) }
         AppState.log("Practice word used: $hit (${counts[hit]}× today)")
         return hit
     }
