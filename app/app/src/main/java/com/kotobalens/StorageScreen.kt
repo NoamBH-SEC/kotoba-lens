@@ -240,7 +240,7 @@ fun StorageScreen(onBack: () -> Unit) {
             }
             GroupItem { OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
                 scope.launch(Dispatchers.IO) { compressNow(store, s) }
-            }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress ${counted(waiting, "photo")}" }) } }
+            }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress ${counted(waiting, "photo")}" }) } } }
 
             Group("Delete", footer = "Asks first. Flashcards, Anki, your journal and saved things are never deleted here.") {
             ListRow(if (all) "Delete all photos" else "Delete ${counted(chosenPhotos.size, "photo")}", danger = true, chevron = false,
