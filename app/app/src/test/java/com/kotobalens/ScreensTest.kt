@@ -8,10 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.kotobalens.assist.Reminder
 import com.kotobalens.assist.Reminders
@@ -92,7 +89,10 @@ class ScreensTest {
         // Photos and lists are read in the background: give them a moment
         val end = System.currentTimeMillis() + wait
         while (System.currentTimeMillis() < end) { rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(40) }
-        val b = rule.onRoot().captureToImage().asAndroidBitmap()
+        val b = rule.runOnUiThread {
+            val v = rule.activity.window.decorView
+            Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
+        }
         File(out, "$name.webp").outputStream().use { @Suppress("DEPRECATION") b.compress(Bitmap.CompressFormat.WEBP, 70, it) }
         assertTrue(File(out, "$name.webp").length() > 1000)
     }
