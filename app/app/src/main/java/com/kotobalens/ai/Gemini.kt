@@ -40,6 +40,8 @@ class Gemini(ctx: Context) {
     private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val minuteBlock = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val noAudio: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()   // "Audio input modality is not enabled"
+    /** Google Search was refused for now (it has its own, smaller free allowance): answer without it until then. */
+    @Volatile private var searchOffUntil = 0L
     /** The daily call counters are read, increased and written back: one call at a time. */
     private val quotaLock = Any()
 
@@ -322,8 +324,10 @@ class Gemini(ctx: Context) {
         for (model in order) {
             if (!available(model)) continue
             triedAny = true
+            var useSearch = search && System.currentTimeMillis() >= searchOffUntil
+            var searchRefused = false
             for (attempt in 0 until 6) {
-                val body = buildRequest(system, parts, json, search, temperature, dropped[model] ?: 0, maxTokens)
+                val body = buildRequest(system, parts, json, useSearch, temperature, dropped[model] ?: 0, maxTokens)
                 val t0 = System.currentTimeMillis()
                 val h = post(model, body)
                 if (countsAsCall(h.code)) countCall(model)
@@ -341,6 +345,10 @@ class Gemini(ctx: Context) {
                     }.getOrDefault("")
                     if (text.isNotBlank()) {
                         AppState.modelUsed.value = model
+                        if (searchRefused) {          // it was the search that was over its limit, not the model
+                            searchOffUntil = System.currentTimeMillis() + 3_600_000L
+                            AppState.log("Google Search isn't available on the free allowance right now: answering without it for an hour")
+                        }
                         if (cutOff(h.body)) AppState.log("$model: the answer was cut off at $maxTokens tokens")
                         return AiResult(true, text, model)
                     }
@@ -351,13 +359,16 @@ class Gemini(ctx: Context) {
                 lastError = "$model: $msg"
                 when {
                     h.code < 0 -> return AiResult(false, "", model, "No internet connection", noConnection = true)
+                    // Search has its own allowance (none on some free models): try the same model without it before
+                    // calling the model used up, which would also stop its sentences for the day, or the key refused
+                    (h.code == 429 || h.code == 403) && useSearch -> { useSearch = false; searchRefused = true }
                     (h.code == 400 && "api key" in msg.lowercase()) || h.code == 401 || h.code == 403 ->
                         return AiResult(false, "", model, "The API key was refused: check it in Settings")
                     h.code == 429 -> { handleLimit(model, msg, h.body); break }
                     h.code == 404 -> { missing.add(model); AppState.log("$model not found, skipping it"); break }
                     // A model that can't take sound (Gemma): leaving settings out won't change that
                     h.code == 400 && "modality" in msg.lowercase() -> { noAudio.add(model); break }
-                    h.code == 400 && dropNext(model, msg, search) ->
+                    h.code == 400 && dropNext(model, msg, useSearch) ->
                         AppState.log("$model rejected a setting, retrying without it")
                     else -> break
                 }
