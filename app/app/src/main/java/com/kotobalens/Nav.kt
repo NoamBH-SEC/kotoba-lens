@@ -6,30 +6,46 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 
 /**
- * Where you are in the app: the tab, and the screen open inside History and Settings. Kept here (not
- * inside each screen) so one screen can open another, like Settings → History and photos → Photos and storage,
- * and so Back can step out one level at a time.
+ * Where you are in the app: the tab, and the screen open inside it. Kept here (not inside each screen) so one screen
+ * can open another, and so Back can step out one level at a time.
  */
 object Nav {
-    val tab = mutableStateOf(0)                 // 0 Home, 1 History, 2 Learn, 3 Clip, 4 Settings
+    const val HOME = 0; const val HISTORY = 1; const val LEARN = 2; const val CLIP = 3; const val SETTINGS = 4; const val AGENDA = 5
+
+    val tab = mutableStateOf(HOME)
+    /** The tab Settings was opened from: Back goes there. */
+    private var before = HOME
     val historyView = mutableStateOf("days")    // "days" or "photos"
+    val historyPart = mutableStateOf("said")    // said, journal, summary, saved
     val settingsPage = mutableStateOf("")       // "" = the overview
     val learnView = mutableStateOf("main")      // "main" or "cards" (the flashcard manager)
     val clipView = mutableStateOf("main")       // "main" or "video"
-    val tipsStep = mutableIntStateOf(0)         // where you are in Settings > Tips
+    val tipsStep = mutableIntStateOf(0)         // where you are in Settings → How it works
 
     // Scroll positions, kept here so opening a screen and coming Back lands where you were
+    val homeScroll = ScrollState(0)
+    val agendaScroll = ScrollState(0)
+    val clipScroll = ScrollState(0)
     val settingsScroll = ScrollState(0)
-    val historyScroll = ScrollState(0)
     val learnScroll = ScrollState(0)
     val cardsList = LazyListState()
     val historyList = LazyListState()
 
-    /** Opens a place in the app (used by Tips → Show me). */
-    fun go(tabIndex: Int, settings: String = "", learn: String = "main", history: String = "days") {
-        settingsPage.value = settings
+    fun openSettings(page: String = "") {
+        if (tab.value != SETTINGS) before = tab.value
+        settingsPage.value = page
+        tab.value = SETTINGS
+    }
+
+    /** Back from the first screen of a tab: Settings goes to where it was opened from, the others to Home. */
+    fun back() { tab.value = if (tab.value == SETTINGS) before else HOME }
+
+    /** Opens a place in the app. */
+    fun go(tabIndex: Int, settings: String = "", learn: String = "main", history: String = "days", part: String = "said") {
+        if (tabIndex == SETTINGS) { openSettings(settings); return }
         learnView.value = learn
         historyView.value = history
+        historyPart.value = part
         tab.value = tabIndex
     }
 }

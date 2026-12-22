@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.142
+- **Timers and reminders by voice.** "Set a timer for 10 minutes", "Remind me tomorrow at 9 to buy milk", "every weekday at 8", "add 5 minutes to the timer", "what reminders do I have?", "cancel the pasta timer". They go off with the app closed, are said out loud up to 4 times until you answer (press the clip twice, or say "Hi ESP, done"), and one you miss stays as a notification.
+- **You always hear whether it worked.** Everything it adds is saved first, read back from the phone and then said: "Reminder set for today at 6 PM: call Dana." If anything goes wrong you hear that nothing was added. If you can't be reached by voice (a call, the volume off), the same words come as a notification.
+- **"Remember where I put this"** takes a photo and saves the place. Ask "where are my keys?" later.
+- **Ask your history.** "What was that restaurant sign yesterday?" searches everything the clip has seen and shows the photo. History has a search box too.
+- **Calendar.** "What's on tomorrow?" reads it out; "add dentist on Thursday at 3" asks for a yes first (said, or tapped), says if you already have something then, and says when it's in. What's in your calendar is never sent to the AI. Allow it on the new Agenda tab.
+- **"Cancel that"** undoes the last thing it added.
+- **A new look.** Every screen is redesigned: one clear action at a time, settings in plain groups with a search box, much less text, and new light and dark colours. New Agenda tab; Settings moved to the gear at the top.
+- A voice question after a slow answer says "Still working on it", and a recording that never arrives from the clip is said out loud instead of only shown.
+- Fixed: the phone's own voice could stay silent after Android updated or restarted it. Gemini taking too long was shown as "No internet connection".
+- The clip's firmware is the same as 2.0.141.
+
 ## 2.0.141
 - **Pause, Talk and "Hi ESP" now silence a sentence that's still being made.** They only stopped speech that was already playing, so a sentence could start a few seconds after you paused, or over your question. Automatic sentences also stay quiet while you're talking.
 - **Privacy: nothing is saved while paused.** With "Keep every photo" on, a photo that arrived while paused (one already on its way, or a press of the clip's button) was still saved. A press while paused now gives the paused beep.

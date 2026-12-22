@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -25,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -93,9 +96,10 @@ fun rememberRangeState(preset: String = "1d") = remember { RangeState(preset) }
 fun TimeRangePicker(state: RangeState, label: String = "Time", allowAll: Boolean = true) {
     val options = RangeState.PRESETS.map { it.id to it.name } +
         (if (allowAll) listOf("all" to "Everything") else emptyList()) + ("custom" to "Choose dates")
-    if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(top = K.s8, bottom = K.s4))
-    WheelPicker(options, state.preset, { state.choose(it) }, Modifier.padding(bottom = K.s8))
+    var open by remember { mutableStateOf(false) }
+    Group { ListRow(label, value = options.first { it.first == state.preset }.second,
+        trailing = { androidx.compose.material3.Icon(KIcons.ChevronDown, null, Modifier.padding(start = K.s4).size(18.dp), tint = K.BorderStrong) }) { open = true } }
+    if (open) PickDialog(label, options, state.preset, { open = false }) { open = false; state.choose(it) }
     if (state.preset != "custom") return
 
     var editing by remember { mutableStateOf("") }          // "fromDate", "fromTime", "toDate", "toTime"
@@ -190,14 +194,11 @@ fun DayPicker(day: String, onDay: (String) -> Unit) {
             else -> java.time.format.DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.getDefault()).format(date)
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = K.s8)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
         IconAction(KIcons.Back, "Day before", { onDay(date.minusDays(1).toString()) })
-        Text(nice, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(horizontal = K.s4))
+        Text(nice, style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f)
+            .clip(K.control).clickable(onClickLabel = "Pick a day") { open = true }.padding(vertical = 10.dp))
         IconAction(KIcons.ChevronRight, "Day after", { onDay(date.plusDays(1).toString()) }, enabled = date < today)
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Choice("", listOf(today.toString() to "Today", today.minusDays(1).toString() to "Yesterday"), day) { onDay(it) }
-        Column(Modifier.padding(vertical = K.s8)) { OutlinedButton(onClick = { open = true }) { Text("Pick a day") } }
     }
     if (open) {
         val todayUtc = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

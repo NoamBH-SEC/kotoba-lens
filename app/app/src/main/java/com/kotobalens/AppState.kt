@@ -63,7 +63,7 @@ object AppState {
 
     // ---- Talk: what you said and the answer, shown on Home for this session only (cleared when the app is
     // opened again, or 30 minutes after the last talk)
-    class TalkTurn(val heard: String, val answer: String, val sub: String = "")
+    class TalkTurn(val heard: String, val answer: String, val sub: String = "", val photo: String = "")
     val talk = MutableStateFlow(listOf<TalkTurn>())
     /** Where the talk is now: "recording", "understanding", an error to show, or "". */
     val talkStep = MutableStateFlow("")
@@ -74,11 +74,13 @@ object AppState {
      * a minute after the last step, so a recording that never arrives can't keep them quiet for good.
      */
     fun talking(now: Long = System.currentTimeMillis()): Boolean =
-        talkStep.value in setOf("wake", "recording", "understanding") && now - talkAt < 60_000L
+        talkStep.value in setOf("wake", "recording", "understanding", "answer") && now - talkAt < 60_000L
     fun talkStepTo(step: String) { talkAt = System.currentTimeMillis(); talkStep.value = step }
-    fun talkAdd(heard: String, answer: String, sub: String = "") {
+    /** A question it asked and is waiting on ("Add Dentist…? Say yes or no."), with buttons in the app. */
+    val pending = MutableStateFlow<com.kotobalens.features.Assistant.Pending?>(null)
+    fun talkAdd(heard: String, answer: String, sub: String = "", photo: String = "") {
         talkAt = System.currentTimeMillis()
-        talk.value = (talk.value + TalkTurn(heard, answer, sub)).takeLast(5)
+        talk.value = (talk.value + TalkTurn(heard, answer, sub, photo)).takeLast(8)
         talkStep.value = ""
     }
     fun talkClear() { talk.value = emptyList(); talkStep.value = "" }

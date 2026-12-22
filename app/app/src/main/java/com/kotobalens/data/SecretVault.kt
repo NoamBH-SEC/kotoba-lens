@@ -49,7 +49,7 @@ class SecretVault(
             cipher(v)
         } catch (e: SealException) {
             cache[k] = v   // usable until the app restarts, but never written down unencrypted
-            onProblem(k, "Couldn't save $k securely, so it wasn't saved: ${e.message}")
+            onProblem(k, "This wasn't saved, because the phone couldn't encrypt it. Try again. (${e.message})")
             return false
         }
         write(k, sealed)

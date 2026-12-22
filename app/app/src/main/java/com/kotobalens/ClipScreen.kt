@@ -60,126 +60,114 @@ fun ClipScreen() {
     val scope = rememberCoroutineScope()
     val ready = conn == Conn.READY
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    val capturing by AppState.capturing.collectAsState()
+    val running by AppState.running.collectAsState()
+    var showOlder by remember { mutableStateOf(false) }
+    var buttonGuide by remember { mutableStateOf(false) }
+    val vmode by AppState.clipVideo.collectAsState()
+
+    Column(Modifier.verticalScroll(Nav.clipScroll)) {
         ScreenHeader("Clip")
 
-        // ---- Status
         Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
-                modifier = Modifier.padding(bottom = K.s8)) {
-                StatusDot(if (ready) K.Green else if (conn == Conn.OFF) K.Solid else K.Amber)
-                Text(when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
-                    Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Off" }, style = MaterialTheme.typography.titleSmall)
-                if (ready) { Spacer(Modifier.width(K.s4)); WifiIcon(wifiState) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (!running) "Not connected" else when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
+                        Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Bluetooth is off" }, style = MaterialTheme.typography.titleLarge)
+                    Text(if (ready) "Firmware $fw" else "Press the clip's button to wake it", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                }
+                if (battery >= 0 && ready) Column(horizontalAlignment = Alignment.End) {
+                    Text("$battery%", style = MaterialTheme.typography.titleLarge, color = if (battery <= 15) K.Red else K.Text)
+                    Text("Battery", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                }
             }
-            Fact("Battery", if (battery >= 0) "$battery%  ($mv mV)" else "Not wired (two resistors, see the guide)")
-            Fact("microSD card", if (sd) "In use" + (if (queued > 0) ", $queued photos waiting" else "") else "None (optional)")
-            if (s.wifiPhotos) Fact("Wi-Fi photos", when (wifiState) {
-                "ready" -> "On ($ip)"
-                "connecting" -> "Joining the Wi-Fi…"
-                "failed" -> "Couldn't join yet; trying every 10 seconds (check the name and password)"
-                "unreachable" -> "The phone can't reach the clip; see the guide. Checking again every 10 seconds"
-                "no network saved" -> "No network saved yet"
-                else -> "Off (only on a saved network)"
-            })
-            Fact("Speaker", if (speaker) "Fitted" else "Not fitted")
-            Fact("Microphone", if (mic) "Working" else "Off")
-            Fact("Firmware", fw.ifEmpty { "Unknown until connected" }, mono = fw.isNotEmpty())
+            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s16)) {
+                if (!running) Button(onClick = { NarratorService.start(ctx, capture = false) }) { Text("Connect") }
+                else {
+                    if (!ready) OutlinedButton(onClick = { service()?.reconnect() }) { Text("Try again") }
+                    OutlinedButton(onClick = { NarratorService.stop(ctx) }) { Text("Disconnect") }
+                }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-            OutlinedButton(onClick = {
-                val svc = service() ?: return@OutlinedButton
+
+        Group {
+            SwitchRow("Capture automatically", if (capturing) "Speaks about what you see by itself" else "Only when you press the button", capturing, enabled = running) {
+                service()?.setCapturing(it)
+            }
+            ListRow("Video", value = if (vmode.startsWith("rec")) "Recording" else "", icon = null) { Nav.clipView.value = "video" }
+        }
+
+        Group("Wi-Fi") {
+            SwitchRow("Clip Wi-Fi", "Used for video and full-size photos", s.clipWifi) {
+                s.clipWifi = it; if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()
+            }
+            if (s.clipWifi) GroupItem { ClipWifiControls(ready, wifiState, ip) }
+            ListRow("Networks", value = s.clipNetworks.size.let { if (it == 0) "None" else "$it saved" }) { Nav.openSettings("wifi") }
+        }
+
+        Group("Parts") {
+            ListRow("Memory card", value = if (!ready) "" else if (sd) (if (queued > 0) "$queued photos waiting" else "In use") else "None",
+                sub = if (sdMsg == "Checking…") "Checking…" else sdMsg, enabled = ready, chevron = false) {
+                val svc = service() ?: return@ListRow
                 sdMsg = "Checking…"
                 svc.checkSdCard()
                 scope.launch {
                     kotlinx.coroutines.delay(2500)
-                    sdMsg = if (AppState.clipSdCard.value) "Card found" +
-                        (AppState.clipQueued.value.takeIf { it > 0 }?.let { ", $it photos waiting (sending now)" } ?: "")
-                    else "No card found. The clip also checks by itself every 3 hours and when the phone connects."
+                    sdMsg = if (AppState.clipSdCard.value) "Card found" else "No card found"
                 }
-            }, enabled = ready, loading = sdMsg == "Checking…") { Text("Check microSD card now") }
-            if (!ready) OutlinedButton(onClick = { service()?.reconnect() }) { Text("Reconnect") }
-        }
-        if (sdMsg.isNotEmpty() && sdMsg != "Checking…") Hint(sdMsg, Modifier.padding(top = K.s4))
-
-        SwitchRow("Clip Wi-Fi", if (s.clipWifi) "The clip joins Wi-Fi when it's useful: Wi-Fi photos at home, and the " +
-            "Video screen (home Wi-Fi or your hotspot)." else "Off: the clip never joins Wi-Fi. Everything goes over Bluetooth.",
-            s.clipWifi) { s.clipWifi = it; if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged() }
-        ClipWifiControls(ready, wifiState, ip)
-
-        // ---- Video
-        Title("Video")
-        val vmode by AppState.clipVideo.collectAsState()
-        Hint(if (vmode.startsWith("rec")) "Recording on the clip's card now." else
-            "Record 960×540 video with sound on the clip's card, watch live, and make 720p MP4s (optionally smoothed to 60 fps).")
-        Button(onClick = { Nav.clipView.value = "video" }, modifier = Modifier.padding(top = K.s8)) { Text("Open Video") }
-
-        // ---- Button guide
-        Title("The clip's button")
-        for ((press, what) in listOf("1 press" to "Describe now", "2 presses" to "Repeat, or hear the quiz answer",
-            "3 presses" to "Talk to it", "4 presses" to "Start or stop video (needs a card)", "Hold 2 s" to "Pause or resume",
-            "Hold 6 s" to "Let a new phone pair")) {
-            Row(Modifier.padding(vertical = 3.dp)) {
-                Text(press, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.width(88.dp))
-                Text(what, style = MaterialTheme.typography.bodySmall)
             }
+            ListRow("Microphone", value = if (!ready) "" else if (mic) "Working" else "Not working")
+            ListRow("Speaker", value = if (!ready) "" else if (speaker) "Fitted" else "Not fitted")
+            if (ready && mv > 0) ListRow("Battery voltage", value = "${"%.2f".format(mv / 1000.0)} V")
         }
-        Hint("Clip settings (camera, away mode, Wi-Fi, parts) are in Settings → The clip.", Modifier.padding(top = K.s8))
 
-        // ---- Updates (the app and the clip together; also in Settings -> About and updates)
-        Title("Updates")
-        UpdatesSection()
+        Group("Button") {
+            ListRow("What the button does", trailing = { Icon(KIcons.ChevronDown, null, Modifier.size(18.dp), tint = K.BorderStrong) }) { buttonGuide = !buttonGuide }
+            if (buttonGuide) for ((press, what) in listOf("1 press" to "Look now", "2 presses" to "Repeat, or stop a reminder", "3 presses" to "Talk",
+                "4 presses" to "Start or stop video", "Hold 2 seconds" to "Pause or resume", "Hold 6 seconds" to "Pair a new phone")) ListRow(press, value = what)
+        }
 
-        Title("Earlier firmware")
-        Hint("Every build is kept on GitHub. If a new firmware doesn't behave as expected, put an earlier one back.")
-        if (older.isEmpty()) TextButton(onClick = {
-            scope.launch { Updater(ctx).recent().onSuccess { older = it }.onFailure { AppState.update.value = it.message ?: "Couldn't load" } }
-        }, modifier = Modifier.padding(top = K.s4)) { Text("Show earlier versions") }
-        for (r in older) {
-            Panel(Modifier.padding(vertical = K.s4)) {
+        UpdatesSection("Updates")
+
+        Group("Earlier firmware", footer = if (showOlder) "If a new version misbehaves, put an earlier one back." else "") {
+            ListRow(if (showOlder && older.isEmpty()) "Loading…" else "Show earlier versions", trailing = { Icon(KIcons.ChevronDown, null, Modifier.size(18.dp), tint = K.BorderStrong) }) {
+                showOlder = !showOlder
+                if (showOlder && older.isEmpty()) scope.launch {
+                    Updater(ctx).recent().onSuccess { older = it }.onFailure { showOlder = false; AppState.update.value = it.message ?: "Couldn't load" }
+                }
+            }
+            if (showOlder) for (r in older) GroupItem {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(r.version, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
-                    Text("  ·  " + r.date + (if (r.version == fw) "  ·  on the clip now" else ""),
-                        style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    Column(Modifier.weight(1f)) {
+                        Text(r.version, style = MaterialTheme.typography.titleSmall)
+                        Text(r.date + (if (r.version == fw) ", on the clip now" else ""), style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    }
+                    if (r.version != fw) TextButton(onClick = {
+                        val svc = service() ?: return@TextButton
+                        val b = svc.ble ?: return@TextButton
+                        svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
+                    }, enabled = ready) { Text("Install") }
                 }
-                if (r.notes.isNotBlank()) Hint(r.notes.take(400), Modifier.padding(vertical = K.s4))
-                if (r.version != fw) OutlinedButton(onClick = {
-                    val svc = service() ?: return@OutlinedButton
-                    val b = svc.ble ?: return@OutlinedButton
-                    svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
-                }, enabled = ready) { Text("Put this version on the clip") }
+                if (r.notes.isNotBlank()) Text(r.notes.replace("**", "").take(160), style = MaterialTheme.typography.bodySmall, color = K.TextMuted,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = K.s4))
             }
         }
+        if (showOlder && progress.isNotEmpty() && progress != "Checking…") Hint(progress, Modifier.padding(start = K.s16, top = K.s8))
 
-        // ---- Pairing (destructive action last)
-        Title("Pairing")
-        Hint("The first time, the clip pairs by itself while this app is open. To pair a new phone, hold the clip's " +
-            "button for 6 seconds until the light blinks.")
-        OutlinedButton(onClick = { confirmForget = true }, danger = true, modifier = Modifier.padding(top = K.s8)) {
-            Text("Forget this clip")
+        Group("Pairing", footer = "To pair a new phone, hold the clip's button for 6 seconds until its light blinks.") {
+            ListRow("Forget this clip", danger = true, chevron = false) { confirmForget = true }
         }
         Spacer(Modifier.height(K.s32))
     }
 
     if (confirmForget) AlertDialog(
-        onDismissRequest = { confirmForget = false },
+        onDismissRequest = { confirmForget = false }, shape = K.floating, containerColor = K.Panel,
         title = { Text("Forget this clip?") },
-        text = { Text("The phone disconnects and forgets the clip. To use it again, hold its button for 6 seconds " +
-            "and keep this app open. Your history and settings stay.") },
+        text = { Text("To use it again, hold its button for 6 seconds with this app open. Your history and settings stay.") },
         confirmButton = { OutlinedButton(onClick = { confirmForget = false; service()?.forgetClip() }, danger = true) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
     )
 }
-
-@Composable
-private fun Fact(label: String, value: String, mono: Boolean = false) {
-    Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.width(112.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            fontFamily = if (mono) FontFamily.Monospace else null)
-    }
-}
-
 
 /** The clip's Wi-Fi as a small icon: green connected, amber joining, red a problem, grey off. */
 @Composable
@@ -201,19 +189,18 @@ private fun ClipWifiControls(ready: Boolean, state: String, ip: String) {
     var why by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val wifi = service()?.wifi
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8),
-        modifier = Modifier.padding(top = K.s8)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s12)) {
         WifiIcon(if (ready) state else "off")
         Text(when {
-            !ready -> "Wi-Fi: connect the clip first"
-            !s.clipWifi -> "Wi-Fi: switched off"
-            state == "ready" -> "On Wi-Fi" + (if (net.isNotEmpty()) " \"$net\"" else "") + (if (ip.isNotEmpty()) " ($ip)" else "")
+            !ready -> "Connect the clip first"
+            !s.clipWifi -> "Switched off"
+            state == "ready" -> "Connected" + (if (net.isNotEmpty()) " to $net" else "")
             state == "connecting" -> "Joining Wi-Fi" + (if (net.isNotEmpty()) " \"$net\"" else "") + "…"
-            state == "failed" -> "Couldn't join" + (if (net.isNotEmpty()) " \"$net\"" else "") + " (check its password in Settings)"
-            state == "unreachable" -> "On Wi-Fi, but the phone can't reach it (a VPN, or a router that keeps devices apart)"
-            state == "no network saved" -> "No network saved for the clip yet (Settings → The clip → Wi-Fi)"
-            else -> "Not on Wi-Fi now"
-        }, style = MaterialTheme.typography.bodySmall)
+            state == "failed" -> "Couldn't join" + (if (net.isNotEmpty()) " \"$net\"" else "") + ". Check its password"
+            state == "unreachable" -> "Joined, but the phone can't reach it. Is a VPN on?"
+            state == "no network saved" -> "No network saved yet"
+            else -> "Joins when it's needed"
+        }, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
     }
     if (ready && s.clipWifi) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
         if (state == "ready" || state == "connecting" || state == "unreachable") {
@@ -236,12 +223,11 @@ private fun ClipWifiControls(ready: Boolean, state: String, ip: String) {
         service()?.wifi?.locationAllowed(); why = ""
     }
     if (ready && s.clipWifi && wifi != null && !wifi.hasLocation()) {
-        Hint("The app can't see which Wi-Fi the phone is on: Location isn't allowed. Choose \"While using the app\" " +
-            "(\"Only this time\" runs out when the app closes, and the clip then stops joining).", Modifier.padding(top = K.s8))
+        Hint("To follow your phone's Wi-Fi, the app needs Location. Choose \"While using the app\".", Modifier.padding(top = K.s8))
         OutlinedButton(onClick = { askLoc.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
             android.Manifest.permission.ACCESS_COARSE_LOCATION)) }, modifier = Modifier.padding(top = K.s4)) { Text("Allow Location") }
     }
     if (why.isNotEmpty() && why != "Connecting…") Hint(why, Modifier.padding(top = K.s4))
     if (ready && s.clipWifi && wifi?.manual == true && state == "ready")
-        Hint("Stays on Wi-Fi for 10 minutes after Connect, then only when something needs it.", Modifier.padding(top = K.s4))
+        Hint("Stays on for 10 minutes.", Modifier.padding(top = K.s4))
 }

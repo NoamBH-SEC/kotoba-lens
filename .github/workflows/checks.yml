@@ -1,0 +1,57 @@
+# Checks a work-in-progress branch without publishing anything: compiles the phone and watch apps, runs the unit
+# tests, and draws every screen with sample data. The pictures are kept with the run (artifact "screens"), and
+# printed in the log as text so they can be looked at without downloading.
+name: Checks
+
+on:
+  push:
+    branches: ['claude/**']
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          gradle-version: "8.14.3"
+          cache-read-only: false
+
+      - name: Compile, unit tests and screens
+        working-directory: app
+        run: gradle :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug --continue --stacktrace
+
+      - name: Print what lint found
+        if: always()
+        run: cat app/app/build/reports/lint-results-debug.txt 2>/dev/null | head -150 || true
+
+      - name: Print the screens
+        if: always()
+        run: |
+          cd app/app/build/screens 2>/dev/null || exit 0
+          ls -la
+          for f in *.webp; do echo "SHOT-BEGIN $f"; base64 -w 3000 "$f" | sed 's/^/SHOT /'; echo "SHOT-END"; done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: screens
+          path: app/app/build/screens
+          retention-days: 5

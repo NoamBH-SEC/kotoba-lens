@@ -46,6 +46,7 @@ class Gemini(ctx: Context) {
     private val quotaLock = Any()
 
     companion object {
+        private const val TIMED_OUT = -2
         const val OPT_RES = 1
         const val OPT_THINK = 2
         const val OPT_JSON = 4
@@ -209,6 +210,8 @@ class Gemini(ctx: Context) {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             Http(code, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "")
+        } catch (e: java.net.SocketTimeoutException) {
+            Http(TIMED_OUT, e.message ?: "no answer in time")
         } catch (e: IOException) {
             Http(-1, e.message ?: "no connection")
         } finally {
@@ -358,6 +361,7 @@ class Gemini(ctx: Context) {
                 val msg = errorMessage(h)
                 lastError = "$model: $msg"
                 when {
+                    h.code == TIMED_OUT -> return AiResult(false, "", model, "Gemini took too long to answer")
                     h.code < 0 -> return AiResult(false, "", model, "No internet connection", noConnection = true)
                     // Search has its own allowance (none on some free models): try the same model without it before
                     // calling the model used up, which would also stop its sentences for the day, or the key refused

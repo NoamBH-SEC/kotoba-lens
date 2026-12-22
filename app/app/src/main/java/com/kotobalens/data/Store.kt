@@ -11,7 +11,7 @@ import java.time.ZoneId
 /** One thing the app said (or heard). Saved one per line in history/<date>.jsonl. */
 data class Entry(
     val time: Long,
-    val kind: String,          // "narrate", "assistant", "sign", "quiz", "voice", "recap"
+    val kind: String,          // "narrate", "assistant", "sign", "quiz", "voice", "calendar", "recap"
     val ja: String,
     val reading: String,
     val en: String,
@@ -21,16 +21,21 @@ data class Entry(
     val photo: String = "",    // file name in photos/, or ""
     val words: String = "",    // word-by-word breakdown as JSON: [{w, r, m, d, dr}]
     val practice: String = "", // a weak Anki word this sentence used on purpose, or ""
+    val seen: String = "",     // things and words in view, in English, so a search finds what the sentence left out
 ) {
     fun toJson(): JSONObject = JSONObject().put("time", time).put("kind", kind).put("ja", ja)
         .put("reading", reading).put("en", en).put("note", note).put("heard", heard)
         .put("model", model).put("photo", photo).put("words", words).put("practice", practice)
+        .also { if (seen.isNotEmpty()) it.put("seen", seen) }
 
     companion object {
+        /** Read out from your calendar: shown in History, but never sent to the AI. */
+        const val CALENDAR = "calendar"
         fun from(o: JSONObject) = Entry(
             o.optLong("time"), o.optString("kind"), o.optString("ja"), o.optString("reading"),
             o.optString("en"), o.optString("note"), o.optString("heard"), o.optString("model"),
             o.optString("photo"), o.optString("words"), o.optString("practice"),
+            o.optString("seen"),
         )
     }
 }
@@ -96,6 +101,9 @@ fun uniqueKeys(entries: List<Entry>): List<String> {
 
 data class Memory(val time: Long, val text: String)
 
+/** Where you said you put something, with the photo from that moment (kept until you delete it). */
+data class Thing(val time: Long, val item: String, val place: String, val heard: String = "", val photo: String = "")
+
 class Store(ctx: Context) {
     companion object {
         /** One lock for every Store, so the screens and the background service never write a file at once. */
@@ -106,10 +114,15 @@ class Store(ctx: Context) {
          */
         val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
         private fun changed() { changes.update { it + 1 } }
+        /** How the photo of where something was put is named. */
+        private const val THING = "thing_"
     }
 
     private val root = ctx.filesDir
     val photos = File(root, "photos").apply { mkdirs() }
+    /** Photos of where you put things: apart from the others, so clearing out old photos never removes them. */
+    private val thingPhotos = File(root, "things").apply { mkdirs() }
+    private val thingsFile = File(root, "things.jsonl")
     val audio = File(root, "audio").apply { mkdirs() }
     /** Pictures from the web chosen for flashcards. */
     val webPics = File(root, "webpics").apply { mkdirs() }
@@ -136,7 +149,8 @@ class Store(ctx: Context) {
         return name
     }
 
-    fun photoFile(name: String): File? = if (name.isBlank()) null else File(photos, name).takeIf { it.exists() }
+    fun photoFile(name: String): File? = if (name.isBlank()) null
+        else File(if (name.startsWith(THING)) thingPhotos else photos, name).takeIf { it.exists() }
 
     fun add(e: Entry) {
         synchronized(lock) { File(history, dayOf(e.time) + ".jsonl").appendText(e.toJson().toString() + "\n") }
@@ -157,6 +171,13 @@ class Store(ctx: Context) {
         TextFiles.tailLines(File(history, today() + ".jsonl"), n).mapNotNull { runCatching { Entry.from(JSONObject(it)) }.getOrNull() }
     }
 
+    /**
+     * [recent], as the AI may see it: what you asked about your calendar stays, what was read out from it doesn't.
+     * Your calendar is never sent to the AI.
+     */
+    fun recentForAi(n: Int): List<Entry> = recent(n).map {
+        if (it.kind == Entry.CALENDAR) it.copy(kind = "voice", en = "(read out from the calendar on the phone)") else it }
+
     // ---- Summaries ----
     fun saveSummary(day: String, text: String) = synchronized(lock) { TextFiles.writeAtomically(File(summaries, "$day.txt"), text) }
     fun summary(day: String): String = File(summaries, "$day.txt").let { if (it.exists()) it.readText() else "" }
@@ -168,8 +189,12 @@ class Store(ctx: Context) {
         File(journalDir, "$day.json").takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
 
     // ---- Memories ----
-    fun addMemory(text: String) = synchronized(lock) {
-        memoriesFile.appendText(JSONObject().put("time", System.currentTimeMillis()).put("text", text).toString() + "\n")
+    /** Returns when it was saved, which is also how it's found again to delete it. */
+    fun addMemory(text: String): Long = synchronized(lock) {
+        val at = System.currentTimeMillis()
+        memoriesFile.appendText(JSONObject().put("time", at).put("text", text).toString() + "\n")
+        changed()
+        at
     }
     fun memories(): List<Memory> = synchronized(lock) {
         if (!memoriesFile.exists()) return emptyList()
@@ -183,6 +208,48 @@ class Store(ctx: Context) {
             JSONObject().put("time", it.time).put("text", it.text).toString() + "\n"
         })
     }
+
+    // ---- Where things are ----
+    /** Newest first. */
+    fun things(): List<Thing> = synchronized(lock) {
+        if (!thingsFile.exists()) return emptyList()
+        thingsFile.readLines().mapNotNull { l -> runCatching { JSONObject(l).let {
+            Thing(it.getLong("time"), it.getString("item"), it.optString("place"), it.optString("heard"), it.optString("photo")) } }.getOrNull() }
+            .sortedByDescending { it.time }
+    }
+    private fun writeThings(l: List<Thing>) = TextFiles.writeAtomically(thingsFile, l.sortedBy { it.time }.joinToString("") {
+        JSONObject().put("time", it.time).put("item", it.item).put("place", it.place).put("heard", it.heard).put("photo", it.photo).toString() + "\n" })
+
+    /** Saves it and returns it as read back. */
+    fun addThing(item: String, place: String, heard: String, jpeg: ByteArray?): Thing = synchronized(lock) {
+        val at = System.currentTimeMillis()
+        val name = if (jpeg == null) "" else "$THING$at.jpg".also { TextFiles.writeAtomically(File(thingPhotos, it), jpeg) }
+        writeThings(things() + Thing(at, item, place, heard, name))
+        changed()
+        things().first { it.time == at }
+    }
+    fun deleteThing(time: Long) = synchronized(lock) {
+        val all = things()
+        all.filter { it.time == time }.forEach { if (it.photo.isNotEmpty()) File(thingPhotos, it.photo).delete() }
+        writeThings(all.filter { it.time != time })
+        changed()
+    }
+
+    // ---- Search ----
+    /** The lines of history that best match any of [terms], best first. Read a day at a time, off the main thread. */
+    fun search(terms: List<String>, from: Long, to: Long, max: Int): List<Entry> {
+        if (terms.isEmpty()) return emptyList()
+        val all = daysBetween(from, to).flatMap { entries(it) }.filter { it.time in from until to }
+        val docs = all.mapIndexed { i, e -> com.kotobalens.assist.Search.Doc(i, e.time,
+            listOf(e.ja, e.reading, e.en, e.note, e.heard, e.seen, wordForms(e.words)).joinToString(" ")) }
+        return com.kotobalens.assist.Search.rank(docs, terms, max).map { all[it.index] }
+    }
+
+    /** The dictionary forms and meanings in a sentence's word breakdown, so 飾る and "decorate" find 飾って. */
+    private fun wordForms(words: String): String = if (words.isBlank()) "" else runCatching {
+        val a = org.json.JSONArray(words)
+        (0 until a.length()).joinToString(" ") { i -> a.getJSONObject(i).let { it.optString("d") + " " + it.optString("dr") + " " + it.optString("m") } }
+    }.getOrDefault("")
 
     // ---- Flashcards ----
     fun cards(): List<Card> = synchronized(lock) {

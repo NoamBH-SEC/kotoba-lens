@@ -24,7 +24,7 @@ import org.json.JSONObject
  * The brain: what happens when a photo, a button press or a voice recording arrives from the clip.
  */
 class Pipeline(
-    ctx: Context,
+    private val ctx: Context,
     private val store: Store,
     private val gemini: Gemini,
     private val offline: OfflineAi,
@@ -33,12 +33,33 @@ class Pipeline(
     private val ankiProgress: com.kotobalens.anki.AnkiProgress,
     /** Carries out a spoken command ("Hi ESP, start recording"): video_start, video_stop, pause, resume, look. */
     private val onCommand: (String) -> Unit = {},
+    /** Records a short answer on the clip (after a question like "Add it? Say yes or no"). False if it can't. */
+    private val listenForAnswer: suspend () -> Boolean = { false },
 ) {
     private val s = Settings.get(ctx)
     private val busy = Mutex()
 
     /** Assistant mode: a general smart-glasses assistant, with nothing Japanese unless you ask or it's in view. */
     private val assistantMode get() = s.mode == "assistant"
+
+    /** Answers questions and does what you ask (timers, reminders, calendar, finding things). */
+    val assistant = Assistant(ctx, store, gemini, speech, { ok -> beep(if (ok) Protocol.BEEP_READY else Protocol.BEEP_ERROR) },
+        { freshPhoto() }, { forAi(it, 1024) }, listenForAnswer) { intent, heard -> command(intent, heard) }
+
+    /** Someone is waiting for the photo the clip was just asked for ("remember where I put this"). */
+    @Volatile private var photoWaiter: kotlinx.coroutines.CompletableDeferred<ByteArray?>? = null
+
+    /** Asks the clip for a photo now and waits for it (at most 15 s). Null if paused, not connected or nothing came. */
+    private suspend fun freshPhoto(): ByteArray? {
+        if (AppState.paused.value) return null
+        val b = ble() ?: return null
+        if (!b.ready) return null
+        val d = kotlinx.coroutines.CompletableDeferred<ByteArray?>()
+        photoWaiter = d
+        return try {
+            if (!b.command(Protocol.CMD_CAPTURE)) null else kotlinx.coroutines.withTimeoutOrNull(15_000) { d.await() }
+        } finally { photoWaiter = null }
+    }
 
     private var lastPhoto: ByteArray? = null
     private var lastPhotoAt = 0L
@@ -96,6 +117,7 @@ class Pipeline(
                 AppState.log("Photo not used: face blur failed (${b.reason}). With Blur faces on, a photo that " +
                     "can't be blurred is never sent or saved.")
                 if (reason == Protocol.REASON_BUTTON || reason == Protocol.REASON_REQUEST) beep(Protocol.BEEP_ERROR)
+                if (reason == Protocol.REASON_REQUEST) photoWaiter?.complete(null)
                 return
             }
         }
@@ -106,6 +128,10 @@ class Pipeline(
             onAwayPhoto(full, jpeg, takenAt); return
         }
         if (AppState.paused.value) return            // (paused while its faces were being blurred)
+        if (reason == Protocol.REASON_REQUEST) photoWaiter?.let { w ->      // asked for by the assistant: no sentence about it
+            lastPhoto = jpeg; lastPhotoAt = System.currentTimeMillis()
+            if (w.complete(full)) return
+        }
         // "Keep every photo" (for time-lapses): saved now, even if no sentence is made for it
         val kept = if (s.keepAllPhotos) store.savePhoto(full, System.currentTimeMillis()) else ""
         lastPhoto = jpeg
@@ -189,7 +215,7 @@ class Pipeline(
     private suspend fun describe(jpeg: ByteArray, pressed: Boolean, silent: Boolean = false,
                                  time: Long = System.currentTimeMillis(), full: ByteArray = jpeg, kept: String = "") {
         status(if (silent) "Catching up on photos taken while away…" else "Looking…")
-        val recent = store.recent(5)
+        val recent = store.recentForAi(5)
         if (assistantMode) { describeAssistant(jpeg, pressed, silent, time, full, kept, recent); return }
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt(weakPicks = 3) else null
         val (sys, user) = Prompts.narrate(s, recent, pressed, vocab)
@@ -206,7 +232,7 @@ class Pipeline(
         val wordsJson = o.optJSONArray("words")?.toString() ?: ""
         val practice = vocab?.let { ankiProgress.noteUsed(it.weak, ja, wordsJson) } ?: ""
         val e = Entry(now, if (silent) "away" else if (note.isNotEmpty()) "sign" else "narrate",
-            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo, wordsJson, practice)
+            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo, wordsJson, practice, o.optString("seen").take(400))
         store.add(e)
         saveCard(o.optJSONObject("card"), photo)
         if (silent) return
@@ -241,7 +267,7 @@ class Pipeline(
             return
         }
         val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, time) else "" }
-        val e = Entry(time, if (silent) "away" else "assistant", "", "", say, "", "", r.model, photo)
+        val e = Entry(time, if (silent) "away" else "assistant", "", "", say, "", "", r.model, photo, seen = o.optString("seen").take(400))
         store.add(e)
         if (silent) return
         AppState.last.value = e
@@ -259,7 +285,7 @@ class Pipeline(
     private suspend fun quizFromPhoto(jpeg: ByteArray, pressed: Boolean, full: ByteArray = jpeg, kept: String = "") {
         if (quizQuestion.isNotEmpty() && !pressed) return       // still waiting for an answer
         status("Making a quiz question…")
-        val (sys, user) = Prompts.quiz(s, store.recent(5))
+        val (sys, user) = Prompts.quiz(s, store.recentForAi(5))
         val r = gemini.generate(sys, listOf(Part.Image(jpeg), Part.Text(user)))
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log(r.error); return }
@@ -306,7 +332,12 @@ class Pipeline(
     suspend fun onVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean = false) {
         if (data.size < rate / 4) { AppState.log("Recording too short"); return }
         busy.withLock {
-            try { handleVoice(data, rate, codec, wake) } finally {
+            try { handleVoice(data, rate, codec, wake) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                AppState.log("Voice failed: $e")
+                speech.speak(listOf(Say("That didn't work. Nothing was added or changed.", true)), online = false)
+            } finally {
                 status("")
                 // Every way out sets the next step; if something failed unexpectedly, don't show "Understanding…" forever
                 if (AppState.talkStep.value == "understanding") AppState.talkStepTo("Something went wrong. Try again.")
@@ -328,6 +359,8 @@ class Pipeline(
         onCommand(intent)
         if (beepKind != 0) beep(beepKind)
         AppState.talkAdd(heard, done)
+        // Without a speaker the clip can't beep: say it, so you know it was heard
+        if (!AppState.clipHasSpeaker.value && intent != "look") speech.speak(listOf(Say(done, true)), online = false)
         return true
     }
 
@@ -337,12 +370,13 @@ class Pipeline(
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
         val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
-        val practice = if (wake || assistantMode) "" else practiceOpen()
+        val waiting = AppState.pending.value != null        // answering "Add it?" comes before anything else
+        val practice = if (wake || assistantMode || waiting) "" else practiceOpen()
         if (practice == "conversation") { conversationTurn(Part.Audio(wav), opening = false); return }
-        val learner = practice == "pronunciation" || (!wake && !assistantMode && s.extras && quizQuestion.isNotEmpty())
-        if (!learner) { assistantVoice(wav, photoFresh); return }
+        val learner = practice == "pronunciation" || (!wake && !waiting && !assistantMode && s.extras && quizQuestion.isNotEmpty())
+        if (!learner) { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = !assistantMode); return }
         if (practice == "pronunciation") AppState.practiceAt = System.currentTimeMillis()
-        val (sys, user) = Prompts.voice(s, store.recent(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
+        val (sys, user) = Prompts.voice(s, store.recentForAi(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
             pronounce = if (practice == "pronunciation") pronounceTarget else null)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
@@ -359,12 +393,15 @@ class Pipeline(
         val intent = o.optString("intent")
         val heard = o.optString("heard")
         AppState.log("Heard: \"$heard\" → $intent")
+        // Not for practice after all (a timer, the calendar, where something is): the assistant takes it, and says what it did
+        if (assistant.setIfClear(heard)) return
+        if (intent == "assistant") { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = true); return }
         if (command(intent, heard)) return
 
         if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly(); return }
 
         val remember = o.optString("remember").trim()
-        if (s.summaries && remember.isNotEmpty()) {
+        if (remember.isNotEmpty()) {
             store.addMemory(remember)
             AppState.log("Remembered: $remember")
         }
@@ -387,53 +424,6 @@ class Pipeline(
         if (says.isEmpty() && remember.isNotEmpty()) says.add(Say("OK, I'll remember that.", true))
         status("Speaking…")
         speech.speak(says)
-    }
-
-    /**
-     * A question or command, answered like the assistant in both modes. In Japanese mode the answer is in
-     * English, and any Japanese in it (a translation, how to say something) is spoken after it in a Japanese voice.
-     */
-    private suspend fun assistantVoice(wav: ByteArray, photoFresh: Boolean) {
-        val japanese = !assistantMode
-        val (sys, user) = Prompts.assistantVoice(s, store.recent(40), store.memories(), photoFresh, japanese)
-        val parts = ArrayList<Part>()
-        parts.add(Part.Audio(wav))
-        if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
-        parts.add(Part.Text(user))
-        val r = gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.5)
-        val o = if (r.ok) Gemini.parseJson(r.text) else null
-        if (o == null) {
-            beep(Protocol.BEEP_ERROR)
-            AppState.log(if (r.noConnection) "Voice needs internet" else "Voice: ${r.error}")
-            AppState.talkStepTo(if (r.noConnection) "Talking needs internet." else "Couldn't get an answer: ${r.error}")
-            return
-        }
-        val intent = o.optString("intent")
-        val heard = o.optString("heard")
-        AppState.log("Heard: \"$heard\" → $intent")
-        if (command(intent, heard)) return
-        if (intent == "repeat") {
-            if (japanese) { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly() }
-            else { AppState.talkAdd(heard, "(saying the last answer again)"); speech.repeat() }
-            return
-        }
-        val remember = o.optString("remember").trim()
-        if (s.summaries && remember.isNotEmpty()) {
-            store.addMemory(remember)
-            AppState.log("Remembered: $remember")
-        }
-        val ja = if (japanese) o.optString("say_ja").trim() else ""
-        val reading = if (ja.isEmpty()) "" else o.optString("reading").trim()
-        val say = o.optString("say").trim().ifEmpty { if (remember.isNotEmpty() && ja.isEmpty()) "OK, I'll remember that." else "" }
-        AppState.talkAdd(heard, say.ifEmpty { ja.ifEmpty { "(no answer)" } },
-            if (say.isNotEmpty() && ja.isNotEmpty()) ja + (if (reading.isNotEmpty() && reading != ja) "  ($reading)" else "") else "")
-        if (say.isEmpty() && ja.isEmpty()) return
-        // A spoken question doesn't make a flashcard: cards come from sentences
-        val e = Entry(System.currentTimeMillis(), "voice", ja, reading, say, "", heard, r.model)
-        store.add(e)
-        AppState.last.value = e
-        status("Speaking…")
-        speech.speak(listOfNotNull(Say(say, true).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
     }
 
     // ------------------------------------------------------------ learning screen
@@ -514,6 +504,7 @@ class Pipeline(
             return
         }
         val heard = typed.ifBlank { o.optString("heard") }
+        if (input != null && assistant.setIfClear(heard)) return
         val reply = o.optString("reply")
         val lines = ArrayList(history)
         if (heard.isNotBlank()) lines.add("You" to heard)
@@ -567,7 +558,7 @@ class Pipeline(
 
     /** Writes the diary entry for a day and saves it. Returns the JSON {ja, reading, en} or an error. */
     suspend fun writeJournal(day: String): Pair<JSONObject?, String> {
-        val entries = store.entries(day).filter { it.ja.isNotBlank() || it.en.isNotBlank() }
+        val entries = store.entries(day).filter { it.kind != Entry.CALENDAR && (it.ja.isNotBlank() || it.en.isNotBlank()) }
         if (entries.isEmpty()) return null to "Nothing was recorded on $day."
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
         val (sys, user) = Prompts.journal(s, entries.takeLast(150), vocab)
@@ -595,7 +586,7 @@ class Pipeline(
 
     /** Summary of a day for the Memories screen. */
     suspend fun summarise(day: String): String {
-        val entries = store.entries(day)
+        val entries = store.entries(day).filter { it.kind != Entry.CALENDAR }
         if (entries.isEmpty()) return "Nothing recorded on $day."
         val dayMems = store.memories().filter {
             java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() == day
@@ -607,10 +598,8 @@ class Pipeline(
         return r.text.trim()
     }
 
-    /** "Ask" box in the app: type a question instead of speaking it. */
-    suspend fun askTyped(question: String): String {
-        val (sys, user) = Prompts.askTyped(s, question, store.recent(40), store.memories(), japanese = !assistantMode)
-        val r = gemini.generate(sys, listOf(Part.Text(user)), json = false, search = s.search, temperature = 0.5)
-        return if (r.ok) r.text.trim() else r.error
+    /** Typed in the app instead of spoken: the same assistant. Things it adds are still confirmed out loud. */
+    suspend fun askTyped(question: String): String = busy.withLock {
+        try { assistant.turn(null, null, question, japanese = !assistantMode) } finally { status("") }
     }
 }

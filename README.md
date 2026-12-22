@@ -12,6 +12,8 @@ It's built from a Seeed XIAO ESP32S3 Sense, a small battery and a button, for ar
 
 - **Narrate:** one natural Japanese sentence about what I'm doing, or about what's around me when I'm not doing anything in particular.
 - **Assistant mode:** tells me what things are, translates signs and menus, and remembers what I ask it to.
+- **Timers, reminders and calendar:** set, changed and cancelled by voice, and always confirmed out loud.
+- **Finding things:** "remember where I put this" keeps a photo and the place, and I can ask about anything it has seen.
 - **Japanese practice:** pronunciation practice with a score and tips, "How do I say…?", quizzes about what's in front of me, and a daily recap.
 - **Flashcards:** words from my day go straight into my Kaishi 1.5k deck in AnkiDroid, with audio and the photo from the moment I saw it.
 - **Offline:** a simpler mode with Gemini Nano, the AI built into the phone.
@@ -24,6 +26,7 @@ It's built from a Seeed XIAO ESP32S3 Sense, a small battery and a button, for ar
 | `firmware/KotobaLens/` | The clip's program (Arduino, ESP32-S3) |
 | `app/` | The Android app (Kotlin, Jetpack Compose) |
 | `.github/workflows/build.yml` | Builds both in the cloud and publishes a release |
+| `.github/workflows/checks.yml` | Tests work in progress and draws every screen, without publishing |
 | `CHANGELOG.md` | What changed in each version, in plain words |
 
 The step-by-step build guide is the "Kotoba Lens: Build Plan" document.

@@ -1,7 +1,5 @@
 package com.kotobalens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -10,10 +8,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import com.kotobalens.ota.Updater
 import com.kotobalens.ui.*
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +56,7 @@ private fun checkForUpdates(ctx: android.content.Context) {
  * Install button. Shown on the Clip tab and in Settings → About and updates.
  */
 @Composable
-fun UpdatesSection() {
+fun UpdatesSection(title: String = "") {
     val ctx = LocalContext.current
     val progress by AppState.update.collectAsState()
     val fw by AppState.clipFirmware.collectAsState()
@@ -73,17 +71,12 @@ fun UpdatesSection() {
 
     @Composable
     fun Line(label: String, have: String, status: String, install: (@Composable () -> Unit)?) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
-            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleSmall)
-                Text(have, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-            }
-            install?.invoke()
-        }
+        ListRow(label, sub = have + (if (status.isNotEmpty()) ", $status" else ""), chevron = false,
+            trailing = if (install == null) null else ({ install() }))
     }
 
-    val upToDate = "Up to date" + if (checkedAt.value.isNotEmpty()) " (checked ${checkedAt.value})" else ""
+    val upToDate = "up to date" + if (checkedAt.value.isNotEmpty()) " at ${checkedAt.value}" else ""
+    Group(title) {
     Line("App", appVersion, when { release == null -> ""; appOld -> "${release.version} is out"; else -> upToDate },
         if (appOld) ({
             Button(onClick = {
@@ -92,7 +85,7 @@ fun UpdatesSection() {
                 updateScope.launch { AppState.update.value = Updater(app).updateApp(r) { AppState.update.value = it } }
             }) { Text("Install ${release!!.version}") }
         }) else null)
-    Line("Clip firmware", fw.ifEmpty { "Unknown until connected" },
+    Line("Clip firmware", fw.ifEmpty { "Connect the clip to see it" },
         when { release == null -> ""; clipOld && fw.isNotEmpty() -> "${release.version} is out"; clipOld -> ""; else -> upToDate },
         if (clipOld) ({
             Button(onClick = {
@@ -102,17 +95,17 @@ fun UpdatesSection() {
                 svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
             }, enabled = ready) { Text("Install ${release!!.version}") }
         }) else null)
+    ListRow("Check for updates", trailing = { if (progress == "Checking…") androidx.compose.material3.CircularProgressIndicator(
+        Modifier.size(18.dp), strokeWidth = 2.dp, color = K.AccentText) }) { checkForUpdates(ctx) }
+    }
     // Progress (downloading 45%…) straight under the Install buttons, where you just tapped, not after the changes
     if (progress.isNotEmpty() && progress != "Checking…") Text(progress, style = MaterialTheme.typography.bodySmall,
-        color = K.AccentText, modifier = Modifier.padding(top = K.s4))
+        color = K.AccentText, modifier = Modifier.padding(start = K.s16, top = K.s8))
 
-    Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-        OutlinedButton(onClick = { checkForUpdates(ctx) }, loading = progress == "Checking…") { Text("Check for updates") }
-    }
     if (release != null && (appOld || clipOld)) {
-        if (release.notes.isNotBlank()) Hint("What's new:\n" + release.notes.take(600), Modifier.padding(top = K.s8))
+        if (release.notes.isNotBlank()) Panel(Modifier.padding(top = K.s12)) { Text("What's new", style = MaterialTheme.typography.titleSmall); com.kotobalens.ui.MarkdownText(release.notes.take(1500)) }
         if (clipOld) Hint(if (ready) "The clip update goes over Bluetooth in about a minute; keep the clip charged and near the phone."
-            else "Connect the clip to install its update.", Modifier.padding(top = K.s4))
-        if (appOld && clipOld) Hint("Update both: the app first, then the clip.", Modifier.padding(top = K.s4))
+            else "Connect the clip to install its update.", Modifier.padding(start = K.s16, top = K.s8))
+        if (appOld && clipOld) Hint("Update both: the app first, then the clip.", Modifier.padding(start = K.s16, top = K.s8))
     }
 }

@@ -82,4 +82,15 @@ class AssistantTest {
         assertFalse(PrivacyGuard.freshEnough(100 * min, 106 * min))
         assertFalse(PrivacyGuard.freshEnough(100 * min, 99 * min))
     }
+
+    @Test fun neverClaimsToHaveDoneSomething() {
+        for (t in listOf("I've set a timer for 10 minutes.", "I\u2019ll remind you at 6.", "I have added it to your calendar.", "I just cancelled it.")) assertTrue(t, com.kotobalens.features.Assistant.claims(t))
+        for (t in listOf("That's a kettle.", "You can set a timer by saying so.", "I think it's 5 euros.", "The shop has added a sign.")) assertFalse(t, com.kotobalens.features.Assistant.claims(t))
+    }
+
+    @Test fun aQuestionToTheAiLeavesOutTheCalendar() {
+        val e = com.kotobalens.assist.Spoken.Event("Dentist", java.time.LocalDateTime.of(2026, 12, 24, 15, 0), java.time.LocalDateTime.of(2026, 12, 24, 16, 0))
+        val p = com.kotobalens.features.Assistant.Pending.AddEvent("Add Dentist? You already have Gym then.", e, "Add Dentist?")
+        assertEquals("Add Dentist?", p.forAi)
+    }
 }

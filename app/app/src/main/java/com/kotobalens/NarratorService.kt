@@ -106,7 +106,7 @@ class NarratorService : Service(), BleClient.Listener {
         offline = OfflineAi()
         speech = Speech(this, gemini) { ble }
         ankiProgress = com.kotobalens.anki.AnkiProgress(this)
-        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress) { voiceCommand(it) }
+        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress, { voiceCommand(it) }) { listenForAnswer() }
         anki = AnkiExport(this, store, speech)
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -160,6 +160,17 @@ class NarratorService : Service(), BleClient.Listener {
             kotlinx.coroutines.flow.combine(AppState.conn, AppState.paused, AppState.capturing, AppState.battery,
                 AppState.clipResting) { c, _, _, _, _ -> c }.collectLatest { c -> post(statusText(c)) }
         }
+        // (also after a force stop, which clears alarms)
+        scope.launch(Dispatchers.IO) { runCatching { com.kotobalens.assist.Alerts.recover(this@NarratorService); com.kotobalens.assist.Reminders.rescheduleAll(this@NarratorService) }.onFailure { AppState.log("Reminders: couldn't set the alarm again: $it") } }
+        // "Add it? Say yes or no" with no answer: say that nothing was added
+        scope.launch {
+            AppState.pending.collectLatest { p ->
+                while (p != null) {
+                    delay((p.asked + com.kotobalens.features.Assistant.PENDING_MS - System.currentTimeMillis()).coerceAtLeast(3000))
+                    work { pipeline.assistant.expirePending() }     // (its own job: clearing the question ends this one)
+                }
+            }
+        }
         // Send changed settings to the clip
         scope.launch {
             settings.changes.drop(1).collectLatest {
@@ -184,6 +195,7 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onDestroy() {
         instance = null
         stopping = true
+        if (::pipeline.isInitialized) pipeline.assistant.closing()
         // Stop the notification updates first: ble.stop() below reports "off", and an update posted
         // after the service has gone would leave a stuck notification that can't be swiped away.
         notifyJob?.cancel()
@@ -380,11 +392,44 @@ class NarratorService : Service(), BleClient.Listener {
             delay(14_000)   // 8 s of recording plus sending it (a recording that arrives cancels this)
             if (AppState.talkStep.value == "recording" || AppState.talkStep.value == "understanding") {
                 AppState.log("Talk: the clip sent no recording")
-                AppState.talkStepTo("The clip didn't send a recording (it may be recording video, or busy). Try again.")
+                nothingCame("The clip didn't send a recording (it may be recording video, or busy). Try again.")
             }
         }
     }
     private var talkWatch: kotlinx.coroutines.Job? = null
+
+    /** You spoke, but no recording came from the clip: said out loud too, so silence never means "maybe". */
+    private fun nothingCame(shown: String) {
+        AppState.talkStepTo(shown)
+        work {
+            val text = "I didn't get that. Nothing was added. Try again."
+            val heard = runCatching { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            if (!heard) com.kotobalens.assist.Alerts.confirmation(this, text)
+        }
+    }
+
+    /** "Add it" or "Don't add" tapped. If the clip is recording a spoken answer at that moment, that recording is dropped. */
+    fun answerTapped(yes: Boolean) = scope.launch {
+        if (AppState.talkStep.value == "answer") {
+            dropAnswerUntil = System.currentTimeMillis() + 10_000
+            AppState.talkStepTo("")
+            ble?.command(Protocol.CMD_STOP_RECORD)
+        }
+        speech.stop()
+        pipeline.assistant.answerEvent(yes)
+    }
+    @Volatile private var dropAnswerUntil = 0L
+
+    /** After it asked something: records 5 s on the clip, so you can just say yes. */
+    private suspend fun listenForAnswer(): Boolean {
+        if (ble?.ready != true || !AppState.clipHasMic.value || AppState.clipVideo.value.startsWith("rec")) return false
+        ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_QUIZ.toByte())
+        if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x88.toByte(), 0x13, 1)) != true) return false   // 5000 ms
+        AppState.talkStepTo("answer")
+        talkWatch?.cancel()
+        talkWatch = scope.launch { delay(12_000); if (AppState.talkStep.value == "answer") AppState.talkStepTo("") }
+        return true
+    }
     fun stopTalking() = scope.launch {
         ble?.command(Protocol.CMD_STOP_RECORD)
         if (AppState.talkStep.value == "recording") AppState.talkStepTo("understanding")
@@ -452,6 +497,10 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.log("Recording ${data.size * 1000L / rate} ms")
         talkWatch?.cancel()
         val wake = purpose == 2
+        if (!wake && System.currentTimeMillis() < dropAnswerUntil) { dropAnswerUntil = 0; AppState.log("Not used: you had already tapped an answer"); return }
+        if (data.size < rate / 4) scope.launch {
+            speech.speak(listOf(com.kotobalens.audio.Say("I didn't hear anything.", true)), online = false)
+        }
         if (data.size < rate / 4) AppState.talkStepTo(if (wake) "Didn't hear anything after \"Hi ESP\". Say it again, then your question."
             else "The recording was too short. Tap Talk and speak, then tap Stop.")
         else AppState.talkStepTo("understanding")
@@ -460,17 +509,18 @@ class NarratorService : Service(), BleClient.Listener {
 
     override fun onEvent(ev: Int, arg: Int) {
         when (ev) {
-            Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
+            // Two presses while a timer or reminder is going off: done
+            Protocol.EV_PRESS_2 -> if (com.kotobalens.assist.AlertService.finish(this, snooze = false).isEmpty()) work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> {
                 speech.stop()
                 AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
-                AppState.talkStepTo(if (arg == 2) "wake" else "recording")
+                if (arg == 2 || AppState.talkStep.value != "answer") AppState.talkStepTo(if (arg == 2) "wake" else "recording")
                 talkWatch?.cancel()
                 talkWatch = scope.launch {
                     delay(16_000)
                     if (AppState.talkStep.value == "wake" || AppState.talkStep.value == "recording" ||
-                        AppState.talkStep.value == "understanding")
-                        AppState.talkStepTo("The clip didn't send a recording. Try again.")
+                        AppState.talkStep.value == "answer" || AppState.talkStep.value == "understanding")
+                        nothingCame("The clip didn't send a recording. Try again.")
                 }
             }
             Protocol.EV_PAUSE -> {

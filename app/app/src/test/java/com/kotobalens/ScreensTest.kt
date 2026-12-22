@@ -1,0 +1,148 @@
+package com.kotobalens
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import com.kotobalens.assist.Reminder
+import com.kotobalens.assist.Reminders
+import com.kotobalens.data.Entry
+import com.kotobalens.data.Store
+import com.kotobalens.ui.K
+import com.kotobalens.ui.KotobaTheme
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Opens every screen with sample data and saves a picture of it in build/screens. Fails if a screen crashes; the
+ * pictures are for looking at (the Checks workflow keeps them).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h860dp-xhdpi")
+class ScreensTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val ctx get() = RuntimeEnvironment.getApplication()
+    private val out = File("build/screens").apply { mkdirs() }
+
+    private fun at(h: Int, m: Int, days: Long = 0) = LocalDateTime.now().plusDays(days).withHour(h).withMinute(m).withSecond(0).withNano(0)
+        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    /** A stand-in for a photo from the clip. */
+    private fun photo(top: Int, bottom: Int): ByteArray {
+        val b = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        c.drawPaint(android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 200f, 480f, top, bottom, android.graphics.Shader.TileMode.CLAMP) })
+        c.drawCircle(420f, 300f, 110f, android.graphics.Paint().apply { color = 0x66FFFFFF; isAntiAlias = true })
+        return java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+    }
+
+    @Before fun sample() {
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val s = Settings.get(ctx)
+        s.extras = true; s.summaries = true; s.voiceCommands = true; s.batteryFitted = true; s.mode = "narrate"; s.theme = "dark"
+        s.githubRepo = "NoamBH-SEC/kotoba-lens"
+        val store = Store(ctx)
+        val now = System.currentTimeMillis()
+        val words = "[{\"w\":\"コーヒー\",\"r\":\"\",\"m\":\"coffee\",\"d\":\"コーヒー\"},{\"w\":\"入れています\",\"r\":\"いれています\",\"m\":\"to make (a drink)\",\"d\":\"入れる\",\"dr\":\"いれる\"}]"
+        if (store.recent(1).isEmpty()) {
+            store.add(Entry(now - 3_000_000, "narrate", "空が青くて、いい天気です。", "そらがあおくて、いいてんきです。", "The sky is blue and the weather is nice.", photo = store.savePhoto(photo(0xFF5B9BD5.toInt(), 0xFFCFE3F2.toInt()), now - 3_000_000)))
+            store.add(Entry(now - 2_000_000, "voice", "", "", "That's a kettle. It switches itself off when the water boils.", heard = "What is this?"))
+            store.add(Entry(now - 1_000_000, "narrate", "机の上に本があります。", "つくえのうえにほんがあります。", "There is a book on the desk.", photo = store.savePhoto(photo(0xFF7A5C46.toInt(), 0xFFD9C2A7.toInt()), now - 1_000_000)))
+            store.addThing("your keys", "on the kitchen shelf, next to the blue jar", "", photo(0xFF445566.toInt(), 0xFF99AABB.toInt()))
+            store.addMemory("Dana's birthday is on 14 March")
+        }
+        val e = Entry(now - 60_000, "narrate", "コーヒーを入れています。", "コーヒーをいれています。", "You're making coffee.", photo = store.savePhoto(photo(0xFF3B2A20.toInt(), 0xFFB98B62.toInt()), now - 60_000), words = words)
+        AppState.last.value = e
+        AppState.running.value = true; AppState.conn.value = AppState.Conn.READY; AppState.capturing.value = true; AppState.paused.value = false
+        AppState.battery.value = 82; AppState.clipFirmware.value = "2.0.141"; AppState.clipHasMic.value = true; AppState.clipSdCard.value = true
+        AppState.talkClear(); AppState.pending.value = null
+        Reminders.load(ctx)
+        Reminders.list.value = listOf(Reminder(1, true, "pasta", now + 460_000, seconds = 480),
+            Reminder(2, false, "call Dana", at(23, 30), LocalDateTime.now().withHour(23).withMinute(30).withSecond(0).withNano(0).toString()),
+            Reminder(3, false, "take vitamins", at(8, 0, 1), LocalDateTime.now().plusDays(1).withHour(8).withMinute(0).withSecond(0).withNano(0).toString(), "daily"),
+            Reminder(4, false, "buy milk", now - 7_200_000, done = now - 7_200_000))
+    }
+
+    private fun shoot(name: String, theme: String = "dark", wait: Long = 1500, content: @Composable () -> Unit) {
+        rule.mainClock.autoAdvance = false   // (screens with a ticking clock never go idle on their own)
+        rule.setContent { KotobaTheme(theme) {
+            Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(Nav.tab.value, false) {} }) { pad ->
+                Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) { content() }
+            }
+        } }
+        // Photos and lists are read in the background: give them a moment
+        val end = System.currentTimeMillis() + wait
+        while (System.currentTimeMillis() < end) { rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(40) }
+        val b = rule.runOnUiThread {
+            val v = rule.activity.window.decorView
+            Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
+        }
+        File(out, "$name.webp").outputStream().use { @Suppress("DEPRECATION") b.compress(Bitmap.CompressFormat.WEBP, 70, it) }
+        assertTrue(File(out, "$name.webp").length() > 1000)
+    }
+
+    private fun tab(t: Int) { Nav.go(t); Nav.settingsPage.value = "" }
+
+    @Test fun home() { tab(Nav.HOME); shoot("home") { HomeScreen() } }
+    @Test @Config(qualifiers = "w400dp-h2000dp-xhdpi") fun homeAll() { tab(Nav.HOME); shoot("home_all") { HomeScreen() } }
+    @Test fun homeLight() { tab(Nav.HOME); shoot("home_light", "light") { HomeScreen() } }
+    @Test @Config(qualifiers = "w400dp-h1700dp-xhdpi") fun homeAsking() {
+        tab(Nav.HOME)
+        AppState.talkAdd("Set a timer for 8 minutes for pasta", "8 minute pasta timer set. It ends at 2:13 PM.")
+        AppState.talkAdd("Add dentist on Thursday at 3", "Add Dentist, on Thursday at 3 PM, for 1 hour? Say yes or no.")
+        AppState.pending.value = com.kotobalens.features.Assistant.Pending.AddEvent("Add Dentist?", com.kotobalens.assist.Spoken.Event("Dentist", LocalDateTime.now(), LocalDateTime.now().plusHours(1)))
+        shoot("home_asking") { HomeScreen() }
+    }
+    @Test fun homeOff() { tab(Nav.HOME); AppState.running.value = false; AppState.conn.value = AppState.Conn.OFF; shoot("home_off") { HomeScreen() } }
+    @Test @Config(qualifiers = "w400dp-h1200dp-xhdpi") fun agenda() { tab(Nav.AGENDA); shoot("agenda") { AgendaScreen() } }
+    @Test fun agendaLight() { tab(Nav.AGENDA); shoot("agenda_light", "light") { AgendaScreen() } }
+    @Test fun history() { tab(Nav.HISTORY); shoot("history") { HistoryScreen() } }
+    @Test fun historySaved() { tab(Nav.HISTORY); Nav.historyPart.value = "saved"; shoot("history_saved") { HistoryScreen() } }
+    @Test @Config(qualifiers = "w400dp-h2100dp-xhdpi") fun learn() { tab(Nav.LEARN); shoot("learn") { LearnScreen() } }
+    @Test @Config(qualifiers = "w400dp-h2000dp-xhdpi") fun clip() { tab(Nav.CLIP); shoot("clip") { ClipScreen() } }
+    @Test @Config(qualifiers = "w400dp-h1750dp-xhdpi") fun settings() { tab(Nav.SETTINGS); shoot("settings") { SettingsScreen() } }
+    @Test fun cards() {
+        val st = Store(ctx)
+        for ((i, c) in listOf(Triple("湯気", "ゆげ", "steam"), Triple("本棚", "ほんだな", "bookshelf"), Triple("曇り", "くもり", "cloudy")).withIndex())
+            st.addCard(com.kotobalens.data.Card.fromAi(org.json.JSONObject().put("word", c.first).put("word_reading", c.second).put("word_meaning", c.third)
+                .put("sentence", c.first + "が見えます。").put("sentence_reading", "").put("sentence_english", "You can see it."), "")!!.copy(id = 1000L + i))
+        tab(Nav.LEARN); Nav.learnView.value = "cards"; shoot("cards") { LearnScreen() }
+        Nav.learnView.value = ""
+    }
+    @Test fun ringing() {
+        tab(Nav.AGENDA); com.kotobalens.assist.Alerts.ringing.value = listOf(Reminders.list.value[0])
+        shoot("agenda_ringing", "light") { AgendaScreen() }
+        com.kotobalens.assist.Alerts.ringing.value = emptyList()
+    }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun homeNarrow() { tab(Nav.HOME); shoot("home_narrow") { HomeScreen() } }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun agendaNarrow() { tab(Nav.AGENDA); shoot("agenda_narrow") { AgendaScreen() } }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi", fontScale = 1.3f) fun clipNarrow() { tab(Nav.CLIP); shoot("clip_narrow") { ClipScreen() } }
+    private fun page(id: String, theme: String = "dark") { Nav.openSettings(id); shoot("settings_$id", theme) { SettingsScreen() } }
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsCamera() = page("camera")
+    @Test @Config(qualifiers = "w400dp-h1400dp-xhdpi") fun settingsListening() = page("listening", "light")
+    @Test fun settingsCalendar() = page("calendar")
+    @Test @Config(qualifiers = "w400dp-h1200dp-xhdpi") fun settingsAi() = page("ai")
+    @Test @Config(qualifiers = "w400dp-h1100dp-xhdpi") fun settingsVoice() = page("voice")
+    @Test fun settingsTips() = page("tips")
+    @Test fun settingsWifi() = page("wifi")
+    @Test fun settingsPrivacy() = page("privacy")
+    @Test @Config(qualifiers = "w400dp-h2200dp-xhdpi") fun video() { tab(Nav.CLIP); shoot("video") { com.kotobalens.video.VideoScreen({}) } }
+    @Test @Config(qualifiers = "w400dp-h1800dp-xhdpi") fun storage() { tab(Nav.HISTORY); shoot("storage") { StorageScreen({}) } }
+}

@@ -31,56 +31,46 @@ fun ListeningSettings(s: Settings) {
     val ready = conn == AppState.Conn.READY
     wifiState.hashCode()
 
-    SwitchRow("Listen for \"Hi ESP\"", when {
-        !s.voiceCommands -> "The clip listens for the wake word itself; the phone (with internet) understands what " +
-            "you say after it. Uses more battery."
-        voice == 1 -> "Listening. Say \"Hi ESP\", wait for the short rising beep, then ask or say a command."
-        voice == 2 -> "The clip needs the \"Hi ESP\" model: install it below (it replaces the old voice command model)."
-        voice == 5 -> "The speech model on the clip is incomplete: install it again below."
-        voice == 3 -> "Not enough memory on the clip right now; trying again shortly."
-        voice == 4 -> "Held back: the clip restarted while listening. Turn this off and on to try again (the activity log says why)."
-        !ready -> "Starts when the clip connects."
-        else -> "Starting…"
-    }, s.voiceCommands) { s.voiceCommands = it; service()?.pushClipConfig() }
-
-    // The "Hi ESP" model goes onto the clip over Wi-Fi (about 0.3 MB), only when it's missing or incomplete
-    // Firmware 2.0.77 and later take the model over Wi-Fi (they report protocol 2 from 2.0.85 on)
     val canModel = proto >= 2 || (fwNow.isNotEmpty() && !com.kotobalens.ota.Updater.newer("2.0.77", fwNow))
-    if (s.voiceCommands && (voice == 2 || voice == 5 || modelBusy)) {
-        Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel,
-            loading = modelBusy, modifier = Modifier.padding(top = K.s8)) {
-            Text("Install the speech model")
-        }
-        Hint(when {
-            modelMsg.isNotEmpty() -> modelMsg
-            !canModel -> "Update the clip first (Clip tab → Updates): its firmware can't take the model over Wi-Fi."
-            !ClipVideos.ready() -> "Needs the clip on Wi-Fi (Clip tab → Clip Wi-Fi)."
-            else -> "About 0.3 MB over Wi-Fi; the clip restarts when it's done."
-        }, Modifier.padding(top = K.s4))
-    } else if (modelMsg.isNotEmpty()) Hint(modelMsg, Modifier.padding(top = K.s4))
-
-    Text("What you can say", style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(top = K.s24, bottom = K.s4))
-    for ((say, what) in listOf(
-        "\"start recording\" / \"stop recording\"" to "Video on the clip's card",
-        "\"pause\" / \"resume\"" to "Capturing",
-        "\"look now\"" to "A new photo and sentence",
-        "\"say that again\"" to "Repeat (the last sentence, slowly, in Japanese mode)",
-        "Anything else" to "A question, answered like the assistant",
-    )) {
-        Row(Modifier.padding(vertical = 3.dp)) {
-            Text(say, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(150.dp))
-            Text(what, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-        }
+    Group("Hi ESP", footer = "Works with the screen off. Uses more of the clip's battery.") {
+        SwitchRow("Listen for \"Hi ESP\"", when {
+            !s.voiceCommands -> "Ask hands-free"
+            voice == 1 -> "Listening"
+            voice == 2 -> "The clip needs its speech model. Install it below"
+            voice == 5 -> "The speech model is incomplete. Install it again below"
+            voice == 3 -> "The clip is short of memory. Trying again shortly"
+            voice == 4 -> "The clip restarted while listening. Turn this off and on to try again"
+            !ready -> "Starts when the clip connects"
+            else -> "Starting…"
+        }, s.voiceCommands) { s.voiceCommands = it; service()?.pushClipConfig() }
+        // The "Hi ESP" model goes onto the clip over Wi-Fi (about 0.3 MB), only when it's missing or incomplete.
+        // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
+        if (s.voiceCommands && (voice == 2 || voice == 5 || modelBusy)) GroupItem {
+            Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel, loading = modelBusy) { Text("Install the speech model") }
+            Hint(when {
+                modelMsg.isNotEmpty() -> modelMsg
+                !canModel -> "Update the clip first, on the Clip tab."
+                !ClipVideos.ready() -> "Connect the clip to Wi-Fi first, on the Clip tab."
+                else -> "About 0.3 MB. The clip restarts when it's done."
+            }, Modifier.padding(top = K.s8))
+        } else if (modelMsg.isNotEmpty()) GroupItem { Hint(modelMsg) }
     }
-    Hint("Talk on Home and 3 presses of the clip do the same without the wake word. In Japanese mode answers are " +
-        "in English, with any Japanese said after it in a Japanese voice. Spoken questions don't make flashcards. " +
-        "Practice (conversation, pronunciation) starts only from Learn → Practice.", Modifier.padding(top = K.s8))
 
-    Text("Answers", style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(top = K.s24, bottom = K.s4))
-    SwitchRow("Search and ask", "Answers questions using Google Search (facts, news, prices, opening hours).", s.search) { s.search = it }
-    SwitchRow("Summaries and memories", "Remembers what you tell it (\"remember that…\"); daily summaries in History.",
-        s.summaries) { s.summaries = it }
-    Hint("Where answers play, and in which voice: Settings → Speaking.", Modifier.padding(top = K.s8))
+    Group("Things to say", footer = "After \"Hi ESP\", with Talk on Home, or after pressing the clip 3 times.") {
+        for ((say, what) in listOf(
+            "Set a timer for 10 minutes" to "Says when it ends, and when it's done",
+            "Remind me tomorrow at 9 to buy milk" to "Also \"every weekday at 8\"",
+            "Remember where I put this" to "Takes a photo and saves where it is",
+            "Where are my keys?" to "Or anything the clip has seen",
+            "What's on tomorrow?" to "Reads out your calendar",
+            "Add dentist on Thursday at 3" to "Asks you first, then adds it",
+            "Cancel that" to "Undoes the last thing it added",
+            "Start recording, pause, look now" to "Controls the clip",
+        )) ListRow("\"$say\"", sub = what)
+    }
+
+    Group("Answers") {
+        SwitchRow("Google Search", "For news, prices and opening hours. Not free with every Gemini model; it answers without it when refused", s.search) { s.search = it }
+        SwitchRow("Daily summaries", "A summary of each day in History", s.summaries) { s.summaries = it }
+    }
 }
