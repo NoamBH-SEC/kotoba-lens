@@ -98,19 +98,15 @@ fun PrivacySettings(s: Settings) {
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         msg = if (com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) "Location allowed. Tap Pause here again." else "Location wasn't allowed."
     }
-    SwitchRow("Blur faces", "Faces are pixelated on the phone before a photo is sent to Google or saved. " +
-        "Adds a fraction of a second.", s.blurFaces) { s.blurFaces = it }
-    Text("Private places", style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(top = K.s24, bottom = K.s4))
-    Hint("The clip pauses by itself in these places and resumes when you leave (checked every 2 minutes). " +
-        "Locations stay on your phone. It never resumes a pause you started yourself.")
-    for (p in places) Row(verticalAlignment = Alignment.CenterVertically) {
-        OneLine("${p.name}  ·  ${p.radius} m", Modifier.weight(1f))
-        TextButton(onClick = {
+    Group { SwitchRow("Blur faces", "On the phone, before a photo is sent or saved", s.blurFaces) { s.blurFaces = it } }
+    Group("Private places", footer = "The clip pauses there by itself and resumes when you leave, unless you paused it. Places stay on this phone.") {
+        if (places.isEmpty()) ListRow("None yet")
+        for (p in places) ListRow(p.name, sub = "Within ${p.radius} m", trailing = { TextButton(onClick = {
             places = places - p; com.kotobalens.privacy.PrivacyGuard.savePlaces(s, places)
-        }) { Text("Remove") }
+        }) { Text("Remove") } })
     }
-    OutlinedTextField(name, { name = it }, label = { Text("Name for where you are now, e.g. Home bathroom") },
+    Title("Add where you are now")
+    OutlinedTextField(name, { name = it }, label = { Text("Name, like Gym") }, singleLine = true, shape = K.control,
         colors = fieldColors(), modifier = Modifier.fillMaxWidth())
     OutlinedButton(onClick = {
         if (!com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) {
@@ -127,6 +123,6 @@ fun PrivacySettings(s: Settings) {
             msg = "Added. The clip will pause within about 150 m of here."
             NarratorService.instance?.let { svc -> svc.goForeground(svc.currentNotification()) }
         }
-    }) { Text("Pause here") }
+    }, modifier = Modifier.padding(top = K.s8)) { Text("Pause here") }
     if (msg.isNotEmpty()) Hint(msg)
 }

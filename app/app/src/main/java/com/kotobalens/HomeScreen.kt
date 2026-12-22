@@ -1,349 +1,371 @@
 package com.kotobalens
 
-import android.Manifest
-import android.graphics.BitmapFactory
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.kotobalens.AppState.Conn
-import com.kotobalens.ui.*
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
-import com.kotobalens.anki.AnkiExport
-import com.kotobalens.audio.Say
-import com.kotobalens.data.Card as FlashCard
+import com.kotobalens.assist.CalendarBook
+import com.kotobalens.assist.Reminders
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
-import com.kotobalens.features.Pipeline
-import com.kotobalens.ota.Updater
+import com.kotobalens.features.Assistant
+import com.kotobalens.ui.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
+import java.time.LocalDateTime
 import java.util.Date
-import java.util.Locale
 
-// ====================================================================== Home
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** The file of a photo named in History, or null (none, or no longer on the phone). */
+fun photoOf(ctx: Context, name: String): File? = if (name.isBlank()) null
+    else File(ctx.filesDir, (if (name.startsWith("thing_")) "things/" else "photos/") + name).takeIf { it.exists() }
+
+/** A photo big enough to fill the width of the screen, read in the background. */
+@Composable
+fun rememberPhoto(file: File?, side: Int = 1080): ImageBitmap? = produceState<ImageBitmap?>(null, file?.path) {
+    value = if (file == null) null else withContext(Dispatchers.IO) { runCatching { Decode.bounded(file.readBytes(), side)?.asImageBitmap() }.getOrNull() }
+}.value
+
+/** Home: what it just said, the three things you do most, asking, and what's coming up. */
 @Composable
 fun HomeScreen() {
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
-    val ver by s.changes.collectAsState()
+    s.changes.collectAsState().value
     val conn by AppState.conn.collectAsState()
-    val detail by AppState.connDetail.collectAsState()
+    val last by AppState.last.collectAsState()
+    val running by AppState.running.collectAsState()
+
+    Column(Modifier.verticalScroll(Nav.homeScroll)) {
+        ScreenHeader("Kotoba Lens")
+        ClipLine(conn, running)
+        Spacer(Modifier.height(K.s12))
+        Segments(listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
+        Spacer(Modifier.height(K.s16))
+        if (!running) ConnectPanel() else {
+            Now(last, s)
+            Spacer(Modifier.height(K.s12))
+            Actions(conn)
+        }
+        AskSection(s, conn, running)
+        UpNext()
+        Earlier(last)
+        Spacer(Modifier.height(K.s32))
+    }
+}
+
+/** One line about the clip; a tap opens the Clip tab. */
+@Composable
+private fun ClipLine(conn: Conn, running: Boolean) {
     val battery by AppState.battery.collectAsState()
     val paused by AppState.paused.collectAsState()
-    val busy by AppState.busy.collectAsState()
-    val last by AppState.last.collectAsState()
-    val quiz by AppState.quizQuestion.collectAsState()
-    val running by AppState.running.collectAsState()
     val capturing by AppState.capturing.collectAsState()
-    ver.hashCode()
-
-    val reduced = reducedMotion()
     val resting by AppState.clipResting.collectAsState()
-
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        ScreenHeader("Kotoba Lens")
-        Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-                StatusDot(when (conn) { Conn.READY -> if (paused) K.Amber else K.Green; Conn.OFF -> K.Solid; else -> K.Amber })
-                Text(when (conn) {
-                    Conn.READY -> if (!capturing) "Clip connected, not capturing" else if (paused) "Clip connected, paused"
-                        else if (resting) "Clip connected, resting (nothing changing)" else "Clip connected, capturing"
-                    Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
-                    Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> if (running) "Bluetooth is off" else "Stopped"
-                }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                if (battery >= 0) {
-                    Icon(KIcons.Battery, "Clip battery", Modifier.size(16.dp), tint = K.Solid)
-                    Text("$battery%", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-                }
-            }
-            if (detail.isNotEmpty() && conn != Conn.READY) Hint(detail, Modifier.padding(top = K.s4))
-            Hint(if (s.mode == "assistant") "Assistant mode" else "Japanese mode", Modifier.padding(top = K.s4))
-            BusyLine(busy)
-            // Connecting and capturing are separate: connect only for updates, video or settings
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(K.s8),
-                verticalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-                if (!running) {
-                    Button(onClick = { NarratorService.start(ctx, capture = false) }) { Text("Connect") }
-                    OutlinedButton(onClick = { NarratorService.start(ctx, capture = true) }, icon = KIcons.Play) { Text("Connect and capture") }
-                } else {
-                    if (!capturing) Button(onClick = { service()?.setCapturing(true) }, icon = KIcons.Play) { Text("Start capturing") }
-                    else {
-                        OutlinedButton(onClick = { service()?.setPaused(!paused) }, icon = if (paused) KIcons.Play else KIcons.Pause) {
-                            Text(if (paused) "Resume" else "Pause")
-                        }
-                        OutlinedButton(onClick = { service()?.setCapturing(false) }) { Text("Stop capturing") }
-                    }
-                    TextButton(onClick = { NarratorService.stop(ctx) }) { Text("Disconnect") }
-                }
-            }
-            val how = when {
-                !running -> "Connect only links the clip (for updates, video and settings). Capturing makes the automatic sentences."
-                !capturing -> "Connected only: no automatic photos or sentences. A press of the clip's button still gets an answer."
-                else -> ""
-            }
-            if (how.isNotEmpty()) Hint(how, Modifier.padding(top = K.s4))
+    val busy by AppState.busy.collectAsState()
+    val (color, text) = when {
+        !running -> K.Solid to "Not connected"
+        conn == Conn.OFF -> K.Red to "Bluetooth is off"
+        conn == Conn.PAIRING -> K.Amber to "Pairing. Tap Pair if your phone asks"
+        conn != Conn.READY -> K.Amber to "Looking for the clip"
+        paused -> K.Amber to "Paused"
+        !capturing -> K.Solid to "Connected, not capturing"
+        resting -> K.Green to "Resting until something changes"
+        else -> K.Green to "Capturing"
+    }
+    Row(Modifier.fillMaxWidth().clip(K.control).clickable(onClickLabel = "Open Clip") { Nav.go(Nav.CLIP) }.padding(horizontal = K.s4, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(color)
+        Spacer(Modifier.width(10.dp))
+        Text(if (busy.isNotEmpty() && running) busy else text, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (battery >= 0 && conn == Conn.READY) {
+            Icon(KIcons.Battery, "Clip battery", Modifier.size(18.dp), tint = if (battery <= 15) K.Red else K.Solid)
+            Spacer(Modifier.width(K.s4))
+            Text("$battery%", style = MaterialTheme.typography.bodyMedium, color = if (battery <= 15) K.Red else K.TextMuted)
         }
-
-        // Immersion first: the last sentence, its words (tap to hear, add to Anki) and play
-        Spacer(Modifier.height(K.s12))
-        Panel {
-            Row(verticalAlignment = Alignment.Top) {
-                // Signature moment 1: a new sentence fades and rises in, 200 ms (fade only with reduced motion)
-                AnimatedContent(
-                    targetState = last,
-                    contentKey = { it?.time },
-                    transitionSpec = {
-                        (fadeIn(tween(200, easing = K.EaseOut)) +
-                            slideInVertically(tween(200, easing = K.EaseOut)) { if (reduced) 0 else it / 10 }) togetherWith
-                            fadeOut(tween(120))
-                    },
-                    label = "sentence",
-                    modifier = Modifier.weight(1f),
-                ) { e ->
-                    Column(Modifier.fillMaxWidth()) {
-                        if (e == null) EmptyState(if (s.mode == "assistant") "Nothing yet" else "No sentences yet",
-                            "Press the clip's button once, or tap Look now. What it says appears here.")
-                        else {
-                            if (e.heard.isNotEmpty()) Hint("You said: ${e.heard}", Modifier.padding(bottom = K.s4))
-                            if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 26.sp, lineHeight = 36.sp)
-                            if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, fontSize = 16.sp, color = K.TextMuted)
-                            if (e.en.isNotEmpty()) Text(e.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8))
-                            if (e.note.isNotEmpty()) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(KIcons.Info, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.AccentText)
-                                Text(e.note, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            Text(timeFmt.format(Date(e.time)) + "  ·  " + e.model, style = MaterialTheme.typography.labelSmall,
-                                color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
-                        }
-                    }
-                }
-                last?.let { e -> if (e.ja.isNotEmpty() || e.en.isNotEmpty()) PlayEntryButton(e) }
-            }
-            val e = last
-            val words = remember(e?.time, e?.words) { if (e == null) emptyList() else parseWords(e.words) }
-            if (e != null && words.isNotEmpty()) {
-                Hint("Tap a word to hear it, then add it to your flashcards or send it to Anki.", Modifier.padding(top = K.s8))
-                WordTaps(e, words)
-            }
-            if (quiz.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = K.s12), color = K.BorderSubtle)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(KIcons.Question, null, Modifier.size(16.dp).padding(top = 2.dp), tint = K.AccentText)
-                    Text(quiz, style = MaterialTheme.typography.bodyMedium)
-                }
-                Hint("Tap Talk below or press the clip 3 times and answer; press twice to hear the answer.", Modifier.padding(top = K.s4))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-                Button(onClick = { service()?.captureNow() }, enabled = conn == Conn.READY, icon = KIcons.Look) { Text("Look now") }
-                OutlinedButton(onClick = { service()?.repeatLast() }, enabled = last != null, icon = KIcons.Repeat) { Text("Repeat") }
-            }
-            if (conn != Conn.READY && running) Hint("Look now and Talk work once the clip is connected.", Modifier.padding(top = K.s8))
-        }
-
-        // The mode is changed often, so it lives here rather than in Settings
-        Title("Mode")
-        Choice("", listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
-        Hint(if (s.mode == "assistant") "A smart-glasses assistant: tells you what things are, reads and translates " +
-            "text in any language, answers questions and remembers what you tell it. In English, with no language " +
-            "learning."
-        else "Japanese immersion: one natural Japanese sentence about what you're doing, at your level. Questions " +
-            "are answered like the assistant, in English.")
-
-        AskCard(s, conn, running)
-
-        LastHour(last)
-
-        Spacer(Modifier.height(K.s24))
     }
 }
 
-/**
- * Home → Ask: "Hi ESP", Talk and typed questions, all answered like the assistant (commands work too), with
- * the Talk box showing what it heard and the answer. Practice from Learn, while open, takes Talk instead.
- */
 @Composable
-private fun AskCard(s: Settings, conn: Conn, running: Boolean) {
-    var question by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val talkStep by AppState.talkStep.collectAsState()
-    val practice by AppState.practice.collectAsState()
-    LaunchedEffect(practice) {
-        while (practice.isNotEmpty()) { service()?.pipeline?.practiceOpen(); kotlinx.coroutines.delay(15_000) }
-    }
-    Title("Ask")
-    Panel {
-        Hint((if (s.voiceCommands) "Say \"Hi ESP\", tap Talk" else "Tap Talk") + " or press the clip 3 times, then " +
-            "ask a question or say a command (start or stop recording, pause, resume, look now, say that again)." +
-            (if (s.mode != "assistant") " Answers are in English, with any Japanese said after it." else ""))
-        val showPractice = practice.isNotEmpty() && s.mode != "assistant"
-        if (showPractice) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s8)) {
-            Text((if (practice == "conversation") "Conversation practice" else "Pronunciation practice") +
-                " is open: Talk and 3 presses go to it.", style = MaterialTheme.typography.bodySmall,
-                color = K.AccentText, modifier = Modifier.weight(1f))
-            TextButton(onClick = { service()?.pipeline?.endPractice() }) { Text("End") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
-            if (talkStep == "recording")
-                Button(onClick = { service()?.stopTalking() }, icon = KIcons.Mic) { Text("Stop") }
-            else OutlinedButton(onClick = { service()?.startTalking() }, enabled = conn == Conn.READY, icon = KIcons.Mic) { Text("Talk") }
-        }
-        TalkBox()
-        HorizontalDivider(Modifier.padding(vertical = K.s12), color = K.BorderSubtle)
-        OutlinedTextField(value = question, onValueChange = { question = it }, colors = fieldColors(),
-            label = { Text(if (s.mode == "assistant") "Type a question" else "Type a question, e.g. How do I say \"I'm tired\"?") },
-            modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
-            OutlinedButton(onClick = {
-                val svc = service() ?: return@OutlinedButton
-                answer = "…"
-                scope.launch { answer = svc.pipeline.askTyped(question) }
-            }, enabled = question.isNotBlank() && running, loading = answer == "…") { Text("Ask") }
-            if (answer.isNotEmpty() && answer != "…") TextButton(onClick = {
-                val svc = service() ?: return@TextButton
-                svc.scope.launch { svc.speech.speak(listOf(Say(answer, true))) }
-            }, icon = KIcons.Play) { Text("Read it out") }
-        }
-        if (answer.isNotEmpty() && answer != "…") Text(answer, modifier = Modifier.padding(top = K.s8))
-        if (!running) Hint("Start the app above to ask questions.", Modifier.padding(top = K.s4))
-    }
-}
-
-/**
- * Home: what it said in the last hour, newest first, in a box with its own scroll, so you can glance at
- * what just happened (and scroll down to the start of the hour) without making the page long.
- * The full list, with any time range, is on the History tab.
- */
-@Composable
-fun LastHour(last: Entry?) {
+private fun ConnectPanel() {
     val ctx = LocalContext.current
-    val store = remember { Store(ctx) }
-    var entries by remember { mutableStateOf(emptyList<Entry>()) }
-    // Fresh when something new is said, and every minute so older lines drop off
-    LaunchedEffect(last) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                store.entriesIn(now - 3_600_000L, now + 1, HistoryKinds.TALK + HistoryKinds.SENTENCES)
-            }.sortedByDescending { it.time }
-            kotlinx.coroutines.delay(60_000)
-        }
+    Panel {
+        Text("Start with your clip", style = MaterialTheme.typography.titleMedium)
+        Text("Press the clip's button to wake it, then connect.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted,
+            modifier = Modifier.padding(top = K.s4, bottom = K.s16))
+        Button(onClick = { NarratorService.start(ctx, capture = true) }, modifier = Modifier.fillMaxWidth()) { Text("Connect and start") }
+        Spacer(Modifier.height(K.s8))
+        OutlinedButton(onClick = { NarratorService.start(ctx, capture = false) }, modifier = Modifier.fillMaxWidth()) { Text("Only connect") }
     }
-    Title("Last hour")
-    if (entries.isEmpty()) { Hint("Nothing in the last hour yet. Everything is on the History tab."); return }
-    Hint("${entries.size} in the last hour, newest first. Scroll inside the box; older ones are on the History tab.")
-    Panel(Modifier.padding(top = K.s8)) {
-        val keys = remember(entries) { com.kotobalens.data.uniqueKeys(entries) }
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
-            items(entries.size, key = { keys[it] }) { i -> HistoryRow(entries[i]) }
+}
+
+/** The last thing it said, with its photo. */
+@Composable
+private fun Now(last: Entry?, s: Settings) {
+    val ctx = LocalContext.current
+    val quiz by AppState.quizQuestion.collectAsState()
+    val reduced = reducedMotion()
+    Column(Modifier.fillMaxWidth().clip(K.panel).background(K.Panel)) {
+        if (last == null) {
+            Column(Modifier.padding(K.s24)) {
+                Text(if (s.mode == "assistant") "Ready when you are" else "Your first sentence appears here", style = MaterialTheme.typography.titleMedium)
+                Text("Press the clip once, or tap Look.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s4))
+            }
+        } else AnimatedContent(targetState = last, contentKey = { it.time },
+            transitionSpec = {       // a new sentence fades in and rises a little (only fades with reduced motion)
+                (fadeIn(tween(220, easing = K.EaseOut)) + slideInVertically(tween(220, easing = K.EaseOut)) { if (reduced) 0 else it / 20 }) togetherWith fadeOut(tween(120))
+            }, label = "sentence") { e -> Sentence(e, ctx) }
+        if (quiz.isNotEmpty()) {
+            HorizontalDivider(color = K.BorderSubtle)
+            Column(Modifier.padding(K.s16)) {
+                Text("Quiz", style = MaterialTheme.typography.labelMedium, color = K.AccentText)
+                Text(quiz, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 2.dp))
+                Hint("Tap Talk to answer. Press the clip twice to hear it.", Modifier.padding(top = K.s4))
+            }
         }
     }
 }
 
+@Composable
+private fun Sentence(e: Entry, ctx: Context) {
+    val file = remember(e.photo) { photoOf(ctx, e.photo) }
+    val photo = rememberPhoto(file)
+    var big by remember { mutableStateOf(false) }
+    if (big && file != null) PhotoViewer(file) { big = false }
+    Column {
+        if (photo != null) Image(photo, "What the clip saw", contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f).clickable(onClickLabel = "See the photo") { big = true })
+        Column(Modifier.padding(start = 20.dp, end = K.s12, top = K.s16, bottom = K.s12)) {
+            if (e.heard.isNotEmpty()) Text(e.heard, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(bottom = 6.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).padding(top = K.s4)) {
+                    if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 25.sp, lineHeight = 36.sp)
+                    if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
+                    if (e.en.isNotEmpty()) Text(e.en, style = if (e.ja.isEmpty()) MaterialTheme.typography.titleLarge.copy(fontWeight = null) else MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(top = if (e.ja.isEmpty()) 0.dp else K.s8))
+                    if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodyMedium, color = K.AccentText, modifier = Modifier.padding(top = K.s8))
+                }
+                if (e.ja.isNotEmpty() || e.en.isNotEmpty()) PlayEntryButton(e)
+            }
+            val words = remember(e.words) { parseWords(e.words) }
+            if (words.isNotEmpty()) { Spacer(Modifier.height(K.s12)); WordTaps(e, words) }
+            Text(timeFmt.format(Date(e.time)), style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
+        }
+    }
+}
+
+/** Look, Talk, and pausing: big enough to hit while walking. */
+@Composable
+private fun Actions(conn: Conn) {
+    val paused by AppState.paused.collectAsState()
+    val capturing by AppState.capturing.collectAsState()
+    val step by AppState.talkStep.collectAsState()
+    val ready = conn == Conn.READY
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+        Tile(KIcons.Look, "Look", Modifier.weight(1f), ready && !paused) { service()?.captureNow() }
+        if (step == "recording") Tile(KIcons.Mic, "Stop", Modifier.weight(1f), ready, filled = true) { service()?.stopTalking() }
+        else Tile(KIcons.Mic, "Talk", Modifier.weight(1f), ready) { service()?.startTalking() }
+        when {
+            !capturing -> Tile(KIcons.Play, "Start", Modifier.weight(1f), true, filled = true) { service()?.setCapturing(true) }
+            paused -> Tile(KIcons.Play, "Resume", Modifier.weight(1f), true, filled = true) { service()?.setPaused(false) }
+            else -> Tile(KIcons.Pause, "Pause", Modifier.weight(1f), true) { service()?.setPaused(true) }
+        }
+    }
+}
+
+@Composable
+private fun Tile(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean, filled: Boolean = false, onClick: () -> Unit) {
+    Column(modifier.clip(K.panel).background(if (filled) K.Accent else K.Panel).clickable(enabled = enabled, role = Role.Button) { onClick() }
+        .alpha(if (enabled) 1f else 0.4f).padding(vertical = K.s16), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(24.dp), tint = if (filled) K.OnAccent else K.Text)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (filled) K.OnAccent else K.Text, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Ask by typing here, with Talk, or with "Hi ESP": one conversation, with what it heard and the answer. */
+@Composable
+private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
+    var text by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    val turns by AppState.talk.collectAsState()
+    val pending by AppState.pending.collectAsState()
+    val practice by AppState.practice.collectAsState()
+    val scope = rememberCoroutineScope()
+    fun send() {
+        val q = text.trim()
+        val svc = service() ?: return
+        if (q.isEmpty() || working) return
+        text = ""; working = true
+        // In the service, so leaving the screen doesn't stop it half way
+        svc.scope.launch { try { svc.pipeline.askTyped(q) } catch (e: Exception) { AppState.talkAdd(q, "That didn't work: ${e.message}") } finally { working = false } }
+    }
+    LaunchedEffect(practice) { while (practice.isNotEmpty()) { service()?.pipeline?.practiceOpen(); delay(15_000) } }
+    Title("Ask")
+    if (practice.isNotEmpty() && s.mode != "assistant") Group(modifier = Modifier.padding(bottom = K.s8)) {
+        ListRow(if (practice == "conversation") "Conversation practice is open" else "Pronunciation practice is open", sub = "Talk goes to it for now",
+            trailing = { TextButton(onClick = { service()?.pipeline?.endPractice() }) { Text("End") } })
+    }
+    TalkBox(working)
+    pending?.let { p -> if (p is Assistant.Pending.AddEvent) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+        fun answer(yes: Boolean) { service()?.let { svc -> svc.scope.launch { svc.pipeline.assistant.answerEvent(yes) } } }
+        Button(onClick = { answer(true) }) { Text("Add it") }
+        OutlinedButton(onClick = { answer(false) }) { Text("Don't add") }
+    } }
+    if (turns.isEmpty() && !working) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = K.s12), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+        for (t in listOf("Set a timer for 10 minutes", "What's next today?", "Where did I put my keys?")) Box(Modifier.clip(CircleShape)
+            .background(K.Panel).clickable(enabled = running) { text = t }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(t, style = MaterialTheme.typography.labelMedium, color = K.TextMuted)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = if (turns.isEmpty()) 0.dp else K.s8), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(text, { text = it }, shape = K.panel, enabled = running, maxLines = 4,
+            placeholder = { Text(if (running) "Ask, or say what to do" else "Connect to ask", style = MaterialTheme.typography.bodyMedium) },
+            textStyle = MaterialTheme.typography.bodyMedium, colors = fieldColors().copy(focusedContainerColor = K.Panel, unfocusedContainerColor = K.Panel, disabledContainerColor = K.Panel),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
+            trailingIcon = {
+                val on = text.isNotBlank() && !working
+                Box(Modifier.padding(end = 6.dp).size(40.dp).clip(CircleShape).background(if (on) K.Accent else K.ElementBg)
+                    .clickable(enabled = on, onClickLabel = "Send") { send() }, contentAlignment = Alignment.Center) {
+                    Icon(KIcons.Send, "Send", Modifier.size(20.dp), tint = if (on) K.OnAccent else K.Solid)
+                }
+            }, modifier = Modifier.fillMaxWidth())
+    }
+    if (turns.isEmpty()) Hint(if (s.voiceCommands) "Or say \"Hi ESP\" and ask out loud." else "Or press the clip 3 times and ask out loud.",
+        Modifier.padding(start = K.s16, top = K.s8))
+}
 
 /**
- * What you said with Talk (so you can check it was understood) and the answer under it. Only for this
- * session: it's gone when the app is opened again, or 30 minutes after the last talk.
+ * What you asked and the answers, for this session only: gone when the app is opened again, or 30 minutes after the
+ * last one. Also used by Practice.
  */
 @Composable
-fun TalkBox() {
+fun TalkBox(working: Boolean = false) {
+    val ctx = LocalContext.current
     val turns by AppState.talk.collectAsState()
     val step by AppState.talkStep.collectAsState()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
-    if (turns.isEmpty() && step.isEmpty()) return
-    if (step != "recording" && step != "wake" && step != "understanding" && now - AppState.talkAt > AppState.TALK_KEEP_MS) {
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val listening = step in setOf("recording", "wake", "understanding", "answer")
+    if (turns.isEmpty() && step.isEmpty() && !working) return
+    if (!listening && !working && now - AppState.talkAt > AppState.TALK_KEEP_MS && AppState.pending.value == null) {
         LaunchedEffect(AppState.talkAt) { AppState.talkClear() }
         return
     }
-    Column(Modifier.fillMaxWidth().padding(top = K.s12).clip(K.control).background(K.Panel)
-        .border(1.dp, K.BorderSubtle, K.control).padding(K.s12)) {
-        for ((i, t) in turns.withIndex()) {
-            if (i > 0) HorizontalDivider(Modifier.padding(vertical = K.s8), color = K.BorderSubtle)
-            Text("You said", style = MaterialTheme.typography.labelSmall, color = K.TextMuted)
-            Text(t.heard.ifBlank { "(nothing understood)" }, style = MaterialTheme.typography.bodyMedium)
-            if (t.answer.isNotBlank()) {
-                Text("Answer", style = MaterialTheme.typography.labelSmall, color = K.TextMuted, modifier = Modifier.padding(top = K.s8))
-                Text(t.answer, style = MaterialTheme.typography.bodyLarge)
-                if (t.sub.isNotBlank()) Text(t.sub, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+    Panel {
+        for ((i, t) in turns.takeLast(4).withIndex()) {
+            if (i > 0) Spacer(Modifier.height(K.s16))
+            if (t.heard.isNotBlank()) Text(t.heard, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
+            if (t.answer.isNotBlank()) Text(t.answer, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 2.dp))
+            if (t.sub.isNotBlank()) Text(t.sub, style = MaterialTheme.typography.bodyLarge, color = K.AccentText, modifier = Modifier.padding(top = 2.dp))
+            val f = remember(t.photo) { photoOf(ctx, t.photo) }
+            rememberPhoto(f, 800)?.let { p ->
+                var big by remember { mutableStateOf(false) }
+                if (big && f != null) PhotoViewer(f) { big = false }
+                Image(p, "Photo", contentScale = ContentScale.Crop, modifier = Modifier.padding(top = K.s8).fillMaxWidth().aspectRatio(16f / 9f).clip(K.control).clickable { big = true })
             }
         }
         val line = when (step) {
-            "" -> ""
-            "recording" -> "Recording on the clip… speak now, then tap Stop (it stops by itself after 8 seconds)."
-            "wake" -> "Listening… ask your question or say a command; it stops when you stop speaking."
-            "understanding" -> "Understanding what you said…"
-            else -> step
+            "recording" -> "Listening. Speak, then tap Stop."
+            "wake" -> "Listening…"
+            "answer" -> "Say yes or no…"
+            "understanding" -> "Thinking…"
+            else -> if (working) "Thinking…" else step
         }
-        if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall,
-            color = if (step == "recording" || step == "wake" || step == "understanding") K.AccentText else K.Red,
-            modifier = Modifier.padding(top = if (turns.isEmpty()) 0.dp else K.s8))
+        if (line.isNotEmpty()) Row(Modifier.padding(top = if (turns.isEmpty()) 0.dp else K.s12), verticalAlignment = Alignment.CenterVertically) {
+            if (listening || working) { CircularProgressIndicator(Modifier.size(14.dp), color = K.AccentText, strokeWidth = 2.dp); Spacer(Modifier.width(K.s8)) }
+            Text(line, style = MaterialTheme.typography.bodyMedium, color = if (listening || working) K.TextMuted else K.Red)
+        }
     }
+}
+
+/** The next few timers, reminders and events. */
+@Composable
+private fun UpNext() {
+    val ctx = LocalContext.current
+    val list by Reminders.list.collectAsState()
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); tick++ } }
+    val events by produceState(emptyList<com.kotobalens.assist.Spoken.Event>(), tick) {
+        value = withContext(Dispatchers.IO) { val n = LocalDateTime.now(); runCatching { CalendarBook(ctx).events(n, n.plusHours(24)) }.getOrDefault(emptyList()) }
+    }
+    val soon = System.currentTimeMillis() + 24 * 3_600_000L
+    val rows = list.filter { it.active && it.due < soon }.sortedBy { it.due }.take(3)
+    val next = events.filter { !it.allDay }.take(2)
+    if (rows.isEmpty() && next.isEmpty()) return
+    Group("Coming up") {
+        for (r in rows) ReminderLine(r) { Nav.go(Nav.AGENDA) }
+        for (e in next) EventLine(e) { Nav.go(Nav.AGENDA) }
+    }
+}
+
+/** The last few things it said; the rest is on the History tab. */
+@Composable
+private fun Earlier(last: Entry?) {
+    val ctx = LocalContext.current
+    val store = remember { Store(ctx) }
+    val entries by produceState(emptyList<Entry>(), last) {
+        value = withContext(Dispatchers.IO) { store.recent(7) }.filter { it.time != last?.time && (it.ja.isNotBlank() || it.en.isNotBlank()) }.sortedByDescending { it.time }.take(5)
+    }
+    if (entries.isEmpty()) return
+    Row(verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.weight(1f)) { Title("Earlier today") }
+        TextButton(onClick = { Nav.go(Nav.HISTORY) }) { Text("See all") }
+    }
+    Group(modifier = Modifier.padding(top = 0.dp)) { for (e in entries) HistoryRow(e) }
 }

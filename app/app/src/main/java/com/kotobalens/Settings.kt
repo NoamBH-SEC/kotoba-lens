@@ -237,6 +237,12 @@ class Settings private constructor(ctx: Context) {
     var compressAuto: Boolean get() = b("compressAuto", false); set(v) = edit { putBoolean("compressAuto", v) }
     var timelapseClock: Boolean get() = b("timelapseClock", true); set(v) = edit { putBoolean("timelapseClock", v) }
 
+    // ---- Calendar ----
+    /** The calendar new events go to (0: the account's main one). */
+    var calendarId: Long get() = p.getLong("calendarId", 0); set(v) = edit { putLong("calendarId", v) }
+    /** An alert this many minutes before an event the app adds (-1: none). */
+    var calendarAlert: Int get() = i("calendarAlert", 30); set(v) = edit { putInt("calendarAlert", v) }
+
     // ---- Anki ----
     var ankiDeck: String get() = s("ankiDeck", "Kaishi 1.5k::Kotoba Lens"); set(v) = edit { putString("ankiDeck", v.trim()) }
     /** Build sentences from the words you've studied in your Anki deck (read from AnkiDroid). */

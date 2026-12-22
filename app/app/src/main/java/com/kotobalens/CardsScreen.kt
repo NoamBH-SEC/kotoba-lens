@@ -111,22 +111,18 @@ fun CardsScreen(onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize(), state = Nav.cardsList) {
         item {
-            TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Learn") }
-            Text("Flashcards", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
-            Choice("", listOf("waiting" to "To send (${waiting.size})", "sent" to "Sent to Anki (${sent.size})"), tab) {
+            SubHeader("Flashcards", "Learn", onBack = onBack)
+            Segments(listOf("waiting" to "To send (${waiting.size})", "sent" to "In Anki (${sent.size})"), tab) {
                 tab = it; chosen = emptySet(); message = ""
             }
-            OutlinedTextField(query, { query = it }, singleLine = true, colors = fieldColors(),
-                placeholder = { Text("Search words, readings, meanings") },
-                leadingIcon = { Icon(KIcons.Search, null, Modifier.size(18.dp), tint = K.Solid) },
-                trailingIcon = { if (query.isNotEmpty()) IconAction(KIcons.Close, "Clear", { query = "" }) },
-                modifier = Modifier.fillMaxWidth().padding(top = K.s8))
-            Choice("Order", listOf("new" to "Newest first", "old" to "Oldest first", "az" to "By reading"), sort) { sort = it }
+            Spacer(Modifier.height(K.s12))
+            SearchField(query, "Search cards") { query = it }
+            Group { Choice("Order", listOf("new" to "Newest first", "old" to "Oldest first", "az" to "By reading"), sort) { sort = it } }
 
             // Actions for the ticked cards (or all shown, when none are ticked)
             val what = if (picked.isEmpty()) "all ${shown.size}" else "${picked.size}"
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (picked.isEmpty()) "Tap the boxes to choose cards" else "${picked.size} chosen",
+                Text(if (picked.isEmpty()) "${shown.size} cards" else "${picked.size} chosen",
                     style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.weight(1f))
                 TextButton(onClick = { chosen = shown.map { it.id }.toSet() }, enabled = shown.isNotEmpty()) { Text("Choose all") }
                 if (chosen.isNotEmpty()) TextButton(onClick = { chosen = emptySet() }) { Text("Clear") }
@@ -134,7 +130,7 @@ fun CardsScreen(onBack: () -> Unit) {
             if (tab == "waiting") {
                 Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                     Button(onClick = {
-                        val svc = service() ?: run { message = "Start the app on the Home tab first."; return@Button }
+                        val svc = service() ?: run { message = "Connect on Home first."; return@Button }
                         val list = target
                         message = "Sending to AnkiDroid…"
                         scope.launch { message = svc.anki.export(list); chosen = emptySet(); load() }
@@ -160,7 +156,7 @@ fun CardsScreen(onBack: () -> Unit) {
                         change { store.setExported(ids, false) }
                     }, enabled = target.isNotEmpty()) { Text("Move $what back to To send") }
                 }
-                Hint("These are already in AnkiDroid. Removing them here doesn't touch Anki.", Modifier.padding(top = K.s4))
+                Hint("Removing them here doesn't touch Anki.", Modifier.padding(top = K.s8))
             }
             OutlinedButton(onClick = { confirmDelete = true }, danger = true, enabled = target.isNotEmpty(),
                 modifier = Modifier.padding(top = K.s4)) {
@@ -189,7 +185,7 @@ fun CardsScreen(onBack: () -> Unit) {
 
     if (confirmDelete) {
         val list = target
-        AlertDialog(
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
             onDismissRequest = { confirmDelete = false },
             title = { Text(if (tab == "waiting") "Delete ${list.size} cards?" else "Remove ${list.size} cards from this list?") },
             text = { Text(if (tab == "waiting") "They won't be sent to Anki. You can undo this right after."
@@ -214,8 +210,8 @@ private fun CardItem(c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: 
         // Tick box
         Box(Modifier.size(44.dp).clickable(role = Role.Checkbox, onClickLabel = "Choose") { onToggle() },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.size(20.dp).clip(K.control).background(if (chosen) K.Accent else K.Panel)
-                .border(1.5.dp, if (chosen) K.Accent else K.Border, K.control), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(if (chosen) K.Accent else K.ElementBg)
+                .border(1.5.dp, if (chosen) K.Accent else K.Border, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
                 if (chosen) Icon(KIcons.Check, null, Modifier.size(14.dp), tint = K.OnAccent)
             }
         }
@@ -238,8 +234,7 @@ private fun CardItem(c: Card, chosen: Boolean, duplicate: Boolean, alreadySent: 
 
 @Composable
 private fun Badge(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall, color = K.Amber,
-        modifier = Modifier.clip(K.control).border(1.dp, K.Amber, K.control).padding(horizontal = 5.dp, vertical = 1.dp))
+    Text(text, style = MaterialTheme.typography.labelSmall, color = K.Amber)
 }
 
 @Composable
@@ -249,7 +244,7 @@ private fun Thumb(store: Store, photo: String, size: androidx.compose.ui.unit.Dp
         value = withContext(Dispatchers.IO) { store.photoFile(photo)?.let { com.kotobalens.ui.Thumbs.load(ctx.applicationContext, it) } }
     }
     bmp?.let { Image(it, null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size).clip(K.control).border(1.dp, K.BorderSubtle, K.control)) }
+        modifier = Modifier.size(size).clip(K.control)) }
 }
 
 /** One card, every field editable, with a Jisho check and listening. */
@@ -272,7 +267,7 @@ private fun CardEditor(card: Card, store: Store, onDone: () -> Unit) {
     }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        TextButton(onClick = onDone, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Flashcards") }
+        SubHeader("Card", "Flashcards", onBack = onDone)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(c.word, fontSize = 32.sp, lineHeight = 40.sp)
@@ -382,7 +377,7 @@ private fun CardThumb(store: Store, c: Card, size: androidx.compose.ui.unit.Dp) 
         value = withContext(Dispatchers.IO) { store.cardPicture(c, def)?.let { com.kotobalens.ui.Thumbs.load(ctx.applicationContext, it) } }
     }
     bmp?.let { Image(it, null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size).clip(K.control).border(1.dp, K.BorderSubtle, K.control)) }
+        modifier = Modifier.size(size).clip(K.control)) }
 }
 
 /** A downloaded web picture's preview. */

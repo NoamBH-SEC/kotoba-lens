@@ -137,20 +137,14 @@ fun VideoScreen(onBack: () -> Unit) {
     if (live) { LiveScreen(onClose = { live = false; tick++ }); return }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("Clip") }
-        Text("Video", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
-        Hint("The clip films 960×540 at about 35 frames a second with sound (its sensor's fast mode, full wide view). " +
-            "The phone turns that into a sharp 720p MP4, and can smooth it to 60 fps with AI frames.")
+        SubHeader("Video", "Clip", onBack = onBack)
         val joining by AppState.clipWifiNetwork.collectAsState()
         val vpn = remember(wifi) { ClipHttp.vpnOn(ctx) }
-        SwitchRow("Clip Wi-Fi", if (s.clipWifi) (if (wifi == "unreachable" && vpn) "The clip joined \"$joining\" ($ip), " +
-            "but a VPN is on on this phone (the key icon at the top) and it blocks the phone from reaching the clip. Turn " +
-            "the VPN off, or in the VPN app allow local network (LAN) traffic or leave Kotoba Lens out. Samsung's Secure " +
-            "Wi-Fi and ad blockers that work as a VPN count too." else wifiLine(wifi, ip, s, joining)) else "Off: the clip stays off Wi-Fi (saves battery). " +
-            "Recording still works; the list, downloads and live view need Wi-Fi.", s.clipWifi) {
+        Group { SwitchRow("Clip Wi-Fi", if (s.clipWifi) (if (wifi == "unreachable" && vpn) "The clip joined \"$joining\" ($ip), " +
+            "but a VPN on this phone blocks it. Turn the VPN off, or let it allow local network traffic." else wifiLine(wifi, ip, s, joining)) else "Needed for the list, downloads and live view", s.clipWifi) {
             s.clipWifi = it
             if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()
-        }
+        } }
         var tryMsg by remember { mutableStateOf("") }
         if (s.clipWifi && wifi in setOf("failed", "unreachable", "off", "no network saved") && ready)
             TextButton(onClick = {
@@ -179,31 +173,17 @@ fun VideoScreen(onBack: () -> Unit) {
             Hint(when {
                 !ready -> "Connect the clip first (Home tab)."
                 !sd -> "Needs a microSD card in the clip (up to 32 GB, FAT32)."
-                else -> "Or press the clip's button 4 times to start and stop, even without the phone. " +
-                    "A new file starts every ${s.videoSegMin} minutes." + if (!fast && camera.isNotEmpty()) " The card is in its slower " +
-                    "mode, so some frames may be skipped; a different card may help." else ""
+                else -> "Or press the clip 4 times, even without the phone." + if (!fast && camera.isNotEmpty()) " This card is slow, so some " +
+                    "frames may be skipped." else ""
             }, Modifier.padding(top = K.s8))
-        }
-
-        // ---- Voice: "Hi ESP" lives in Settings → Listening (with the speech model install)
-        Title("Hi ESP (hands-free)")
-        Hint(if (s.voiceCommands) "On. Say \"Hi ESP\", then \"start recording\" or \"stop recording\"." else
-            "Off. Turn it on to start and stop video by voice.")
-        TextButton(onClick = { com.kotobalens.Nav.go(4, settings = "listening") }, modifier = Modifier.padding(top = K.s4)) {
-            Text("Open Listening settings")
         }
 
         // ---- Live
         Title("Watch live")
-        Hint("Live video over Wi-Fi, scaled up to your screen. You can save it on the phone as it plays.")
-        Button(onClick = { live = true }, enabled = ClipVideos.ready(), modifier = Modifier.padding(top = K.s8)) { Text("Watch live") }
+        OutlinedButton(onClick = { live = true }, enabled = ClipVideos.ready(), icon = KIcons.Play) { Text("Open live view") }
+        if (!ClipVideos.ready()) Hint("Needs the clip on Wi-Fi.", Modifier.padding(start = K.s4, top = K.s8))
 
         // ---- Making MP4s
-        Title("Make 720p videos")
-        Hint("Make 720p keeps the clip's own frame rate. " + if (canSmooth) "When you make one, you can choose " +
-            "Smooth 60 fps instead: AI (RIFE) makes the frames in between on the phone's GPU. It looks much smoother " +
-            "when you walk or turn, but takes a few minutes per minute of video, and across a cut or a very fast turn " +
-            "it shows the real frames instead of guessing." else "AI smoothing isn't in this build of the app.")
         if (current != null || jobText.isNotEmpty()) Panel(Modifier.padding(top = K.s8)) {
             Text(current?.label ?: "", style = MaterialTheme.typography.titleSmall)
             Text(jobText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = K.s4))
@@ -227,9 +207,8 @@ fun VideoScreen(onBack: () -> Unit) {
             else -> {
                 val done = s.videoDownloaded
                 val got = l.files.count { it.name in done }
-                Hint("${l.files.size} videos: $got downloaded, ${l.files.size - got} not yet" +
-                    (if (l.freeMb >= 0) " · ${"%.1f".format(l.freeMb / 1024.0)} GB free" else "") +
-                    ". Downloading runs at Wi-Fi speed (often 1 to 3 MB/s), so a 10-minute video takes a few minutes.")
+                Hint("${l.files.size} videos, $got downloaded" +
+                    (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s4, bottom = K.s4))
                 for (v in l.files) Panel(Modifier.padding(vertical = K.s4)) {
                     val downloaded = v.name in done
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
@@ -265,7 +244,7 @@ fun VideoScreen(onBack: () -> Unit) {
             }
         }
         Title("On this phone")
-        if (local.isEmpty()) Hint("Videos downloaded from the clip (with Download) and live recordings appear here.")
+        if (local.isEmpty()) Hint("Downloads and live recordings appear here.", Modifier.padding(start = K.s4))
         for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
             val info = remember(f.path, f.length()) { runCatching { AviFile.open(f) }.getOrNull() }
             Text(f.name, style = MaterialTheme.typography.titleSmall)
@@ -289,7 +268,7 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- Finished MP4s
         val made = remember(changed) { VideoJobs.made(ctx) }
         Title("Finished videos")
-        if (made.isEmpty()) Hint("720p MP4s are saved to Movies/Kotoba Lens and listed here.")
+        if (made.isEmpty()) Hint("Saved to Movies, Kotoba Lens, and listed here.", Modifier.padding(start = K.s4))
         for (m in made.take(30)) Panel(Modifier.padding(vertical = K.s4)) {
             Text(m.name, style = MaterialTheme.typography.titleSmall)
             Text("${clock(m.seconds.toInt())} · ${"%.0f".format(m.fps)} fps" + if (m.smoothed) " · AI smoothed" else "",
@@ -308,30 +287,22 @@ fun VideoScreen(onBack: () -> Unit) {
         }
 
         // ---- Settings
-        Title("Video settings")
-        VideoSizeChoice(s)
-        FlipSwitches(s)
-        Choice("Picture quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) {
-            s.videoQuality = it.toInt(); service()?.pushClipConfig()
+        Group("Video settings", footer = "The phone turns recordings into 720p videos. Bigger sizes and Best quality need a fast card.") {
+            VideoSizeChoice(s)
+            Choice("Quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) { s.videoQuality = it.toInt(); service()?.pushClipConfig() }
+            SwitchRow("Keep it smooth in dim light", "Darker and grainier, but not slower", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
+            Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) { s.videoSegMin = it.toInt(); service()?.pushClipConfig() }
+            SwitchRow("Delete from the clip after downloading", "", s.videoDeleteAfter) { s.videoDeleteAfter = it }
+            SwitchRow("Keep the original file", "The clip's AVI, after the MP4 is made", s.videoKeepAvi) { s.videoKeepAvi = it }
+            FlipSwitches(s)
         }
-        Hint("Best makes files about half again as big; on a slow card that can mean skipped frames.")
-        SwitchRow("Keep the frame rate in dim light", "Indoors at night the picture gets darker and grainier instead of " +
-            "dropping to half the frame rate. Takes effect at the next recording.", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
-        Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) {
-            s.videoSegMin = it.toInt(); service()?.pushClipConfig()
-        }
-        SwitchRow("Delete from the clip after downloading", "Frees the clip's card: once a video is fully on the phone " +
-            "(its size checked), it's deleted from the clip. The phone then keeps the AVI under On this phone.",
-            s.videoDeleteAfter) { s.videoDeleteAfter = it }
-        SwitchRow("Keep the AVI after making the MP4", "Off: once the MP4 is saved, the downloaded AVI is deleted from the " +
-            "phone (only while the clip still has its own copy).", s.videoKeepAvi) { s.videoKeepAvi = it }
         // One list of networks for the clip, the same as in Settings → The clip → Wi-Fi
         com.kotobalens.ClipNetworks(s)
         Spacer(Modifier.height(K.s32))
     }
 
     making?.let { go ->
-        AlertDialog(
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
             onDismissRequest = { making = null },
             title = { Text("Make a 720p video") },
             text = { Text(if (canSmooth) "As filmed keeps the clip's frame rate (about 35 fps) and is quick. Smooth 60 fps adds " +
@@ -342,7 +313,7 @@ fun VideoScreen(onBack: () -> Unit) {
     }
 
     confirmDelete?.let { v ->
-        AlertDialog(
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete from the clip?") },
             text = { Text("${v.name} (${mb(v.bytes)}) is deleted from the clip's card. A copy you made on the phone stays.") },
@@ -427,17 +398,14 @@ private fun LiveScreen(onClose: () -> Unit) {
 fun FlipSwitches(s: Settings, dark: Boolean = false) {
     s.changes.collectAsState().value
     for ((label, on, set) in listOf(
-        Triple("Flip vertically (top to bottom)", s.flipVertical) { v: Boolean -> s.flipVertical = v },
-        Triple("Flip horizontally (left to right)", s.flipHorizontal) { v: Boolean -> s.flipHorizontal = v })) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
-            Text(label, color = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            androidx.compose.material3.Switch(checked = on, onCheckedChange = { set(it); service()?.pushClipConfig() })
+        Triple("Flip top to bottom", s.flipVertical) { v: Boolean -> s.flipVertical = v },
+        Triple("Flip left to right", s.flipHorizontal) { v: Boolean -> s.flipHorizontal = v })) {
+        if (!dark) SwitchRow(label, "", on) { set(it); service()?.pushClipConfig() }
+        else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
+            Text(label, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            KSwitch(on, { set(it); service()?.pushClipConfig() })
         }
     }
-    Text("For photos and video. Upside down? Turn on both (a half turn). Writing reads backwards? " +
-        "Change Flip horizontally.", style = MaterialTheme.typography.bodySmall,
-        color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
 }
 
 /**
@@ -450,28 +418,17 @@ fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
     val cam by AppState.clipCamera.collectAsState()
     // Frame rates are for the OV3660 (the XIAO Sense's camera); other cameras differ, so they show sizes only
     val fps = cam.isEmpty() || cam == "OV3660"
-    fun l(size: String, rate: String, extra: String = "") = size + (if (fps) " · $rate" else "") + extra
+    fun l(size: String, rate: String, extra: String = "") = size + (if (fps) ", $rate" else "") + extra
+    if (dark) { Panel { VideoSizeChoice(s) }; return }        // (on its own surface over the black live view)
     Choice("Picture size", listOf(
-        "2" to l("1920×1080", "~17 fps", " (sharpest)"),
+        "2" to l("1920×1080", "~17 fps", ", sharpest"),
         "1" to l("1280×720", "~17 fps"),
         "3" to l("1024×768 (4:3)", "~28 fps"),
-        "0" to l("960×540", "~35 fps", " (standard)"),
+        "0" to l("960×540", "~35 fps", ", standard"),
         "6" to l("640×480 (4:3)", "~28 fps"),
         "4" to l("640×360", "~35 fps"),
-        "5" to l("480×270", "~35 fps", " (smallest)"),
+        "5" to l("480×270", "~35 fps", ", smallest"),
     ), s.videoRes.toString()) { s.videoRes = it.toInt(); service()?.pushClipConfig() }
-    Text(when (s.videoRes) {
-        0 -> "Smoothest at a good size. The full wide view at half the sensor's resolution; the phone makes it 720p."
-        3 -> "A taller view (4:3: more above and below), still fairly smooth."
-        1 -> "Sharper, about half the frame rate: the camera reads its whole area and shrinks it."
-        2 -> "Sharpest, about half the frame rate, and big files: a slow card may skip frames (use Smaller files)."
-        6 -> "The taller 4:3 view at a small size: smaller files, softer picture."
-        4 -> "Same view and smoothness as 960×540 with files about half the size; softer when enlarged. " +
-            "Steadier over weak Wi-Fi."
-        else -> "Same view and smoothness, about a quarter of the file size; soft, best for long recordings or weak Wi-Fi."
-    } + " Every 16:9 size shows the same full wide view as 1920×1080; the 4:3 sizes show the whole sensor " +
-        "(a bit more above and below)." + if (dark) "" else " Live view changes at once; a recording uses the new size from the next one.",
-        style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFFB8C2D3) else K.TextMuted)
 }
 
 private val dateFmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
@@ -482,13 +439,10 @@ private fun clock(sec: Int): String = if (sec >= 3600) "%d:%02d:%02d".format(sec
 private fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
 private fun wifiLine(state: String, ip: String, s: Settings, network: String = ""): String = when (state) {
-    "ready" -> "The clip is on \"$network\" ($ip)."
+    "ready" -> "On \"$network\""
     "connecting" -> "The clip is joining \"$network\"…"
-    "failed" -> "The clip couldn't join \"$network\" yet and tries again every 10 seconds. Check the name and password (capitals count). For the phone's " +
-        "hotspot: band 2.4 GHz, and if it still fails, set its security to WPA2-Personal (Mobile Hotspot → Configure)."
-    "unreachable" -> "The clip joined \"$network\" ($ip) but the phone can't reach it. On home Wi-Fi: a guest network, " +
-        "a router setting that keeps devices apart, or a VPN or Secure Wi-Fi on the phone. The phone's hotspot avoids this."
-    else -> if (network.isEmpty()) "The clip joins the Wi-Fi your phone is on once it's saved (Wi-Fi networks for the clip, " +
-        "below), or your hotspot when the phone is on mobile data."
+    "failed" -> "The clip couldn't join \"$network\" yet. Check the password, and that it's on 2.4 GHz."
+    "unreachable" -> "The clip joined \"$network\", but the phone can't reach it. It may be a guest network or a VPN."
+    else -> if (network.isEmpty()) "Save your Wi-Fi below, and the clip joins it when your phone is on it."
     else "Waiting for the clip to join \"$network\"…"
 }

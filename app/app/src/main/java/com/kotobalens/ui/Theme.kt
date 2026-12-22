@@ -34,58 +34,28 @@ class Palette(
 )
 
 /**
- * Light: colours picked in OKLCH (even perceptual steps), blue-tinted neutrals (hue 255, very low
- * chroma), one calm blue accent only for main actions, focus and selection; red/amber/green only for status.
+ * Neutral greys and one blue, the logo's. Blue is only for the main action, what's selected and links; green, amber and
+ * red only for status. Groups stand out from the background by their fill, not by outlines or shadows.
  */
 val LightPalette = Palette(false,
-    Panel = Color(0xFFFCFDFF),          // 0.995 0.002  raised content
-    AppBg = Color(0xFFF7F9FC),          // 0.982 0.004
-    SubtleBg = Color(0xFFF1F4F8),       // 0.966
-    ElementBg = Color(0xFFE9EDF2),      // 0.945  controls at rest
-    Hover = Color(0xFFE2E7EC),
-    Active = Color(0xFFDADEE5),         // pressed
-    BorderSubtle = Color(0xFFD5DAE0),   // separators, panel edges
-    Border = Color(0xFFBDC3CA),         // interactive edges
-    BorderStrong = Color(0xFF999FA7),
-    Solid = Color(0xFF7A8189),          // icons at rest
-    TextMuted = Color(0xFF5F656E),      // 5.6:1 on AppBg
-    Text = Color(0xFF151A21),
-    Accent = Color(0xFF2B73C8),         // oklch(0.555 0.15 255), white text 4.7:1
-    AccentPressed = Color(0xFF1E64B5),
-    AccentSubtle = Color(0xFFE5F1FF),   // selection background
-    AccentBorder = Color(0xFFACCDF8),
-    AccentText = Color(0xFF1762B6),     // 5.3:1 on AccentSubtle
-    OnAccent = Color(0xFFFCFDFF),
-    Green = Color(0xFF399D57), Amber = Color(0xFFDE9C31), Red = Color(0xFFCE3537), RedSubtle = Color(0xFFFFECE9),
+    Panel = Color(0xFFFFFFFF), AppBg = Color(0xFFF3F4F6), SubtleBg = Color(0xFFF8F9FA), ElementBg = Color(0xFFE8EAED),
+    Hover = Color(0xFFE1E4E8), Active = Color(0xFFD8DCE1),
+    BorderSubtle = Color(0xFFE6E8EB), Border = Color(0xFFC9CDD3), BorderStrong = Color(0xFF9BA1A9), Solid = Color(0xFF71777F),
+    TextMuted = Color(0xFF5E646C), Text = Color(0xFF14171A),
+    Accent = Color(0xFF1F6BDB), AccentPressed = Color(0xFF1959BA), AccentSubtle = Color(0xFFE3EDFC), AccentBorder = Color(0xFFA9C8F5),
+    AccentText = Color(0xFF175DC4), OnAccent = Color(0xFFFFFFFF),
+    Green = Color(0xFF248A4B), Amber = Color(0xFFB26A00), Red = Color(0xFFC9302C), RedSubtle = Color(0xFFFCE9E8),
 )
 
-/**
- * Dark: designed for dark, not inverted. A blue-tinted near-black background (never #000); surfaces get
- * LIGHTER as they come forward (panels above the background, dialogs above panels) because shadows don't
- * read on dark; off-white text (no pure white glare); borders low and quiet; the blue fill keeps white
- * text readable (4.7:1) while blue text and icons are lifted to stay readable on dark (8.4:1); status
- * colours lightened a little so they don't look muddy.
- */
+/** Dark: near-black, with groups one clear step lighter. */
 val DarkPalette = Palette(true,
-    Panel = Color(0xFF14171C),          // oklch(0.205 0.011 255)  one step above the background
-    AppBg = Color(0xFF0D1014),          // 0.170 0.010
-    SubtleBg = Color(0xFF111418),       // 0.190
-    ElementBg = Color(0xFF1D2126),      // 0.245  controls at rest
-    Hover = Color(0xFF23272C),
-    Active = Color(0xFF292E34),
-    BorderSubtle = Color(0xFF25292F),   // 0.280
-    Border = Color(0xFF383E45),         // 0.360
-    BorderStrong = Color(0xFF535961),
-    Solid = Color(0xFF7A8189),
-    TextMuted = Color(0xFF9FA5AD),      // 0.720, 7.7:1 on AppBg
-    Text = Color(0xFFE7EAED),           // 0.935, 15.8:1, softer than white
-    Accent = Color(0xFF3072C1),         // 0.55 0.14 255, white text 4.7:1, 3.9:1 against the background
-    AccentPressed = Color(0xFF2766B1),
-    AccentSubtle = Color(0xFF152C48),   // 0.29 0.06  selection background
-    AccentBorder = Color(0xFF234E82),
-    AccentText = Color(0xFF81B4F6),     // 0.76 0.11  blue text and icons, 8.4:1 on Panel
-    OnAccent = Color(0xFFF8FAFD),
-    Green = Color(0xFF54B66E), Amber = Color(0xFFE8AA4E), Red = Color(0xFFE8605B), RedSubtle = Color(0xFF3F1917),
+    Panel = Color(0xFF191B1E), AppBg = Color(0xFF0C0D0F), SubtleBg = Color(0xFF131517), ElementBg = Color(0xFF26292D),
+    Hover = Color(0xFF2D3035), Active = Color(0xFF353940),
+    BorderSubtle = Color(0xFF292C30), Border = Color(0xFF40454C), BorderStrong = Color(0xFF626870), Solid = Color(0xFF8B919A),
+    TextMuted = Color(0xFFA0A6AE), Text = Color(0xFFF1F2F4),
+    Accent = Color(0xFF2A70D8), AccentPressed = Color(0xFF225DB6), AccentSubtle = Color(0xFF172B47), AccentBorder = Color(0xFF2C5790),
+    AccentText = Color(0xFF7FB4FA), OnAccent = Color(0xFFFFFFFF),
+    Green = Color(0xFF4FC07A), Amber = Color(0xFFE9AE57), Red = Color(0xFFF07B75), RedSubtle = Color(0xFF3A1C1B),
 )
 
 /** Design tokens. The colours follow the chosen theme; screens just use K.Text, K.Accent and so on. */
@@ -118,9 +88,10 @@ object K {
     // Spacing: 4 dp grid
     val s4 = 4.dp; val s8 = 8.dp; val s12 = 12.dp; val s16 = 16.dp; val s24 = 24.dp; val s32 = 32.dp; val s48 = 48.dp
 
-    // Radii: 6 for controls and panels, 12 for dialogs and sheets
-    val control = RoundedCornerShape(6.dp)
-    val floating = RoundedCornerShape(12.dp)
+    // Radii: 12 for controls, 20 for groups, 24 for dialogs
+    val control = RoundedCornerShape(12.dp)
+    val panel = RoundedCornerShape(20.dp)
+    val floating = RoundedCornerShape(24.dp)
 
     /** Enter easing: fast start, gentle stop. Never ease-in. */
     val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
@@ -138,26 +109,26 @@ private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0
     letterSpacing = tracking.sp, fontFeatureSettings = "tnum",
 )
 
-// Scale: 12 / 13 / 14 / 16 / 20 / 24 / 32. 14 is body and labels, 13 secondary, 12 meta. Inputs use 16.
+// Scale: 12 / 13 / 15 / 17 / 20 / 28. 15 is body and labels, 13 secondary, 12 meta.
 private val type = Typography(
-    displaySmall = style(32, 38, FontWeight.SemiBold, -0.6),
-    headlineLarge = style(32, 38, FontWeight.SemiBold, -0.6),
-    headlineMedium = style(24, 30, FontWeight.SemiBold, -0.4),
-    headlineSmall = style(24, 30, FontWeight.SemiBold, -0.4),
-    titleLarge = style(20, 26, FontWeight.SemiBold, -0.25),
-    titleMedium = style(16, 22, FontWeight.SemiBold, -0.1),
-    titleSmall = style(14, 20, FontWeight.SemiBold),
-    bodyLarge = style(16, 24, FontWeight.Normal),
-    bodyMedium = style(14, 20, FontWeight.Normal),
+    displaySmall = style(34, 42, FontWeight.SemiBold, -0.7),
+    headlineLarge = style(28, 34, FontWeight.SemiBold, -0.6),
+    headlineMedium = style(28, 34, FontWeight.SemiBold, -0.6),
+    headlineSmall = style(28, 34, FontWeight.SemiBold, -0.6),
+    titleLarge = style(20, 26, FontWeight.SemiBold, -0.3),
+    titleMedium = style(17, 23, FontWeight.SemiBold, -0.2),
+    titleSmall = style(15, 21, FontWeight.SemiBold, -0.1),
+    bodyLarge = style(17, 25, FontWeight.Normal, -0.1),
+    bodyMedium = style(15, 21, FontWeight.Normal),
     bodySmall = style(13, 18, FontWeight.Normal),
-    labelLarge = style(14, 20, FontWeight.Medium),
+    labelLarge = style(15, 20, FontWeight.Medium),
     labelMedium = style(13, 18, FontWeight.Medium),
     labelSmall = style(12, 16, FontWeight.Medium),
 )
 
 private val shapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(12.dp), extraLarge = RoundedCornerShape(12.dp),
+    extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp),
 )
 
 private fun schemeOf(p: Palette) = (if (p.dark) darkColorScheme() else lightColorScheme()).copy(

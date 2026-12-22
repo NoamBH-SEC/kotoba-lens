@@ -163,8 +163,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     // ------------------------------------------------------------ playing
-    /** Prepares every part first (so the pauses are even), then plays them as one. */
-    suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false) {
+    /** Prepares every part first (so the pauses are even), then plays them as one. True if it played to the end. */
+    suspend fun speak(says: List<Say>, online: Boolean = true, played: Boolean = false): Boolean {
         val since = stops.get()
         val parts = ArrayList<Pcm>()
         for ((i, s) in says.withIndex()) {
@@ -172,11 +172,11 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             if (parts.isNotEmpty() && i > 0) parts.add(Codec.silence(p.rate, settings.englishPauseMs))
             parts.add(p)
         }
-        if (parts.isEmpty()) { AppState.log("No voice available"); return }
+        if (parts.isEmpty()) { AppState.log("No voice available"); return false }
         val all = Codec.concat(parts)
         lastAudio = all
         lastSays = says
-        play(all, since)
+        return play(all, since)
     }
 
     /** Plays the last speech again (free: it is kept from last time). */
@@ -194,22 +194,22 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     /** [since]: the value of [stops] when this speech was asked for; it's dropped if there was a stop since. */
-    private suspend fun play(p: Pcm, since: Int) = playLock.withLock {
-        if (stops.get() != since) return@withLock
+    private suspend fun play(p: Pcm, since: Int): Boolean = playLock.withLock {
+        if (stops.get() != since) return@withLock false
         if (useClipSpeaker()) {
-            val b = ble() ?: return@withLock
+            val b = ble() ?: return@withLock false
             val pcm16k = Codec.resample(p, 16000)
             val ok = b.sendSpeaker(Codec.encodeMuLaw(pcm16k), 16000)
             if (ok) {
                 delay((pcm16k.seconds * 1000).toLong() + 300)   // wait while it plays, so speech doesn't overlap
-                return@withLock
+                return@withLock true
             }
             AppState.log("Clip speaker didn't answer, playing on the phone instead")
         }
         playOnPhone(p, since)
     }
 
-    private suspend fun playOnPhone(p: Pcm, since: Int) = withContext(Dispatchers.IO) {
+    private suspend fun playOnPhone(p: Pcm, since: Int): Boolean = withContext(Dispatchers.IO) {
         // Same kind of sound as navigation directions: goes to your earbuds when connected,
         // and turns music down while it talks.
         val attrs = AudioAttributes.Builder()
@@ -227,8 +227,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             AppState.log("Speech not played: another app is using the sound (a call?)")
             afterSpeaking()
-            return@withContext
+            return@withContext false
         }
+        var played = false
         var t: AudioTrack? = null
         try {
             val fmt = AudioFormat.Builder().setSampleRate(p.rate)
@@ -251,6 +252,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             val total = lead.size + off
             var waited = 0
             while (stops.get() == since && t.playbackHeadPosition < total && waited < 60000) { delay(20); waited += 20 }
+            played = off >= p.samples.size && stops.get() == since
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -261,6 +263,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             am.abandonAudioFocusRequest(focus)
             afterSpeaking()
         }
+        played
     }
 
     fun stop() {

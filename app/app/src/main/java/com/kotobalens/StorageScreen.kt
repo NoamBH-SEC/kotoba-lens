@@ -138,25 +138,18 @@ fun StorageScreen(onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            TextButton(onClick = onBack, icon = KIcons.Back, modifier = Modifier.padding(top = K.s8)) { Text("History") }
-            Text("Photos and storage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = K.s8))
-            Hint(usage)
-            Hint("Photos, talk history and sentences are kept and deleted separately, so you can clear out " +
-                "photos and keep your words. Flashcards, Anki and your journal are never deleted here.")
+            SubHeader("Photos and storage", "History", onBack = onBack)
+            Hint(usage, Modifier.padding(start = K.s4))
             TimeRangePicker(range, "Which time")
-            SwitchRow("Pick photos one by one", "Tick the photos you want from this time.", pickOne) {
-                pickOne = it; picked = emptySet()
-            }
+            Group { SwitchRow("Choose photos one by one", "", pickOne) { pickOne = it; picked = emptySet() } }
             Spacer(Modifier.height(8.dp))
             val sel = inRange
             if (sel == null) BusyLine("Counting…")
             else {
-                Text("In $label:", fontWeight = FontWeight.Bold)
                 Text(if (pickOne) "${chosenPhotos.size} of ${sel.photos.size} photos chosen (${mb(chosenBytes)})"
                     else "${sel.photos.size} photos (${mb(sel.bytes)})")
                 if (!pickOne) {
-                    Text("${sel.talk.size} talk history items")
-                    Text("${sel.sentences.size} sentences with word breakdowns")
+                    Text("${sel.sentences.size} sentences, ${sel.talk.size} questions and answers", color = K.TextMuted)
                 }
             }
         }
@@ -202,15 +195,13 @@ fun StorageScreen(onBack: () -> Unit) {
                     }
                 }) { Text("ZIP to Downloads") }
             }
-            Hint("The ZIP has the photos and the history (sentences, words and talk) as text, as a backup.")
+            Hint("The ZIP is a backup of the photos and history.", Modifier.padding(top = K.s8))
 
             Title("Time-lapse")
-            Hint("Turns the chosen photos into a video, one photo per frame. For a smooth one, switch on " +
-                "Settings → History → Keep every photo.")
-            Choice("Speed", listOf("4" to "Slow", "8" to "Normal", "15" to "Fast", "25" to "Very fast"), fps.toString()) {
+            Group(modifier = Modifier.padding(bottom = K.s12)) { Choice("Speed", listOf("4" to "Slow", "8" to "Normal", "15" to "Fast", "25" to "Very fast"), fps.toString()) {
                 fps = it.toInt(); s.timelapseFps = fps
             }
-            SwitchRow("Show the time in the corner", "", clock) { clock = it; s.timelapseClock = it }
+            SwitchRow("Show the time in the corner", "", clock) { clock = it; s.timelapseClock = it } }
             Button(enabled = chosenPhotos.size >= 2 && !busy, onClick = {
                 val list = withTimes(chosenPhotos)
                 scope.launch(Dispatchers.IO) {
@@ -227,7 +218,7 @@ fun StorageScreen(onBack: () -> Unit) {
                     StorageJobs.progress.value = if (uri != null) "Time-lapse saved to Movies/Kotoba Lens " +
                         "(${list.size} photos, ${"%.1f".format(list.size / fps.toFloat())} s)." else "Couldn't save the video."
                 }
-            }) { Text("Make a time-lapse of ${chosenPhotos.size} photos") }
+            }) { Text("Make a video of ${chosenPhotos.size} photos") }
             lastVideo?.let { uri ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
@@ -245,13 +236,11 @@ fun StorageScreen(onBack: () -> Unit) {
             }
 
             Title("Compress old photos")
-            Hint("Makes photos older than ${s.compressAfterDays} days smaller (usually a third to half the space). " +
-                "Each photo is marked inside its file once compressed, so it's never compressed twice. Works on " +
-                "all saved photos, whatever is chosen above.")
-            Choice("How much", listOf("gentle" to "Gentle (looks the same)", "strong" to "Strong (smallest)"), s.compressLevel) {
-                s.compressLevel = it
+            Group(modifier = Modifier.padding(bottom = K.s12)) {
+                Choice("How much", listOf("gentle" to "Looks the same", "strong" to "Smallest"), s.compressLevel) { s.compressLevel = it }
+                NumberRow("Older than", s.compressAfterDays, "days", range = 1..365) { s.compressAfterDays = it }
+                SwitchRow("Every day by itself", "", s.compressAuto) { s.compressAuto = it }
             }
-            NumberSetting("Older than (days)", s.compressAfterDays) { s.compressAfterDays = it }
             val waiting by produceState(-1, changed, ver) {
                 value = withContext(Dispatchers.IO) {
                     com.kotobalens.data.PhotoCompressor.countWaiting(store.photos.listFiles()?.toList() ?: emptyList(), s.compressAfterDays)
@@ -260,23 +249,22 @@ fun StorageScreen(onBack: () -> Unit) {
             OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
                 scope.launch(Dispatchers.IO) { compressNow(store, s) }
             }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress $waiting photos" }) }
-            SwitchRow("Do this by itself once a day", "", s.compressAuto) { s.compressAuto = it }
 
             Title("Delete")
-            Hint("Each one asks first. Deleted items can't be brought back, so save a ZIP first if unsure.")
+            Hint("Flashcards, Anki and your journal are never deleted here.", Modifier.padding(start = K.s4, bottom = K.s8))
             OutlinedButton(danger = true, enabled = chosenPhotos.isNotEmpty() && !busy, onClick = { confirm = "photos" }) {
                 Text(if (all) "Delete all photos" else "Delete these ${chosenPhotos.size} photos")
             }
             if (!pickOne) {
                 OutlinedButton(danger = true, enabled = (inRange?.talk?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "talk" }) {
-                    Text(if (all) "Delete all talk history" else "Delete talk history (${inRange?.talk?.size ?: 0})")
+                    Text(if (all) "Delete all questions and answers" else "Delete ${inRange?.talk?.size ?: 0} questions and answers")
                 }
                 OutlinedButton(danger = true, enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy,
                     onClick = { confirm = "sentences" }) {
-                    Text(if (all) "Delete all sentences and words" else "Delete sentences and words (${inRange?.sentences?.size ?: 0})")
+                    Text(if (all) "Delete all sentences and words" else "Delete ${inRange?.sentences?.size ?: 0} sentences")
                 }
-            } else Hint("To delete talk history or sentences, switch off Pick photos one by one.")
+            }
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -298,7 +286,7 @@ fun StorageScreen(onBack: () -> Unit) {
             else -> "Delete ${sel?.sentences?.size ?: 0} sentences?" to ("From $label, with their word breakdowns. " +
                 "Photos, talk history, flashcards, Anki and your journal stay. This can't be undone.")
         }
-        AlertDialog(
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
             onDismissRequest = { confirm = "" },
             title = { Text(title) },
             text = { Text(body) },

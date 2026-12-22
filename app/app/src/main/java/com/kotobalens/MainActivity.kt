@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.kotobalens.AppState.Conn
 import com.kotobalens.ui.*
 import androidx.compose.material3.Icon
@@ -87,7 +88,11 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    companion object { /** Intent extra: the screen to open ("agenda"). */ const val OPEN = "open" }
     private lateinit var settings: Settings
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openFrom(intent) }
+    private fun openFrom(i: Intent?) { if (i?.getStringExtra(OPEN) == "agenda") { Nav.go(Nav.AGENDA); i.removeExtra(OPEN) } }
 
     /** Low on memory: drop the cached list pictures (they're made again when needed). */
     @Suppress("DEPRECATION")
@@ -106,6 +111,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && AppState.talkStep.value != "recording") AppState.talkClear()   // a new session
         AppLog.init(this)
         settings = Settings.get(this)
+        if (savedInstanceState == null) openFrom(intent)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.kotobalens.assist.Reminders.load(this@MainActivity) }
         setContent {
             val ver by settings.changes.collectAsState()
             ver.hashCode()
@@ -143,8 +150,8 @@ internal val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
 fun App() {
     val ctx = LocalContext.current
     var tab by Nav.tab
-    // Back from any tab returns to Home first (screens inside History and Settings step out one level first)
-    androidx.activity.compose.BackHandler(enabled = tab != 0) { tab = 0 }
+    // Back from any tab returns to Home first, and from Settings to where it was opened
+    androidx.activity.compose.BackHandler(enabled = tab != Nav.HOME) { Nav.back() }
     val needed = remember {
         buildList {
             if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT) }
@@ -166,46 +173,48 @@ fun App() {
     val settings = Settings.get(ctx)
     settings.changes.collectAsState().value
     val assistantMode = settings.mode == "assistant"
-    if (assistantMode && tab == 2) tab = 0          // no Learn tab in assistant mode
+    if (assistantMode && tab == Nav.LEARN) tab = Nav.HOME          // no Learn tab in assistant mode
     Scaffold(containerColor = K.AppBg, bottomBar = { TabBar(tab, assistantMode) { tab = it } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = K.s16)) {
             if (!hasPerms) {
                 Panel(Modifier.padding(top = K.s12)) {
-                    Text("Kotoba Lens needs Bluetooth to talk to the clip, and notifications to keep running in your pocket.")
-                    Spacer(Modifier.height(K.s12))
-                    Button(onClick = { askPerms.launch(needed.toTypedArray()) }) { Text("Allow Bluetooth and notifications") }
+                    Text("Allow Bluetooth and notifications", style = MaterialTheme.typography.titleMedium)
+                    Text("Bluetooth talks to the clip. Notifications keep it running in your pocket and show reminders.",
+                        style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s4, bottom = K.s16))
+                    Button(onClick = { askPerms.launch(needed.toTypedArray()) }) { Text("Allow") }
                 }
             }
             when (tab) {
-                0 -> HomeScreen()
-                1 -> HistoryScreen()
-                2 -> LearnScreen()
-                3 -> ClipScreen()
+                Nav.HOME -> HomeScreen()
+                Nav.AGENDA -> AgendaScreen()
+                Nav.HISTORY -> HistoryScreen()
+                Nav.LEARN -> LearnScreen()
+                Nav.CLIP -> ClipScreen()
                 else -> SettingsScreen()
             }
         }
     }
 }
 
-/** The tab bar: quieter than the content. Switching is instant. */
+/** The tab bar. A tap on the tab you're on goes back to its first screen. */
 @Composable
 fun TabBar(tab: Int, assistantMode: Boolean = false, onTab: (Int) -> Unit) {
-    // Learn is all Japanese study, so assistant mode leaves it out (the other tabs keep their numbers)
-    val tabs = listOf(KIcons.Home to "Home", KIcons.History to "History", KIcons.Learn to "Learn",
-        KIcons.Clip to "Clip", KIcons.Settings to "Settings").withIndex().filter { !assistantMode || it.index != 2 }
-    Column(Modifier.fillMaxWidth().background(K.AppBg).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(K.BorderSubtle))
-        Row(Modifier.fillMaxWidth().height(58.dp)) {
-            tabs.forEach { (i, t) ->
-                val (icon, name) = t
-                val on = tab == i
-                Column(Modifier.weight(1f).fillMaxHeight()
-                    .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = name) { onTab(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(icon, null, Modifier.size(22.dp), tint = if (on) K.AccentText else K.Solid)
-                    Spacer(Modifier.height(2.dp))
-                    Text(name, style = MaterialTheme.typography.labelSmall, color = if (on) K.AccentText else K.TextMuted)
-                }
+    // Learn is all Japanese study, so assistant mode leaves it out
+    val tabs = listOfNotNull(Triple(Nav.HOME, KIcons.Home, "Home"), Triple(Nav.AGENDA, KIcons.Agenda, "Agenda"),
+        Triple(Nav.HISTORY, KIcons.History, "History"), Triple(Nav.LEARN, KIcons.Learn, "Learn").takeIf { !assistantMode },
+        Triple(Nav.CLIP, KIcons.Clip, "Clip"))
+    Row(Modifier.fillMaxWidth().background(K.AppBg).navigationBarsPadding().height(68.dp).padding(horizontal = K.s8)) {
+        for ((i, icon, name) in tabs) {
+            val on = tab == i
+            Column(Modifier.weight(1f).fillMaxHeight().clip(K.control)
+                .clickable(interactionSource = null, indication = null, role = androidx.compose.ui.semantics.Role.Tab, onClickLabel = name) {
+                    if (on) Nav.go(i) else onTab(i)
+                },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(width = 56.dp, height = 32.dp).clip(RoundedCornerShape(16.dp)).background(if (on) K.AccentSubtle else androidx.compose.ui.graphics.Color.Transparent),
+                    contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(23.dp), tint = if (on) K.AccentText else K.Solid) }
+                Spacer(Modifier.height(3.dp))
+                Text(name, style = MaterialTheme.typography.labelSmall, color = if (on) K.Text else K.TextMuted)
             }
         }
     }

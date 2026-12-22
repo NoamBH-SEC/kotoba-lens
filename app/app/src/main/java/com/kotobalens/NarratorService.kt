@@ -106,7 +106,7 @@ class NarratorService : Service(), BleClient.Listener {
         offline = OfflineAi()
         speech = Speech(this, gemini) { ble }
         ankiProgress = com.kotobalens.anki.AnkiProgress(this)
-        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress) { voiceCommand(it) }
+        pipeline = Pipeline(this, store, gemini, offline, speech, { ble }, ankiProgress, { voiceCommand(it) }) { listenForAnswer() }
         anki = AnkiExport(this, store, speech)
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -159,6 +159,16 @@ class NarratorService : Service(), BleClient.Listener {
         notifyJob = scope.launch {
             kotlinx.coroutines.flow.combine(AppState.conn, AppState.paused, AppState.capturing, AppState.battery,
                 AppState.clipResting) { c, _, _, _, _ -> c }.collectLatest { c -> post(statusText(c)) }
+        }
+        com.kotobalens.assist.Reminders.rescheduleAll(this)      // (also after a force stop, which clears alarms)
+        // "Add it? Say yes or no" with no answer: say that nothing was added
+        scope.launch {
+            AppState.pending.collectLatest { p ->
+                while (p != null) {
+                    delay((p.asked + com.kotobalens.features.Assistant.PENDING_MS - System.currentTimeMillis()).coerceAtLeast(3000))
+                    work { pipeline.assistant.expirePending() }     // (its own job: clearing the question ends this one)
+                }
+            }
         }
         // Send changed settings to the clip
         scope.launch {
@@ -385,6 +395,17 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
     private var talkWatch: kotlinx.coroutines.Job? = null
+
+    /** After it asked something: records 5 s on the clip, so you can just say yes. */
+    private suspend fun listenForAnswer(): Boolean {
+        if (ble?.ready != true || !AppState.clipHasMic.value || AppState.clipVideo.value.startsWith("rec")) return false
+        ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_QUIZ.toByte())
+        if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x88.toByte(), 0x13, 1)) != true) return false   // 5000 ms
+        AppState.talkStepTo("answer")
+        talkWatch?.cancel()
+        talkWatch = scope.launch { delay(12_000); if (AppState.talkStep.value == "answer") AppState.talkStepTo("") }
+        return true
+    }
     fun stopTalking() = scope.launch {
         ble?.command(Protocol.CMD_STOP_RECORD)
         if (AppState.talkStep.value == "recording") AppState.talkStepTo("understanding")
@@ -452,6 +473,9 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.log("Recording ${data.size * 1000L / rate} ms")
         talkWatch?.cancel()
         val wake = purpose == 2
+        if (data.size < rate / 4) scope.launch {
+            speech.speak(listOf(com.kotobalens.audio.Say("I didn't hear anything.", true)), online = false)
+        }
         if (data.size < rate / 4) AppState.talkStepTo(if (wake) "Didn't hear anything after \"Hi ESP\". Say it again, then your question."
             else "The recording was too short. Tap Talk and speak, then tap Stop.")
         else AppState.talkStepTo("understanding")
@@ -460,7 +484,8 @@ class NarratorService : Service(), BleClient.Listener {
 
     override fun onEvent(ev: Int, arg: Int) {
         when (ev) {
-            Protocol.EV_PRESS_2 -> work { pipeline.onDoublePress() }
+            // Two presses while a timer or reminder is going off: done
+            Protocol.EV_PRESS_2 -> if (com.kotobalens.assist.AlertService.finish(this, snooze = false).isEmpty()) work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> {
                 speech.stop()
                 AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
