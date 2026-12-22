@@ -127,8 +127,7 @@ fun ClipScreen() {
                 "4 presses" to "Start or stop video", "Hold 2 seconds" to "Pause or resume", "Hold 6 seconds" to "Pair a new phone")) ListRow(press, value = what)
         }
 
-        Title("Updates")
-        UpdatesSection()
+        UpdatesSection("Updates")
 
         Group("Earlier firmware", footer = if (showOlder) "If a new version misbehaves, put an earlier one back." else "") {
             ListRow(if (showOlder && older.isEmpty()) "Loading…" else "Show earlier versions", trailing = { Icon(KIcons.ChevronDown, null, Modifier.size(18.dp), tint = K.BorderStrong) }) {

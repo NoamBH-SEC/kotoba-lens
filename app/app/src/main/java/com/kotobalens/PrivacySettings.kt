@@ -105,7 +105,7 @@ fun PrivacySettings(s: Settings) {
             places = places - p; com.kotobalens.privacy.PrivacyGuard.savePlaces(s, places)
         }) { Text("Remove") } })
     }
-    Title("Add where you are now")
+    Group("Add where you are now") { GroupItem {
     OutlinedTextField(name, { name = it }, label = { Text("Name, like Gym") }, singleLine = true, shape = K.control,
         colors = fieldColors(), modifier = Modifier.fillMaxWidth())
     OutlinedButton(onClick = {
@@ -124,5 +124,6 @@ fun PrivacySettings(s: Settings) {
             NarratorService.instance?.let { svc -> svc.goForeground(svc.currentNotification()) }
         }
     }, modifier = Modifier.padding(top = K.s8)) { Text("Pause here") }
-    if (msg.isNotEmpty()) Hint(msg)
+    if (msg.isNotEmpty()) Hint(msg, Modifier.padding(top = K.s8))
+    } }
 }

@@ -157,8 +157,8 @@ val LocalAnchors = staticCompositionLocalOf<MutableMap<String, Int>?> { null }
 @Composable
 fun Title(text: String) {
     val anchors = LocalAnchors.current
-    Text(text, style = MaterialTheme.typography.titleMedium, color = K.Text,
-        modifier = Modifier.padding(start = K.s4, top = 28.dp, bottom = 10.dp)
+    Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
+        modifier = Modifier.padding(start = K.s16, top = 24.dp, bottom = K.s8)
             .then(if (anchors != null) Modifier.onGloballyPositioned { anchors[text] = it.positionInParent().y.toInt() } else Modifier))
 }
 
@@ -182,6 +182,9 @@ fun SubHeader(title: String, back: String, trailing: @Composable RowScope.() -> 
         trailing()
     }
 }
+
+/** "1 photo", "3 photos". */
+fun counted(n: Int, one: String, many: String = one + "s") = if (n == 1) "1 $one" else "$n $many"
 
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier) {
@@ -258,7 +261,8 @@ fun ListRow(title: String, sub: String = "", value: String = "", icon: ImageVect
         if (icon != null) { Icon(icon, null, Modifier.size(22.dp), tint = if (danger) K.Red else K.Solid); Spacer(Modifier.width(K.s16)) }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = if (danger) K.Red else K.Text)
-            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = K.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = K.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp))
         }
         if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, textAlign = TextAlign.End,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = K.s12).widthInMax())
@@ -302,10 +306,10 @@ fun EmptyState(title: String, body: String, action: (@Composable () -> Unit)? = 
 @Composable
 fun SwitchRow(label: String, hint: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
-        .then(rowPadding(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+        .then(rowPadding(if (hint.isEmpty()) 4.dp else 10.dp)), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = K.s16)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
-            if (hint.isNotEmpty()) Hint(hint, Modifier.padding(top = 1.dp))
+            if (hint.isNotEmpty()) Hint(hint, Modifier.padding(top = 2.dp))
         }
         KSwitch(checked, onChange, enabled)
     }

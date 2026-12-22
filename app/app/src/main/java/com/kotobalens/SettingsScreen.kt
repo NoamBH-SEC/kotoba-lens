@@ -240,7 +240,8 @@ private fun SettingsPage(id: String, s: Settings) {
             UsageSection(s)
             Group {
                 SwitchRow("Make the free calls last", "Spaces out automatic sentences. Your own questions always go through", s.paceCalls) { s.paceCalls = it }
-                if (s.paceCalls) NumberRow("Until", s.dayEndHour, ":00", "The hour, 0 to 23.", 0..23) { s.dayEndHour = it }
+                if (s.paceCalls) ValueRow("Until", "${s.dayEndHour}", "%02d:00".format(s.dayEndHour), "The hour, 0 to 23.", number = true,
+                    check = { it.toIntOrNull()?.let { h -> h in 0..23 } == true }) { t -> t.toIntOrNull()?.let { s.dayEndHour = it } }
                 SwitchRow("Switch models when one runs out", "More free calls a day", s.modelSwitching) { s.modelSwitching = it }
             }
             OfflineSection(s)
@@ -386,7 +387,7 @@ private fun AboutPage(s: Settings) {
 @Composable
 internal fun SecretProblem(s: Settings, key: String) {
     val problem = s.secretProblems.collectAsState().value[key] ?: return
-    Hint("⚠ $problem", Modifier.padding(bottom = K.s4))
+    Text(problem, style = MaterialTheme.typography.bodySmall, color = K.Amber, modifier = Modifier.padding(start = K.s16, end = K.s16, top = K.s8, bottom = K.s8))
 }
 
 @Composable
@@ -404,7 +405,7 @@ private fun UsageSection(s: Settings) {
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(3000); tick++ } }
     val g = service()?.gemini
-    if (g == null) { Hint("Shown while the app is connected.", Modifier.padding(start = K.s4)); return }
+    if (g == null) { Panel { Hint("Shown while the app is connected.") }; return }
     val list = remember(tick) { g.usage() }
     val total = remember(tick) { g.callsToday() }
     Panel {

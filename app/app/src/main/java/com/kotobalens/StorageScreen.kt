@@ -128,8 +128,7 @@ fun StorageScreen(onBack: () -> Unit) {
     val usage by produceState("", changed, saved) {
         value = withContext(Dispatchers.IO) {
             val all = store.photos.listFiles() ?: emptyArray()
-            "Photos on this phone: ${all.size} (${mb(all.sumOf { it.length() })}). " +
-                "History: ${store.days().size} days."
+            "${counted(all.size, "photo")} (${mb(all.sumOf { it.length() })}) and ${counted(store.days().size, "day")} of history on this phone."
         }
     }
     val chosenPhotos: List<File> = inRange?.photos?.let { p -> if (pickOne) p.filter { it.name in picked } else p } ?: emptyList()
@@ -139,18 +138,15 @@ fun StorageScreen(onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             SubHeader("Photos and storage", "History", onBack = onBack)
-            Hint(usage, Modifier.padding(start = K.s4))
+            Hint(usage, Modifier.padding(start = K.s16))
             TimeRangePicker(range, "Which time")
-            Group { SwitchRow("Choose photos one by one", "", pickOne) { pickOne = it; picked = emptySet() } }
-            Spacer(Modifier.height(8.dp))
             val sel = inRange
-            if (sel == null) BusyLine("Counting…")
-            else {
-                Text(if (pickOne) "${chosenPhotos.size} of ${sel.photos.size} photos chosen (${mb(chosenBytes)})"
-                    else "${sel.photos.size} photos (${mb(sel.bytes)})")
-                if (!pickOne) {
-                    Text("${sel.sentences.size} sentences, ${sel.talk.size} questions and answers", color = K.TextMuted)
-                }
+            Group {
+                if (sel == null) ListRow("Counting…")
+                else if (pickOne) ListRow("${chosenPhotos.size} of ${counted(sel.photos.size, "photo")} chosen", value = mb(chosenBytes))
+                else ListRow(counted(sel.photos.size, "photo"), value = mb(sel.bytes),
+                    sub = "${counted(sel.sentences.size, "sentence")}, ${counted(sel.talk.size, "answer")}")
+                SwitchRow("Choose photos one by one", "", pickOne) { pickOne = it; picked = emptySet() }
             }
         }
 
@@ -173,9 +169,8 @@ fun StorageScreen(onBack: () -> Unit) {
         }
 
         item {
-            Title("Save")
             val busy = progress.endsWith("…")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Group("Save", footer = "The ZIP is a backup of the photos and history.") { GroupItem { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = chosenPhotos.isNotEmpty() && !busy, onClick = {
                     val list = withTimes(chosenPhotos)
                     scope.launch(Dispatchers.IO) {
@@ -194,15 +189,13 @@ fun StorageScreen(onBack: () -> Unit) {
                         StorageJobs.progress.value = if (name != null) "Saved $name to Downloads (photos and history)." else "Couldn't save the ZIP."
                     }
                 }) { Text("ZIP to Downloads") }
-            }
-            Hint("The ZIP is a backup of the photos and history.", Modifier.padding(top = K.s8))
+            } } }
 
-            Title("Time-lapse")
-            Group(modifier = Modifier.padding(bottom = K.s12)) { Choice("Speed", listOf("4" to "Slow", "8" to "Normal", "15" to "Fast", "25" to "Very fast"), fps.toString()) {
+            Group("Time-lapse") { Choice("Speed", listOf("4" to "Slow", "8" to "Normal", "15" to "Fast", "25" to "Very fast"), fps.toString()) {
                 fps = it.toInt(); s.timelapseFps = fps
             }
-            SwitchRow("Show the time in the corner", "", clock) { clock = it; s.timelapseClock = it } }
-            Button(enabled = chosenPhotos.size >= 2 && !busy, onClick = {
+            SwitchRow("Show the time in the corner", "", clock) { clock = it; s.timelapseClock = it }
+            GroupItem { Button(enabled = chosenPhotos.size >= 2 && !busy, onClick = {
                 val list = withTimes(chosenPhotos)
                 scope.launch(Dispatchers.IO) {
                     StorageJobs.progress.value = "Making the time-lapse…"
@@ -218,9 +211,9 @@ fun StorageScreen(onBack: () -> Unit) {
                     StorageJobs.progress.value = if (uri != null) "Time-lapse saved to Movies/Kotoba Lens " +
                         "(${list.size} photos, ${"%.1f".format(list.size / fps.toFloat())} s)." else "Couldn't save the video."
                 }
-            }) { Text("Make a video of ${chosenPhotos.size} photos") }
+            }) { Text("Make a video of ${counted(chosenPhotos.size, "photo")}") }
             lastVideo?.let { uri ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = K.s8)) {
                     OutlinedButton(onClick = {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
@@ -231,39 +224,33 @@ fun StorageScreen(onBack: () -> Unit) {
                     }) { Text("Share") }
                 }
             }
+            } }
             if (progress.isNotEmpty()) {
-                if (busy) BusyLine(progress) else Text(progress, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = K.s8))
+                if (busy) BusyLine(progress) else Hint(progress, Modifier.padding(start = K.s16, top = K.s8))
             }
 
-            Title("Compress old photos")
-            Group(modifier = Modifier.padding(bottom = K.s12)) {
+            Group("Compress old photos") {
                 Choice("How much", listOf("gentle" to "Looks the same", "strong" to "Smallest"), s.compressLevel) { s.compressLevel = it }
                 NumberRow("Older than", s.compressAfterDays, "days", range = 1..365) { s.compressAfterDays = it }
                 SwitchRow("Every day by itself", "", s.compressAuto) { s.compressAuto = it }
-            }
             val waiting by produceState(-1, changed, ver) {
                 value = withContext(Dispatchers.IO) {
                     com.kotobalens.data.PhotoCompressor.countWaiting(store.photos.listFiles()?.toList() ?: emptyList(), s.compressAfterDays)
                 }
             }
-            OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
+            GroupItem { OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
                 scope.launch(Dispatchers.IO) { compressNow(store, s) }
-            }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress $waiting photos" }) }
+            }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress ${counted(waiting, "photo")}" }) } }
 
-            Title("Delete")
-            Hint("Flashcards, Anki and your journal are never deleted here.", Modifier.padding(start = K.s4, bottom = K.s8))
-            OutlinedButton(danger = true, enabled = chosenPhotos.isNotEmpty() && !busy, onClick = { confirm = "photos" }) {
-                Text(if (all) "Delete all photos" else "Delete these ${chosenPhotos.size} photos")
-            }
+            Group("Delete", footer = "Asks first. Flashcards, Anki, your journal and saved things are never deleted here.") {
+            ListRow(if (all) "Delete all photos" else "Delete ${counted(chosenPhotos.size, "photo")}", danger = true, chevron = false,
+                enabled = chosenPhotos.isNotEmpty() && !busy) { confirm = "photos" }
             if (!pickOne) {
-                OutlinedButton(danger = true, enabled = (inRange?.talk?.isNotEmpty() == true) && !busy,
-                    onClick = { confirm = "talk" }) {
-                    Text(if (all) "Delete all questions and answers" else "Delete ${inRange?.talk?.size ?: 0} questions and answers")
-                }
-                OutlinedButton(danger = true, enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy,
-                    onClick = { confirm = "sentences" }) {
-                    Text(if (all) "Delete all sentences and words" else "Delete ${inRange?.sentences?.size ?: 0} sentences")
-                }
+                ListRow(if (all) "Delete all questions and answers" else "Delete ${counted(inRange?.talk?.size ?: 0, "answer")}", danger = true, chevron = false,
+                    enabled = (inRange?.talk?.isNotEmpty() == true) && !busy) { confirm = "talk" }
+                ListRow(if (all) "Delete all sentences" else "Delete ${counted(inRange?.sentences?.size ?: 0, "sentence")}", danger = true, chevron = false,
+                    enabled = (inRange?.sentences?.isNotEmpty() == true) && !busy) { confirm = "sentences" }
+            }
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -275,15 +262,15 @@ fun StorageScreen(onBack: () -> Unit) {
         val (title, body) = when (confirm) {
             "photos" -> {
                 val keep = chosenPhotos.count { it.name in onCards }
-                "Delete ${chosenPhotos.size - keep} photos?" to ("From $label, ${mb(chosenBytes)}. Sentences, word " +
+                "Delete ${counted(chosenPhotos.size - keep, "photo")}?" to ("From $label, ${mb(chosenBytes)}. Sentences, word " +
                     "breakdowns and talk history stay (just without the picture)." +
                     (if (keep > 0) " $keep photos on flashcards you haven't sent to Anki yet are kept." else "") +
                     " This can't be undone.")
             }
-            "talk" -> "Delete ${sel?.talk?.size ?: 0} talk history items?" to ("From $label: what you said to the " +
+            "talk" -> "Delete ${counted(sel?.talk?.size ?: 0, "answer")}?" to ("From $label: what you said to the " +
                 "clip, its answers, and conversation practice. Photos, sentences, words and flashcards stay. " +
                 "This can't be undone.")
-            else -> "Delete ${sel?.sentences?.size ?: 0} sentences?" to ("From $label, with their word breakdowns. " +
+            else -> "Delete ${counted(sel?.sentences?.size ?: 0, "sentence")}?" to ("From $label, with their word breakdowns. " +
                 "Photos, talk history, flashcards, Anki and your journal stay. This can't be undone.")
         }
         AlertDialog(shape = K.floating, containerColor = K.Panel,

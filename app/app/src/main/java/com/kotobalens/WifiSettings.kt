@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -18,9 +17,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.kotobalens.ui.*
 import kotlinx.coroutines.delay
@@ -54,23 +53,23 @@ fun ClipNetworks(s: Settings) {
         NarratorService.instance?.wifi?.locationAllowed(); tick++
     }
 
-    Title("Networks")
-    Hint("The clip joins the Wi-Fi your phone is on, once it's saved here. It needs 2.4 GHz.", Modifier.padding(start = K.s4, bottom = K.s12))
-    SecretProblem(s, "clipNetworks")
-    // The phone's current network, ready to add with one password
-    when {
-        !hasLocation || now == null -> {
-            Hint("Android needs Location to say which Wi-Fi the phone is on.", Modifier.padding(start = K.s4))
-            OutlinedButton(onClick = {
-                askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            }, modifier = Modifier.padding(top = K.s8)) { Text("Allow Location") }
-        }
-        now.isEmpty() -> Hint("The phone isn't on Wi-Fi now" + (if (nets.any { it.hotspot }) ": the clip uses your hotspot." else "."))
-        nets.none { it.ssid == now } -> {
-            var pass by remember(now) { mutableStateOf("") }
-            Panel(Modifier.padding(top = K.s8)) {
-                Text("The phone is on \"$now\"", style = MaterialTheme.typography.titleSmall)
-                TextSetting("Password for \"$now\"", pass, secret = true) { pass = it }
+    Group("Networks", footer = "The clip joins the Wi-Fi your phone is on, once it's saved here. It needs 2.4 GHz.") {
+        for (n in nets) ListRow(n.ssid, sub = if (n.hotspot) "Your phone's hotspot, for when it isn't on Wi-Fi" else if (n.ssid == now) "Your phone is on it now" else "",
+            trailing = { TextButton(onClick = { s.forgetClipNet(n.ssid); service()?.wifi?.settingsChanged() }) { Text("Forget") } })
+
+        // The phone's current network, ready to add with one password
+        when {
+            !hasLocation || now == null -> GroupItem {
+                Text("Android needs Location to say which Wi-Fi the phone is on.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = {
+                    askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }, modifier = Modifier.padding(top = K.s12)) { Text("Allow Location") }
+            }
+            now.isEmpty() -> GroupItem { Hint("The phone isn't on Wi-Fi now" + (if (nets.any { it.hotspot }) ", so the clip uses your hotspot." else ".")) }
+            nets.none { it.ssid == now } -> GroupItem {
+                var pass by remember(now) { mutableStateOf("") }
+                Text("The phone is on \"$now\"", style = MaterialTheme.typography.bodyMedium)
+                TextSetting("Its password", pass, secret = true) { pass = it }
                 Button(onClick = {
                     s.saveClipNet(Settings.ClipNet(now, pass))
                     service()?.wifi?.settingsChanged()
@@ -79,33 +78,27 @@ fun ClipNetworks(s: Settings) {
                 }
             }
         }
-        else -> {}
-    }
 
-    // Saved networks
-    if (nets.isNotEmpty()) Group {
-        for (n in nets) ListRow(n.ssid, sub = if (n.hotspot) "Your phone's hotspot, for when it isn't on Wi-Fi" else if (n.ssid == now) "Your phone is on it now" else "",
-            trailing = { TextButton(onClick = { s.forgetClipNet(n.ssid); service()?.wifi?.settingsChanged() }) { Text("Forget") } })
-    }
-
-    // The phone's hotspot (one, entered by hand)
-    if (nets.none { it.hotspot }) {
-        var open by remember { mutableStateOf(false) }
-        if (!open) TextButton(onClick = { open = true }, modifier = Modifier.padding(top = K.s8)) { Text("Add the phone's hotspot") }
-        else {
-            var name by remember { mutableStateOf("") }
-            var pass by remember { mutableStateOf("") }
-            Hint("In the phone's settings: Connections, Mobile Hotspot, band 2.4 GHz.",
-                Modifier.padding(top = K.s8))
-            TextSetting("Hotspot name", name) { name = it }
-            TextSetting("Hotspot password", pass, secret = true) { pass = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-                Button(onClick = {
-                    s.saveClipNet(Settings.ClipNet(name.trim(), pass, hotspot = true)); open = false
-                    service()?.wifi?.settingsChanged()
-                }, enabled = name.isNotBlank() && (pass.isEmpty() || pass.length >= 8)) { Text("Save") }
-                TextButton(onClick = { open = false }) { Text("Cancel") }
+        // The phone's hotspot (one, entered by hand)
+        if (nets.none { it.hotspot }) {
+            var open by remember { mutableStateOf(false) }
+            if (!open) ListRow("Add the phone's hotspot") { open = true }
+            else GroupItem {
+                var name by remember { mutableStateOf("") }
+                var pass by remember { mutableStateOf("") }
+                Text("The phone's hotspot", style = MaterialTheme.typography.bodyMedium)
+                Hint("In the phone's settings: Connections, Mobile Hotspot, band 2.4 GHz.", Modifier.padding(top = 2.dp, bottom = K.s8))
+                TextSetting("Hotspot name", name) { name = it }
+                TextSetting("Hotspot password", pass, secret = true) { pass = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                    Button(onClick = {
+                        s.saveClipNet(Settings.ClipNet(name.trim(), pass, hotspot = true)); open = false
+                        service()?.wifi?.settingsChanged()
+                    }, enabled = name.isNotBlank() && (pass.isEmpty() || pass.length >= 8)) { Text("Save") }
+                    TextButton(onClick = { open = false }) { Text("Cancel") }
+                }
             }
         }
     }
+    SecretProblem(s, "clipNetworks")
 }

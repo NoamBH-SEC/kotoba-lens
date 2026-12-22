@@ -56,7 +56,7 @@ private fun checkForUpdates(ctx: android.content.Context) {
  * Install button. Shown on the Clip tab and in Settings → About and updates.
  */
 @Composable
-fun UpdatesSection() {
+fun UpdatesSection(title: String = "") {
     val ctx = LocalContext.current
     val progress by AppState.update.collectAsState()
     val fw by AppState.clipFirmware.collectAsState()
@@ -76,7 +76,7 @@ fun UpdatesSection() {
     }
 
     val upToDate = "up to date" + if (checkedAt.value.isNotEmpty()) " at ${checkedAt.value}" else ""
-    Group(modifier = Modifier.padding(top = 0.dp)) {
+    Group(title) {
     Line("App", appVersion, when { release == null -> ""; appOld -> "${release.version} is out"; else -> upToDate },
         if (appOld) ({
             Button(onClick = {

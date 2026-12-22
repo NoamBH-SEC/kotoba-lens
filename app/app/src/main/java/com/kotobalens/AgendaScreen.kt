@@ -160,7 +160,7 @@ fun AgendaScreen() {
 
         val done = list.filter { !it.active }.sortedByDescending { it.done }.take(5)
         if (done.isNotEmpty()) Group("Done in the last day") {
-            for (r in done) ListRow(if (r.timer) Spoken.timerName(r).replaceFirstChar { it.uppercase() } else r.text,
+            for (r in done) ListRow(if (r.timer) Spoken.timerName(r).replaceFirstChar { it.uppercase() } else r.text.replaceFirstChar { it.uppercase() },
                 value = ReminderList.local(r.done, ZoneId.systemDefault()).format(HM))
         }
         Spacer(Modifier.height(K.s32))

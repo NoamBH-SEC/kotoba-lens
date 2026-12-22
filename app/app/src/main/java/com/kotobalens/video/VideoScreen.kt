@@ -152,11 +152,10 @@ fun VideoScreen(onBack: () -> Unit) {
                 tryMsg = "Trying…"
                 scope.launch { tryMsg = w.retryAndExplain() }
             }) { Text(if (tryMsg == "Trying…") "Trying…" else "Try again now") }
-        if (tryMsg.isNotEmpty() && tryMsg != "Trying…") Hint(tryMsg)
+        if (tryMsg.isNotEmpty() && tryMsg != "Trying…") Hint(tryMsg, Modifier.padding(start = K.s16))
 
         // ---- Record on the clip's card
-        Title("Record on the clip")
-        Panel {
+        Group("Record on the clip") { GroupItem {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                 Box(Modifier.size(10.dp).background(if (recording) K.Red else K.Solid, CircleShape))
                 Text(if (recording) "Recording  ${clock(shownSec)}" else "Not recording", style = MaterialTheme.typography.titleSmall,
@@ -177,11 +176,8 @@ fun VideoScreen(onBack: () -> Unit) {
                     "frames may be skipped." else ""
             }, Modifier.padding(top = K.s8))
         }
-
-        // ---- Live
-        Title("Watch live")
-        OutlinedButton(onClick = { live = true }, enabled = ClipVideos.ready(), icon = KIcons.Play) { Text("Open live view") }
-        if (!ClipVideos.ready()) Hint("Needs the clip on Wi-Fi.", Modifier.padding(start = K.s4, top = K.s8))
+        ListRow("Watch live", sub = if (ClipVideos.ready()) "" else "Needs the clip on Wi-Fi", enabled = ClipVideos.ready()) { live = true }
+        }
 
         // ---- Making MP4s
         if (current != null || jobText.isNotEmpty()) Panel(Modifier.padding(top = K.s8)) {
@@ -193,22 +189,22 @@ fun VideoScreen(onBack: () -> Unit) {
                 if (VideoJobs.queue.isNotEmpty()) TextButton(onClick = { VideoJobs.cancelAll() }) { Text("Stop all (${VideoJobs.queue.size + 1})") }
             }
         }
-        if (lastMsg.isNotEmpty() && current == null) Hint(lastMsg, Modifier.padding(top = K.s8))
+        if (lastMsg.isNotEmpty() && current == null) Hint(lastMsg, Modifier.padding(start = K.s16, top = K.s8))
 
         // ---- On the clip's card
         Title("On the clip's card")
         val l = listing
         when {
-            !ClipVideos.ready() -> Hint("The list needs the clip on Wi-Fi. " + wifiLine(wifi, ip, s))
-            l == null -> Hint(listMsg.ifEmpty { "Loading…" })
-            l.busy -> Hint(listMsg)
-            !l.card -> Hint("No microSD card in the clip.")
-            l.files.isEmpty() -> Hint("No videos yet.")
+            !ClipVideos.ready() -> Panel { Hint("The list needs the clip on Wi-Fi.") }
+            l == null -> Panel { Hint(listMsg.ifEmpty { "Loading…" }) }
+            l.busy -> Panel { Hint(listMsg) }
+            !l.card -> Panel { Hint("No microSD card in the clip.") }
+            l.files.isEmpty() -> Panel { Hint("No videos yet.") }
             else -> {
                 val done = s.videoDownloaded
                 val got = l.files.count { it.name in done }
-                Hint("${l.files.size} videos, $got downloaded" +
-                    (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s4, bottom = K.s4))
+                Hint("${counted(l.files.size, "video")}, $got downloaded" +
+                    (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s16, bottom = K.s4))
                 for (v in l.files) Panel(Modifier.padding(vertical = K.s4)) {
                     val downloaded = v.name in done
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
@@ -244,7 +240,7 @@ fun VideoScreen(onBack: () -> Unit) {
             }
         }
         Title("On this phone")
-        if (local.isEmpty()) Hint("Downloads and live recordings appear here.", Modifier.padding(start = K.s4))
+        if (local.isEmpty()) Panel { Hint("Downloads and live recordings appear here.") }
         for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
             val info = remember(f.path, f.length()) { runCatching { AviFile.open(f) }.getOrNull() }
             Text(f.name, style = MaterialTheme.typography.titleSmall)
@@ -268,7 +264,7 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- Finished MP4s
         val made = remember(changed) { VideoJobs.made(ctx) }
         Title("Finished videos")
-        if (made.isEmpty()) Hint("Saved to Movies, Kotoba Lens, and listed here.", Modifier.padding(start = K.s4))
+        if (made.isEmpty()) Panel { Hint("720p videos appear here, and in the Movies folder.") }
         for (m in made.take(30)) Panel(Modifier.padding(vertical = K.s4)) {
             Text(m.name, style = MaterialTheme.typography.titleSmall)
             Text("${clock(m.seconds.toInt())} · ${"%.0f".format(m.fps)} fps" + if (m.smoothed) " · AI smoothed" else "",
@@ -418,7 +414,7 @@ fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
     val cam by AppState.clipCamera.collectAsState()
     // Frame rates are for the OV3660 (the XIAO Sense's camera); other cameras differ, so they show sizes only
     val fps = cam.isEmpty() || cam == "OV3660"
-    fun l(size: String, rate: String, extra: String = "") = size + (if (fps) ", $rate" else "") + extra
+    fun l(size: String, rate: String, extra: String = "") = size + if (fps) ", ${rate.removePrefix("~")}" else extra
     if (dark) { Panel { VideoSizeChoice(s) }; return }        // (on its own surface over the black live view)
     Choice("Picture size", listOf(
         "2" to l("1920×1080", "~17 fps", ", sharpest"),

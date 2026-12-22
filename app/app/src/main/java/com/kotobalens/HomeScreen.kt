@@ -190,12 +190,12 @@ private fun Sentence(e: Entry, ctx: Context) {
     if (big && file != null) PhotoViewer(file) { big = false }
     Column {
         if (photo != null) Image(photo, "What the clip saw", contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f).clickable(onClickLabel = "See the photo") { big = true })
-        Column(Modifier.padding(start = 20.dp, end = K.s12, top = K.s16, bottom = K.s12)) {
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clickable(onClickLabel = "See the photo") { big = true })
+        Column(Modifier.padding(start = K.s16, end = K.s8, top = K.s12, bottom = K.s12)) {
             if (e.heard.isNotEmpty()) Text(e.heard, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(bottom = 6.dp))
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(top = K.s4)) {
-                    if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 25.sp, lineHeight = 36.sp)
+                    if (e.ja.isNotEmpty()) Text(e.ja, fontSize = 23.sp, lineHeight = 33.sp)
                     if (e.reading.isNotEmpty() && e.reading != e.ja) Text(e.reading, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
                     if (e.en.isNotEmpty()) Text(e.en, style = if (e.ja.isEmpty()) MaterialTheme.typography.titleLarge.copy(fontWeight = null) else MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(top = if (e.ja.isEmpty()) 0.dp else K.s8))
@@ -253,7 +253,7 @@ private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
         if (q.isEmpty() || working) return
         text = ""; working = true
         // In the service, so leaving the screen doesn't stop it half way
-        svc.scope.launch { try { svc.pipeline.askTyped(q) } catch (e: Exception) { AppState.talkAdd(q, "That didn't work: ${e.message}") } finally { working = false } }
+        svc.scope.launch { try { svc.pipeline.askTyped(q) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; AppState.talkAdd(q, "That didn't work: ${e.message}") } finally { working = false } }
     }
     LaunchedEffect(practice) { while (practice.isNotEmpty()) { service()?.pipeline?.practiceOpen(); delay(15_000) } }
     Title("Ask")
@@ -363,9 +363,8 @@ private fun Earlier(last: Entry?) {
         value = withContext(Dispatchers.IO) { store.recent(7) }.filter { it.time != last?.time && (it.ja.isNotBlank() || it.en.isNotBlank()) }.sortedByDescending { it.time }.take(5)
     }
     if (entries.isEmpty()) return
-    Row(verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.weight(1f)) { Title("Earlier today") }
-        TextButton(onClick = { Nav.go(Nav.HISTORY) }) { Text("See all") }
+    Group("Earlier") {
+        for (e in entries) HistoryRow(e)
+        ListRow("See all") { Nav.go(Nav.HISTORY) }
     }
-    Group(modifier = Modifier.padding(top = 0.dp)) { for (e in entries) HistoryRow(e) }
 }
