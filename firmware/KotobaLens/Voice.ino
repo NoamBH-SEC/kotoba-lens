@@ -40,7 +40,7 @@ static uint8_t voiceCode = VC_OFF;
 struct WakeWord { const char *model, *name; };
 static const WakeWord WAKE_WORDS[] = {
   {"wn9_hiesp", "Hi ESP"}, {"wn9_alexa", "Alexa"}, {"wn9_jarvis_tts", "Jarvis"}, {"wn9_computer_tts", "Computer"},
-  {"wn9_heywillow_tts", "Hey Willow"}, {"wn9_mycroft_tts", "Mycroft"}, {"wn9_sophia_tts", "Sophia"},
+  {"wn9_heywillow_tts", "Hey Willow"}, {"wn9_mycroft_tts", "Mycroft"},
 };
 static uint8_t wordWanted = 0;            // chosen in the app (kept on the clip)
 static uint8_t wordTried = 0;             // the choice it was started with
@@ -441,7 +441,8 @@ void voiceLoop() {
       if (secured) sendStatus();
       return;
     }
-    voiceCooldownUntil = millis() + (back ? 2000 : 0);   // (WakeNet still holds the sound from before the pause)
+    // (No wait after a pause: WakeNet still holds the moment before it, but a wake word in that was already heard)
+    voiceCooldownUntil = millis();
     voice.listen();
     cpuUpdate();
     voiceCode = VC_LISTENING;

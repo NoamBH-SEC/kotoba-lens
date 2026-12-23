@@ -6,6 +6,6 @@ package com.kotobalens
  * changing the word needs no new install.
  */
 object WakeWords {
-    val names = listOf("Hi ESP", "Alexa", "Jarvis", "Computer", "Hey Willow", "Mycroft", "Sophia")
+    val names = listOf("Hi ESP", "Alexa", "Jarvis", "Computer", "Hey Willow", "Mycroft")
     fun name(i: Int) = names.getOrElse(i) { names[0] }
 }

@@ -68,7 +68,7 @@ fun ListeningSettings(s: Settings) {
             }, s.neuralEndpoint) { s.neuralEndpoint = it; service()?.pushClipConfig() }
         }
         val needsVad = s.neuralEndpoint && vad == 2
-        // The speech model goes onto the clip over Wi-Fi (about 2.3 MB), only when it's missing, incomplete or older.
+        // The speech model goes onto the clip over Wi-Fi (about 2 MB), only when it's missing, incomplete or older.
         // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
         if (s.voiceCommands && (voice == 2 || voice == 5 || needsVad || (oldModel && !oldClip) || modelBusy)) GroupItem {
             Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel, loading = modelBusy) { Text("Install the speech model") }
@@ -76,7 +76,7 @@ fun ListeningSettings(s: Settings) {
                 modelMsg.isNotEmpty() -> modelMsg
                 !canModel -> "Update the clip first, on the Clip tab."
                 !ClipVideos.ready() -> "Connect the clip to Wi-Fi first, on the Clip tab."
-                else -> "About 2.3 MB. The clip restarts when it's done."
+                else -> "About 2 MB. The clip restarts when it's done."
             }, Modifier.padding(top = K.s8))
         } else if (modelMsg.isNotEmpty()) GroupItem { Hint(modelMsg) }
     }

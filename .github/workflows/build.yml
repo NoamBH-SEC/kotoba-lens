@@ -105,7 +105,7 @@ jobs:
           git sparse-checkout set --no-cone '/model/wakenet_model/' '/model/vadnet_model/vadnet1_medium/' '/model/pack_model.py'
           # The wake words to choose from (WakeNet 9; the same list as WAKE_WORDS in Voice.ino) and the optional
           # neural end-of-speech detector (VADNet); about 0.3 MB each
-          for w in wn9_hiesp wn9_alexa wn9_jarvis_tts wn9_computer_tts wn9_heywillow_tts wn9_mycroft_tts wn9_sophia_tts; do
+          for w in wn9_hiesp wn9_alexa wn9_jarvis_tts wn9_computer_tts wn9_heywillow_tts wn9_mycroft_tts; do
             mkdir -p /tmp/srm/$w
             cp model/wakenet_model/$w/* /tmp/srm/$w/
           done
