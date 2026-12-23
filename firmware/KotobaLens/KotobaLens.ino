@@ -110,6 +110,7 @@ volatile uint16_t peerMtu = 23;
 volatile int bondsAtConnect = 0;
 volatile bool bleDisconnectPending = false;   // set by the Bluetooth callback, handled by loop()
 uint32_t pairingUntil = 0;
+bool owned = false;               // a phone has paired (kept in settings)
 uint32_t disconnectedAt = 0;
 bool wasSecured = false;
 QueueHandle_t rxQueue;
@@ -245,7 +246,8 @@ const char *wifiStateText() {
 // The LED shares its pin with the microSD card's chip select, so it stays dark while a card is in use.
 void led(bool on) { if (!sdMounted) digitalWrite(PIN_LED, on ? LOW : HIGH); }
 
-bool pairingOpen() { return bondsAtConnect == 0 || limitActive(millis(), pairingUntil); }
+// A new phone may pair with a clip that has never had one, or for 2 minutes after the button is held.
+bool pairingOpen() { return (!owned && bondsAtConnect == 0) || limitActive(millis(), pairingUntil); }
 
 uint16_t maxPayload() {
   uint16_t m = peerMtu;

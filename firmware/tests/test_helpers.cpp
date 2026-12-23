@@ -22,6 +22,14 @@ TEST(time_limits_end_and_stay_ended) {
 
 static std::string hex(const uint8_t *h) { char s[65]; for (int i = 0; i < 32; i++) sprintf(s + 2 * i, "%02x", h[i]); return s; }
 
+TEST(only_the_owner_or_an_open_pairing_window_gets_in) {
+  CHECK(pairingAccepts(true, true, false));    // the owner's phone reconnecting
+  CHECK(pairingAccepts(true, false, true));    // a new phone while pairing is open
+  CHECK(!pairingAccepts(true, false, false));  // a stranger
+  CHECK(!pairingAccepts(false, false, false)); // a pairing that stores no bond
+  CHECK(!pairingAccepts(false, false, true));
+}
+
 TEST(sha256_known_vectors_and_pieces) {
   uint8_t h[32];
   sha256((const uint8_t *)"abc", 3, h);

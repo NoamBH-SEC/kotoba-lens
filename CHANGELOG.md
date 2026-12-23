@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.146
+
+**Security update: install it on the clip.**
+
+- Tighter Bluetooth pairing: only your paired phone, or a new one while you hold the pairing button, can use the clip. If your phone ever forgets the clip, hold the clip's button about 6 s to pair again.
+- A new video key every time the clip joins Wi-Fi.
+
 ## 2.0.144
 - **"Hi ESP" stops recording when you stop speaking, and doesn't cut you off at 5 seconds.** With the room's sound boosted, ordinary speech often didn't count as speech, so every recording ran a fixed 5 s: short questions waited, long ones lost their last words. Needs the clip's firmware update.
 - **Choose how fast Japanese is spoken**: Settings → Voice and sound → Speed, with a button to hear it. English has its own speed. It works for the phone's voice and Gemini's, and "say it slowly" is now slower in the phone's voice too.
