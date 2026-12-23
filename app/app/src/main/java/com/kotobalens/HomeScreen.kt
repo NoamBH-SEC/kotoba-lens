@@ -149,9 +149,9 @@ private fun ConnectPanel() {
         Text("Start with your clip", style = MaterialTheme.typography.titleMedium)
         Text("Press the clip's button to wake it, then connect.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted,
             modifier = Modifier.padding(top = K.s4, bottom = K.s16))
-        Button(onClick = { NarratorService.start(ctx, capture = true) }, modifier = Modifier.fillMaxWidth()) { Text("Connect and start") }
+        Button(onClick = { NarratorService.start(ctx, capture = false) }, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
         Spacer(Modifier.height(K.s8))
-        OutlinedButton(onClick = { NarratorService.start(ctx, capture = false) }, modifier = Modifier.fillMaxWidth()) { Text("Only connect") }
+        OutlinedButton(onClick = { NarratorService.start(ctx, capture = true) }, modifier = Modifier.fillMaxWidth()) { Text("Connect and start capturing") }
     }
 }
 

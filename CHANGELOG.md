@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.147
+
+- Connecting no longer starts capturing: you start it. A Bluetooth drop of under a minute carries on as before.
+- The notification shows Pause and Start/Stop capturing only while the clip is connected.
+- App only: the clip's firmware is the same as 2.0.146.
+
 ## 2.0.146
 
 **Security update: install it on the clip.**
