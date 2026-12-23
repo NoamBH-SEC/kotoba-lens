@@ -30,14 +30,14 @@ void captureNow(uint8_t reason) {
     }
     cameraFull(false);
   }
-  if (cfg.camSleep && !voiceRun) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
+  if (cfg.camSleep && !voiceOn()) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
 }
 
 void autoCheck() {
   // Without the phone, keep looking only if photos can wait on a microSD card.
   bool away = !secured;
   if (away && !(cfg.sdQueue && sdReady())) return;
-  if (paused || !cfg.autoMode || otaActive || recording || vidRun) return;
+  if (paused || !cfg.autoMode || otaActive || talking() || vidRun) return;
   // A change must show on two checks in a row before it counts (one odd frame, like the camera adjusting its
   // exposure or a flicker, doesn't). While resting, a first sighting is checked again soon rather than in minutes.
   static bool changeSeen = false;
@@ -80,5 +80,5 @@ void autoCheck() {
     }
     if (fb) esp_camera_fb_return(fb);
   }
-  if (cfg.camSleep && !voiceRun) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
+  if (cfg.camSleep && !voiceOn()) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
 }

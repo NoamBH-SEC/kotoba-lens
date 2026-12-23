@@ -442,11 +442,11 @@ class NarratorService : Service(), BleClient.Listener {
     }
     @Volatile private var dropAnswerUntil = 0L
 
-    /** After it asked something: records 5 s on the clip, so you can just say yes. */
+    /** After it asked something: records on the clip until you stop speaking (5 s at most), so you can just say yes. */
     private suspend fun listenForAnswer(): Boolean {
         if (ble?.ready != true || !AppState.clipHasMic.value || AppState.clipVideo.value.startsWith("rec")) return false
         ble?.command(Protocol.CMD_BEEP, Protocol.BEEP_QUIZ.toByte())
-        if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x88.toByte(), 0x13, 1)) != true) return false   // 5000 ms
+        if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x88.toByte(), 0x13, 1, Protocol.RECORD_UNTIL_QUIET.toByte())) != true) return false   // 5000 ms (older clips ignore the flag)
         AppState.talkStepTo("answer")
         talkWatch?.cancel()
         talkWatch = scope.launch { delay(12_000); if (AppState.talkStep.value == "answer") AppState.talkStepTo("") }
@@ -530,7 +530,7 @@ class NarratorService : Service(), BleClient.Listener {
         if (data.size < rate / 4) scope.launch {
             speech.speak(listOf(com.kotobalens.audio.Say("I didn't hear anything.", true)), online = false)
         }
-        if (data.size < rate / 4) AppState.talkStepTo(if (wake) "Didn't hear anything after \"Hi ESP\". Say it again, then your question."
+        if (data.size < rate / 4) AppState.talkStepTo(if (wake) "Didn't hear anything after \"${settings.wakeName}\". Say it again, then your question."
             else "The recording was too short. Tap Talk and speak, then tap Stop.")
         else AppState.talkStepTo("understanding")
         work { pipeline.onVoice(data, rate, codec, wake) }
@@ -554,7 +554,7 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_TALK_START -> {
                 speech.stop()
                 if (arg == 2 && settings.wakeBuzz) buzz()
-                AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
+                AppState.busy.value = if (arg == 2) "Listening after \"${settings.wakeName}\"…" else "Recording… (press once to stop)"
                 if (arg == 2 || AppState.talkStep.value != "answer") AppState.talkStepTo(if (arg == 2) "wake" else "recording")
                 talkWatch?.cancel()
                 talkWatch = scope.launch {
@@ -633,6 +633,7 @@ class NarratorService : Service(), BleClient.Listener {
             if (o.has("vc")) {
                 AppState.clipVoice.value = o.optInt("vc")
                 AppState.clipVad.value = o.optInt("vv")
+                AppState.clipWord.value = o.optInt("ww")
             }
             val rest = o.optBoolean("rest")
             if (rest != AppState.clipResting.value) { AppState.clipResting.value = rest; post(statusText(AppState.conn.value)) }

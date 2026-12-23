@@ -384,7 +384,7 @@ object Prompts {
             "- If what they said had a mistake or sounded unnatural, give a short, kind correction in English in " +
             "\"correction\" and the natural way to say it in \"better\". Otherwise leave both empty.\n" +
             "- If they speak English, answer in Japanese anyway, and put how to say their sentence in \"better\".\n" +
-            "- You can't set timers or reminders or use their calendar. If they ask, tell them to say it after \"Hi ESP\".\n" +
+            "- You can't set timers or reminders or use their calendar. If they ask, tell them to say it after \"${s.wakeName}\".\n" +
             "- If they say goodbye or ask to stop, reply with a short goodbye and set \"end\" to true.\n" +
             (if (opening) "- They haven't said anything yet: open the conversation with one easy question about " +
                 (if (hasPhoto) "what they're looking at or doing." else "their day.") + "\n" else "") +

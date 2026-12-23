@@ -32,6 +32,7 @@ object Protocol {
     const val CMD_CAPTURE = 0x11
     const val CMD_PAUSE = 0x12
     const val CMD_RECORD = 0x13
+    const val RECORD_UNTIL_QUIET = 1      // CMD_RECORD flag: stop when you stop speaking
     const val CMD_SPK_BEGIN = 0x14
     const val CMD_SPK_CHUNK = 0x15
     const val CMD_SPK_END = 0x16

@@ -286,7 +286,7 @@ private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
                 }
             }, modifier = Modifier.fillMaxWidth())
     }
-    if (turns.isEmpty()) Hint(if (s.voiceCommands) "Or say \"Hi ESP\" and ask out loud." else "Or press the clip 3 times and ask out loud.",
+    if (turns.isEmpty()) Hint(if (s.voiceCommands) "Or say \"${s.wakeName}\" and ask out loud." else "Or press the clip 3 times and ask out loud.",
         Modifier.padding(start = K.s16, top = K.s8))
 }
 

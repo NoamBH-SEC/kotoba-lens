@@ -200,7 +200,10 @@ class Settings private constructor(ctx: Context) {
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
     /** The clip listens for the "Hi ESP" wake word (recognised on the clip itself). */
     var voiceCommands: Boolean get() = b("voiceCommands", false); set(v) = edit { putBoolean("voiceCommands", v) }
-    /** Buzz the phone when the clip hears "Hi ESP". */
+    /** Which wake word: its place in [WakeWords.names]. */
+    var wakeWord: Int get() = i("wakeWord", 0).coerceIn(ClipLimits.ww); set(v) = edit { putInt("wakeWord", v) }
+    val wakeName: String get() = WakeWords.name(wakeWord)
+    /** Buzz the phone when the clip hears its wake word. */
     var wakeBuzz: Boolean get() = b("wakeBuzz", true); set(v) = edit { putBoolean("wakeBuzz", v) }
     /** The clip's neural end-of-speech detector instead of loudness (a test; off unless switched on). */
     var neuralEndpoint: Boolean get() = b("neuralEndpoint", false); set(v) = edit { putBoolean("neuralEndpoint", v) }
@@ -287,7 +290,7 @@ class Settings private constructor(ctx: Context) {
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin.coerceIn(ClipLimits.awayMin))
         put("vq", videoQuality.coerceIn(ClipLimits.vq)); put("vdim", videoDim); put("vseg", videoSegMin.coerceIn(ClipLimits.vseg))
         put("voice", voiceCommands)
-        put("nvad", neuralEndpoint)
+        put("nvad", neuralEndpoint); put("ww", wakeWord)
         put("vres", videoRes.coerceIn(ClipLimits.vres)); put("vflip", flipVertical); put("hmirror", flipHorizontal)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
@@ -304,10 +307,11 @@ class Settings private constructor(ctx: Context) {
         val vq = 6..30
         val vseg = 1..20
         val vres = 0..6
+        val ww = 0..6
         /** By name, for the test that compares them with the firmware. */
         val all = mapOf("checkSec" to checkSec, "minGapSec" to minGapSec, "maxQuietSec" to maxQuietSec,
             "threshold" to threshold, "restMin" to restMin, "restCheckMin" to restCheckMin, "awayMin" to awayMin,
-            "vq" to vq, "vseg" to vseg, "vres" to vres)
+            "vq" to vq, "vseg" to vseg, "vres" to vres, "ww" to ww)
     }
 
     companion object {

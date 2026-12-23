@@ -24,108 +24,115 @@ void micRelease(uint8_t who) {
   if (micOwners.remove(who)) mic.end();
 }
 
-// ---- "Hi ESP" recordings: started by the voice task the moment it hears "Hi ESP" and filled from the same
-// sound it listens to, so nothing between "Hi ESP" and your words is lost ("Hi ESP start recording" in one go
-// works). They stop by themselves when you stop speaking. During a video that sound is the video's.
-static bool recAuto = false;                 // stops at the end of speech
-volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord, not recordStep
-volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
-static SpeechEnd vad;                        // speech_end.h: when you've finished speaking
-static bool recNeural = false;               // the neural detector judged this recording (for the log)
-// The room's background at the boosted level, learned by the voice task while it listens for "Hi ESP". The
-// boost (up to 16x) lifts a quiet room's hiss to about 1000, so speech is judged against this, not a fixed level.
-volatile float voiceBg = 600;
+// ---- Recordings: Talk, a spoken answer, or what follows "Hi ESP" (talk_recorder.h). One reader of the microphone
+// at a time feeds it: the voice task while it's listening, otherwise the main loop. Only the main loop finishes
+// and sends one. Every change goes through this lock, held only for as long as one block takes to copy.
+static TalkRecorder talk;
+static StaticSemaphore_t talkLockMem;
+static SemaphoreHandle_t talkLock = nullptr;
+struct TalkGuard {
+  TalkGuard() { xSemaphoreTake(talkLock, portMAX_DELAY); }
+  ~TalkGuard() { xSemaphoreGive(talkLock); }
+};
+MicLevel micLevel;                           // used by whoever reads the microphone (never both)
 
-// Voice task, on "Hi ESP": start recording from the very next sound.
+void talkInit() {
+  talkLock = xSemaphoreCreateMutexStatic(&talkLockMem);
+  talk.cap = 16000 * 12;                     // 12 s of mu-law audio
+  talk.buf[0] = (uint8_t *)ps_malloc(talk.cap);
+  talk.buf[1] = (uint8_t *)ps_malloc(talk.cap);   // so "Hi ESP" can record while the last one is being sent
+}
+bool talking() { return talk.active(); }
+bool talkFromLoop() { return talk.active() && talk.source == FROM_LOOP; }
+bool talkAutoEnd() { return talk.autoEnd; }
+
+// Voice task, on "Hi ESP": record from the very next sound, so nothing between it and your words is lost ("Hi ESP
+// start recording" in one go works). During a video that sound is the video's. Stops when you stop speaking.
 bool wakeRecordingBegin() {
-  if (!micOk || !micBuf || recording) return false;
-  micLen = 0;
-  recordStart = millis();
-  vad.begin(voiceBg, recordStart);
-  recordMaxMs = 10500;
-  recordPurpose = 2;
-  recAuto = true; recFeedDone = false; recFromFeed = true; recNeural = false;
-  recording = true;
-  return true;
+  TalkGuard g;
+  return micOk && talk.begin(FROM_VOICE, PURPOSE_WAKE, 10500, true, 0, micLevel.room, micLevel.gain, millis());
 }
 
-// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), the voice engine's gain, and the neural
-// detector's answer for this block (-1: not in use).
-void voiceFeedRecord(const int16_t *s, int n, float gain, int speech) {
-  if (!recording || !recFromFeed || recFeedDone) return;
-  // Sent at the same boosted level the voice engine hears (the raw microphone is very quiet), so Gemini gets
-  // clear speech
-  for (int i = 0; i < n && micLen < MIC_MAX; i++) {
-    int32_t v = (int32_t)(s[i] * gain);
-    micBuf[micLen++] = muLawEncode((int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)));
-  }
-  if (speech >= 0) recNeural = true;
-  if (vad.step(soundLevel(s, n) * gain, millis(), speech) || micLen >= MIC_MAX) recFeedDone = true;
+// Voice task: one block while recording, already levelled. [speech]: the neural detector's answer (-1: not in use).
+void voiceFeedRecord(const int16_t *s, int n, int speech) {
+  TalkGuard g;
+  talk.feed(FROM_VOICE, s, n, micLevel.raw, speech);
 }
+bool talkIsWake() { return talk.active() && talk.purpose == PURPOSE_WAKE; }
 
-void startRecording(uint16_t maxMs, uint8_t purpose) {
-  if (!micOk || !micBuf || recording) return;
+// From the button or the app. [untilQuiet]: stops when you stop speaking (a yes or no), otherwise at maxMs.
+void startRecording(uint16_t maxMs, uint8_t purpose, bool untilQuiet) {
+  if (!micOk || talking()) return;
   if (vidRec) { sendLog("The microphone is recording video sound: stop the video to talk"); beepKind(3); return; }
-  if (!micAcquire(MIC_TALK)) { sendLog("Microphone failed to start"); return; }
-  int16_t junk[400];                           // the first ~25 ms are noise
-  mic.readBytes((char *)junk, sizeof(junk));
-  micLen = 0;
-  recordStart = millis();
-  recordMaxMs = maxMs < 500 ? 500 : (maxMs > 12000 ? 12000 : maxMs);
-  recordPurpose = purpose;
-  recording = true;
-  led(true);
+  bool viaVoice = voiceListening();            // it's reading the microphone already
+  if (!viaVoice) {
+    if (!micAcquire(MIC_TALK)) { sendLog("Microphone failed to start"); return; }
+    int16_t junk[400];                         // the first ~25 ms are noise
+    mic.readBytes((char *)junk, sizeof(junk));
+    micLevel.restart();
+  }
+  uint32_t ms = maxMs < 500 ? 500 : (maxMs > 12000 ? 12000 : maxMs);
+  bool ok;
+  {
+    TalkGuard g;
+    ok = talk.begin(viaVoice ? FROM_VOICE : FROM_LOOP, purpose, ms, untilQuiet, 300, micLevel.room, micLevel.gain, millis());
+  }
+  if (ok) led(true); else micRelease(MIC_TALK);
 }
 
 void stopRecording() {
-  if (!recording) return;
-  recording = false;
+  TalkResult r;
+  {
+    TalkGuard g;
+    if (!talk.take(&r)) return;
+  }
   led(false);
-  micRelease(MIC_TALK);                        // the microphone is off unless someone needs it ("Hi ESP"
-                                               // recordings never took it: a no-op for them)
-  if (recAuto && !vad.heard) {
-    char m[96];
-    if (vad.peak < 600) {                       // silence after "Hi ESP": send next to nothing
-      if (micLen > 100) micLen = 100;          // (the app calls it too short, without asking Gemini)
-      snprintf(m, sizeof m, "Hi ESP: nothing heard after it (loudest %d)", (int)vad.peak);
-    } else snprintf(m, sizeof m, "Hi ESP: speech end not clear (background %d, loudest %d); sending %.0f s", (int)vad.noise, (int)vad.peak, micLen / 16000.0f);
-    sendLog(m);
-  } else if (recAuto) {                        // levels, to tune the end-of-speech check if needed
-    char m[96];
-    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d%s)", micLen / 16000.0f, (int)vad.noise, (int)vad.peak,
-             recNeural ? ", neural detector" : "");
+  micRelease(MIC_TALK);                        // (does nothing if the voice task was reading it)
+  if (r.purpose == PURPOSE_WAKE) {
+    char m[110];
+    if (!r.heard && r.peak < 600) {            // silence after "Hi ESP": send next to nothing
+      if (r.len > 100) r.len = 100;            // (the app calls it too short, without asking Gemini)
+      snprintf(m, sizeof m, "%s: nothing heard after it (loudest %d)", voiceWordName(), (int)r.peak);
+    } else if (!r.heard) {
+      snprintf(m, sizeof m, "%s: speech end not clear (background %d, loudest %d); sending %.0f s", voiceWordName(),
+               (int)r.noise, (int)r.peak, r.len / 16000.0f);
+    } else {                                   // levels, to tune the end-of-speech check if needed
+      snprintf(m, sizeof m, "%s: recorded %.1f s (background %d, loudest %d%s)", voiceWordName(), r.len / 16000.0f,
+               (int)r.noise, (int)r.peak, r.neural ? ", neural detector" : "");
+    }
     sendLog(m);
   }
-  recAuto = false; recFromFeed = false; recFeedDone = false;
-  sendEvent(EV_TALK_END, recordPurpose);
+  sendEvent(EV_TALK_END, r.purpose);
   uint8_t extra[4];
-  put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = recordPurpose;
+  put16(extra, 16000); extra[2] = CODEC_MULAW; extra[3] = r.purpose;
   micId++;
-  sendBlob(MSG_MIC_BEGIN, MSG_MIC_CHUNK, MSG_MIC_END, micId, micBuf, micLen, extra, 4);
+  sendBlob(MSG_MIC_BEGIN, MSG_MIC_CHUNK, MSG_MIC_END, micId, r.data, r.len, extra, 4);
+  TalkGuard g;
+  talk.sent();
 }
 
 // The phone went away while you were talking (or after "Hi ESP"): there's nothing to send the recording to, so
 // drop it and give the microphone back. Called from the main loop (never from the Bluetooth callback).
 void abortRecording() {
-  if (!recording) return;
-  recording = false;
+  {
+    TalkGuard g;
+    if (!talk.drop()) return;
+  }
   micRelease(MIC_TALK);
-  recAuto = false; recFromFeed = false; recFeedDone = false;
-  micLen = 0;
   led(false);
 }
 
 void recordStep() {
-  static int16_t buf[512];
-  if (recFromFeed) {
-    // Not before voiceLoop has told the phone about the wake-up: after a long job (sending a photo) a short
-    // command could already be over, and was then sent first and followed by a false "microphone is busy"
-    if (!voiceWakePending() && (recFeedDone || millis() - recordStart >= recordMaxMs + 1000)) stopRecording();
-    return;
+  if (talkFromLoop()) {
+    static int16_t buf[512];
+    size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
+    micLevel.process(buf, got, true);
+    TalkGuard g;
+    talk.feed(FROM_LOOP, buf, got, micLevel.raw, -1);
   }
-  size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
-  for (size_t i = 0; i < got && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(buf[i]);
-  if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs) stopRecording();
+  // A "Hi ESP" recording isn't finished before voiceLoop has told the phone about the wake-up: after a long job
+  // (sending a photo) a short command could already be over, and was then followed by a false "microphone is busy"
+  if (talk.due(millis()) && !(talk.purpose == PURPOSE_WAKE && voiceWakePending())) stopRecording();
 }
 
 // ---------------------------------------------------------------------

@@ -37,7 +37,7 @@ private val TIPS = listOf(
         "Press once to look, twice to repeat, three times to talk, four times for video.",
         "Hold for 2 seconds to pause. Nothing is seen or saved while it's paused."), "Clip", { Nav.go(Nav.CLIP) }),
     Tip("Ask for anything", listOf(
-        "Say \"Hi ESP\" or press the clip 3 times, then speak. Or type on Home.",
+        "Say the wake word (\"Hi ESP\" unless you chose another) or press the clip 3 times, then speak. Or type on Home.",
         "\"What does that sign say?\" \"How do I say I'm hungry?\" \"Say that again.\""), "What you can say", { Nav.openSettings("listening") }),
     Tip("Timers and reminders", listOf(
         "\"Set a timer for 10 minutes.\" \"Remind me tomorrow at 9 to buy milk.\" You always hear back what was set, or that nothing was.",

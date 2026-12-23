@@ -540,7 +540,7 @@ void videoStartRecording(bool fromButton) {
     sendEvent(EV_VIDEO, 3); beepKind(3);
     return;
   }
-  if (recording) stopRecording();               // a voice message in progress
+  if (talking()) stopRecording();               // a voice message in progress
   sdRetryAt = millis();
   if (!sdReady()) {
     sendLog("Video needs a microSD card in the clip");
@@ -560,7 +560,7 @@ void videoStartRecording(bool fromButton) {
   if (!vidSyncObjects()) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); beepKind(3); return; }
   recLc.begin();                                 // ALLOCATING
   recPath[0] = 0;
-  if (!ring) RING_SIZE = voiceRun ? 1280 * 1024 : 2560 * 1024;
+  if (!ring) RING_SIZE = voiceOn() ? 1280 * 1024 : 2560 * 1024;
   if (!ring) ring = (uint8_t *)ps_malloc(RING_SIZE);
   if (!recIdx) recIdx = (uint8_t *)ps_malloc(IDX_MAX * 16);
   if (ring || recIdx) recLc.buffersAllocated();

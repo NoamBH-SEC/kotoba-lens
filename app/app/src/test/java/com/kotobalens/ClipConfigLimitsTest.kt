@@ -23,4 +23,15 @@ class ClipConfigLimitsTest {
         // Every whole-number setting the firmware checks (except the clock) has an app-side range
         assertEquals(fw.keys - "epoch", Settings.ClipLimits.all.keys)
     }
+
+    /** The wake words are sent by position: the app, the firmware and the packed speech model must agree. */
+    @Test fun wakeWordsMatchFirmwareAndModel() {
+        fun read(p: String) = listOf("../../$p", "../$p").map(::File).first { it.exists() }.readText()
+        val table = read("firmware/KotobaLens/Voice.ino").substringAfter("WAKE_WORDS[] = {").substringBefore("};")
+        val fw = Regex("""\{"(\w+)",\s*"([^"]+)"\}""").findAll(table).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        assertEquals(fw.map { it.second }, WakeWords.names)
+        assertEquals(WakeWords.names.lastIndex, Settings.ClipLimits.ww.last)
+        val packed = read(".github/workflows/build.yml").substringAfter("for w in ").substringBefore(";").split(' ')
+        assertEquals(fw.map { it.first }, packed)
+    }
 }

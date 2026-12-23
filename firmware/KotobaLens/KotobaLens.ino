@@ -66,6 +66,9 @@
 #include "rec_lifecycle.h"
 #include "mic_owners.h"
 #include "speech_end.h"
+#include "mic_level.h"
+#include "talk_recorder.h"
+#include "voice_life.h"
 #include "ota_guard.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
@@ -134,12 +137,6 @@ bool micOk = false, spkOk = false;
 // Which optional parts are soldered. Set from the app (Settings > Clip hardware), kept in flash.
 Preferences prefs;
 bool speakerFitted = SPEAKER_FITTED, dividerFitted = BATTERY_DIVIDER_FITTED;
-bool recording = false;
-uint32_t recordStart = 0, recordMaxMs = 0;
-uint8_t recordPurpose = 0;
-const size_t MIC_MAX = 16000 * 12;             // 12 s of mu-law audio
-uint8_t *micBuf = nullptr;
-size_t micLen = 0;
 
 uint8_t *spkBuf = nullptr;
 uint32_t spkLen = 0, spkExpected = 0;
@@ -212,7 +209,10 @@ void videoApplyConfig(const CfgDoc &doc);
 void videoNewPageKey();
 
 // Voice commands (Voice.ino)
-extern volatile bool voiceRun;
+bool voiceOn();              // switched on and loaded (listening, or paused while the phone is away)
+bool voiceWorking();         // the same, but not while paused: needs full speed
+bool voiceListening();       // the voice task is reading the microphone
+const char *voiceWordName();
 void voiceLoop();
 void voiceLoadPrefs();
 void voiceApplyConfig(const CfgDoc &doc);
@@ -223,14 +223,19 @@ bool voiceWakePending();
 bool voiceUsingModel();
 volatile bool vidMicBusy = false;   // the video's sound task is reading the microphone (voice listens through it)
 
-// Full speed while video or voice commands run, otherwise the power-saving speed in config.h
+// A voice recording (Audio.ino)
+bool talking();
+bool talkFromLoop();
+void talkInit();
+void startRecording(uint16_t maxMs, uint8_t purpose, bool untilQuiet = false);
+
 // Full speed while video or voice commands run, and the whole time Wi-Fi is on: changing the processor
 // speed while Wi-Fi is connected made the clip drop off Wi-Fi (switching voice commands on did exactly that).
 // So the speed only ever changes while Wi-Fi is off; with Wi-Fi on it stays at full speed.
 extern int wifiStateNow();
 void cpuUpdate() {
   bool wifiUp = wifiStateNow() != 0;
-  int want = (vidRun || voiceRun || wifiUp) ? 240 : CPU_MHZ;
+  int want = (vidRun || voiceWorking() || wifiUp) ? 240 : CPU_MHZ;
   if (getCpuFrequencyMhz() == (uint32_t)want) return;
   if (wifiUp && want < 240) return;            // never slow down under a live Wi-Fi connection
   setCpuFrequencyMhz(want);
@@ -330,7 +335,7 @@ void setup() {
     spkOk = spk.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   }
   if (micOk) mic.end();
-  micBuf = (uint8_t *)ps_malloc(MIC_MAX);
+  talkInit();
 
   esp_ota_img_states_t st;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
@@ -363,7 +368,7 @@ void loop() {
   }
   processRx();
   handleButton(readButton());
-  if (recording) recordStep();
+  if (talking()) recordStep();
 
   if (secured && !wasSecured) {               // phone just connected securely
     if (cfg.sdQueue) { sdRetryAt = millis(); sdReady(); }   // look for photos waiting on a card
@@ -418,7 +423,7 @@ void loop() {
 
   if (pairingUntil && !limitActive(millis(), pairingUntil)) pairingUntil = 0;   // the 2 minutes to pair are over
   if (pairingUntil) led((millis() / 250) % 2);   // blink while pairing
-  else if (!recording) led(false);
+  else if (!talking()) led(false);
 
   // A new firmware is kept only once your phone has connected to it.
   if (pendingVerify && !markedValid) {
@@ -434,9 +439,9 @@ void loop() {
   // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
   uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
                       ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
-  if (!connected && !otaActive && !vidRun && !voiceRun && !pairingUntil &&
+  if (!connected && !otaActive && !vidRun && !voiceOn() && !pairingUntil &&
       millis() - disconnectedAt > awakeMin * 60000UL)
     goToSleep();
 
-  if (!recording) delay(wifiReady() ? 2 : 10);
+  if (!talkFromLoop()) delay(wifiReady() ? 2 : 10);
 }
