@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.150
+
+- Removed the wake word Sophia. If you had chosen it, the clip goes back to Hi ESP. The speech model doesn't need installing again.
+- The clip hears its wake word right after the phone reconnects, without the 2 second wait that came with 2.0.149.
+
 ## 2.0.149
 
 **Update both the app and the clip.**
