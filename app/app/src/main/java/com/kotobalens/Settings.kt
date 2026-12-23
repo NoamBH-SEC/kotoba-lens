@@ -200,6 +200,10 @@ class Settings private constructor(ctx: Context) {
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
     /** The clip listens for the "Hi ESP" wake word (recognised on the clip itself). */
     var voiceCommands: Boolean get() = b("voiceCommands", false); set(v) = edit { putBoolean("voiceCommands", v) }
+    /** Buzz the phone when the clip hears "Hi ESP". */
+    var wakeBuzz: Boolean get() = b("wakeBuzz", true); set(v) = edit { putBoolean("wakeBuzz", v) }
+    /** The clip's neural end-of-speech detector instead of loudness (a test; off unless switched on). */
+    var neuralEndpoint: Boolean get() = b("neuralEndpoint", false); set(v) = edit { putBoolean("neuralEndpoint", v) }
     /** Let the clip join Wi-Fi at all (video list, downloads, live view, Wi-Fi photos). */
     var clipWifi: Boolean get() = b("clipWifi", true); set(v) = edit { putBoolean("clipWifi", v) }
     /** Keep the clip's original AVI on the phone after making the MP4. */
@@ -283,6 +287,7 @@ class Settings private constructor(ctx: Context) {
         put("burst", burstPhotos); put("sdQueue", sdQueue); put("awayMin", awayMin.coerceIn(ClipLimits.awayMin))
         put("vq", videoQuality.coerceIn(ClipLimits.vq)); put("vdim", videoDim); put("vseg", videoSegMin.coerceIn(ClipLimits.vseg))
         put("voice", voiceCommands)
+        put("nvad", neuralEndpoint)
         put("vres", videoRes.coerceIn(ClipLimits.vres)); put("vflip", flipVertical); put("hmirror", flipHorizontal)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()

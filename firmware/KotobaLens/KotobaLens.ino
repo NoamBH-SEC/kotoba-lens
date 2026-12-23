@@ -67,11 +67,10 @@
 #include "mic_owners.h"
 #include "speech_end.h"
 #include "ota_guard.h"
-#include "esp_mn_iface.h"
-#include "esp_mn_models.h"
-#include "esp_mn_speech_commands.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
+#include "esp_vadn_iface.h"
+#include "esp_vadn_models.h"
 #include "model_path.h"
 
 #ifndef FW_VERSION
@@ -220,6 +219,8 @@ void voiceApplyConfig(const CfgDoc &doc);
 void voiceStatusJson(char *out, size_t n);
 void voiceFeed(const int16_t *pcm, size_t samples);
 void voiceStopAll();
+bool voiceWakePending();
+bool voiceUsingModel();
 volatile bool vidMicBusy = false;   // the video's sound task is reading the microphone (voice listens through it)
 
 // Full speed while video or voice commands run, otherwise the power-saving speed in config.h

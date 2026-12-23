@@ -876,12 +876,15 @@ static esp_err_t hModel(httpd_req_t *r) {
   if (len < 1024 || len > p->size || strlen(want) != 64) return fail("400 Bad Request", "Speech model: wrong size or no checksum");
   if (vidRec || otaActive) return fail("409 Conflict", "Speech model: busy (recording or updating), try again later");
   modelBusy = true;                              // voiceLoop stops voice commands (they read the old model)
-  for (int i = 0; i < 300 && voiceRun; i++) delay(50);
-  if (voiceRun) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
+  for (int i = 0; i < 300 && voiceUsingModel(); i++) delay(50);
+  if (voiceUsingModel()) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
   sendLog("Speech model: receiving from the phone");
   uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!buf) return fail("500 Internal Server Error", "Speech model: out of memory");
   size_t got = 0, erased = 0;
+  // The first 4 bytes (how many models there are) are written last: until then the partition reads as empty, so a
+  // transfer cut off by anything, a power cut included, is never loaded as a model
+  uint8_t head[4] = {0xFF, 0xFF, 0xFF, 0xFF};
   while (got < len) {
     int n = httpd_req_recv(r, (char *)buf, len - got < 4096 ? len - got : 4096);
     if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
@@ -891,9 +894,11 @@ static esp_err_t hModel(httpd_req_t *r) {
       if (esp_partition_erase_range(p, erased, e) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash erase failed"); }
       erased += e;
     }
+    for (size_t i = 0; got + i < 4 && i < (size_t)n; i++) { head[got + i] = buf[i]; buf[i] = 0xFF; }
     if (esp_partition_write(p, got, buf, n) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash write failed"); }
     got += n;
   }
+  if (esp_partition_write(p, 0, head, 4) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash write failed"); }
   // Read it back and check it is exactly what the phone sent
   Sha256Run c;
   sha256Begin(&c);

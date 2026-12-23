@@ -536,12 +536,24 @@ class NarratorService : Service(), BleClient.Listener {
         work { pipeline.onVoice(data, rate, codec, wake) }
     }
 
+    /** A short buzz: the clip heard "Hi ESP" (with no speaker on it, nothing else says so). */
+    @Suppress("DEPRECATION")
+    private fun buzz() {
+        runCatching {
+            getSystemService(android.os.Vibrator::class.java)?.vibrate(
+                android.os.VibrationEffect.createOneShot(120, android.os.VibrationEffect.DEFAULT_AMPLITUDE),
+                android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build(),
+            )
+        }
+    }
+
     override fun onEvent(ev: Int, arg: Int) {
         when (ev) {
             // Two presses while a timer or reminder is going off: done
             Protocol.EV_PRESS_2 -> if (com.kotobalens.assist.AlertService.finish(this, snooze = false).isEmpty()) work { pipeline.onDoublePress() }
             Protocol.EV_TALK_START -> {
                 speech.stop()
+                if (arg == 2 && settings.wakeBuzz) buzz()
                 AppState.busy.value = if (arg == 2) "Listening after \"Hi ESP\"…" else "Recording… (press once to stop)"
                 if (arg == 2 || AppState.talkStep.value != "answer") AppState.talkStepTo(if (arg == 2) "wake" else "recording")
                 talkWatch?.cancel()
@@ -618,7 +630,10 @@ class NarratorService : Service(), BleClient.Listener {
                 AppState.clipSdFast.value = o.optBoolean("vmmc")
                 AppState.clipPageKey.value = o.optString("pk")
             }
-            if (o.has("vc")) AppState.clipVoice.value = o.optInt("vc")
+            if (o.has("vc")) {
+                AppState.clipVoice.value = o.optInt("vc")
+                AppState.clipVad.value = o.optInt("vv")
+            }
             val rest = o.optBoolean("rest")
             if (rest != AppState.clipResting.value) { AppState.clipResting.value = rest; post(statusText(AppState.conn.value)) }
             wifi.onStatus(o)

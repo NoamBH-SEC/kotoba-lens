@@ -2,6 +2,16 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.148
+
+**Update both the app and the clip.**
+
+- **Smarter end of speech (test, off by default):** Settings → Listening. Espressif's neural detector decides when you've stopped talking after "Hi ESP", instead of loudness. To use it, switch it on, then tap Install the speech model below it (needs the clip on Wi-Fi). Switch it off to go back.
+- The phone buzzes when the clip hears "Hi ESP" (switch in the same place).
+- Fixed: a short command said while the clip was busy could end with a false "microphone is busy" beep.
+- Fixed: an interrupted speech model transfer could leave a half-written model that crashed voice.
+- The log notes once, after about a minute of listening, how long the wake word takes to process. Nothing else changes.
+
 ## 2.0.147
 
 - Connecting no longer starts capturing: you start it. A Bluetooth drop of under a minute carries on as before.

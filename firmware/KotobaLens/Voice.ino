@@ -10,7 +10,9 @@
 //  and answers through the chosen output. During a video, the question is
 //  taken from the video's sound. Without the phone it gives the error beep:
 //  understanding the words happens on the phone. The model sits in the
-//  flash "model" partition and the app installs it over Wi-Fi.
+//  flash "model" partition and the app installs it over Wi-Fi. The same file
+//  carries an optional neural end-of-speech detector (VADNet), a switch in
+//  the app; off, "you stopped speaking" is judged by loudness.
 //
 //  While the clip's own speaker plays (and 0.6 s after), it doesn't listen,
 //  so it can't wake itself. Listens only while "Hi ESP" is switched on in the
@@ -53,6 +55,67 @@ static const esp_wn_iface_t *wnIface = nullptr;
 static model_iface_data_t *wnData = nullptr;
 static uint32_t voiceCooldownUntil = 0;
 static float voiceGain = 4.0f;
+
+// ---- Optional neural end-of-speech detector (Espressif's VADNet), a switch in the app. It only decides when a
+// "Hi ESP" recording has ended; without it (off, not installed, no memory) speech_end.h judges by loudness.
+static volatile bool vadWanted = false;      // switched on in the app
+static volatile bool vadBlocked = false;     // the clip crashed inside it: off until switched off and on again
+static volatile uint8_t vadState = 0;        // 0 off, 1 in use, 2 needs the newer speech model, 3 no memory, 4 blocked
+static volatile uint32_t vadKb = 0;          // internal memory it took, for the log
+static const esp_vadn_iface_t *vadIface = nullptr;
+static model_iface_data_t *vadData = nullptr;
+static int16_t *vadFrame = nullptr;
+static int vadChunk = 0, vadFill = 0;
+static bool vadSpeech = false;
+static volatile uint32_t wakeAvgUs = 0;      // measured once per session: what one wake word step costs
+
+// The three below run on the voice task only, so the model is never freed while it's working.
+static void neuralFree() {
+  if (vadData) { vadIface->destroy(vadData); vadData = nullptr; }
+  free(vadFrame); vadFrame = nullptr;
+}
+
+static void neuralSync() {                   // follow the switch
+  if (!vadWanted || vadBlocked) { neuralFree(); vadState = vadBlocked && vadWanted ? 4 : 0; return; }
+  if (vadState == 1 || vadState == 2 || vadState == 3) return;   // loaded, or it couldn't be (off and on: try again)
+  char *name = esp_srmodel_filter(srModels, ESP_VADN_PREFIX, NULL);
+  if (!name) { vadState = 2; return; }
+  uint32_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (before < 35000 || heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 600000) { vadState = 3; return; }
+  vstep(80);
+  vadIface = esp_vadn_handle_from_name(name);
+  if (vadIface) {
+    heap_caps_malloc_extmem_enable(32);      // as for the wake word engine
+    vadData = vadIface->create(name, VAD_MODE_1, 1, 128, 64);
+    heap_caps_malloc_extmem_enable(MALLOC_INTERNAL_BELOW);
+  }
+  if (vadData) {
+    vadChunk = vadIface->get_samp_chunksize(vadData);
+    if (vadChunk > 0) vadFrame = (int16_t *)heap_caps_malloc(vadChunk * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+  uint32_t after = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (!vadFrame || after < 25000) { neuralFree(); vadState = 3; return; }   // Wi-Fi and Bluetooth need the rest
+  vadKb = before > after ? (before - after) / 1024 : 0;
+  vadFill = 0; vadSpeech = false;
+  vadState = 1;
+}
+
+// Is there speech in this block? 1 yes, 0 no, -1 the detector isn't in use.
+static int neuralSpeech(const int16_t *s, int n, float gain) {
+  if (!vadData) return -1;
+  bool any = false, full = false;
+  for (int i = 0; i < n; i++) {
+    int32_t v = (int32_t)(s[i] * gain);
+    vadFrame[vadFill++] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+    if (vadFill < vadChunk) continue;
+    vadFill = 0; full = true;
+    vstep(81);
+    if (vadIface->detect(vadData, vadFrame) == VAD_SPEECH) any = true;
+    vstep(70);
+  }
+  if (full) vadSpeech = any;
+  return vadSpeech ? 1 : 0;
+}
 
 // The video sound task hands its samples here while it owns the microphone.
 void voiceFeed(const int16_t *pcm, size_t samples) {
@@ -100,7 +163,10 @@ static void voiceTask(void *) {
   int16_t *buf = (int16_t *)heap_caps_malloc(chunk * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!buf && !voiceQuit) voiceFailed = true;      // reported by voiceLoop (it would otherwise look like it listens)
   int have = 0;
+  uint64_t wakeUs = 0;
+  uint32_t wakeTimed = 0;
   while (buf && !voiceQuit) {
+    neuralSync();
     // You're talking to the phone. After it, wake-ups are ignored for 2 s while WakeNet's window fills with new
     // sound (it still holds what came before, "Hi ESP" included; resetting it with clean() crashed WakeNet 9)
     if (recording && !recFromFeed) { have = 0; voiceCooldownUntil = millis() + 2000; vTaskDelay(pdMS_TO_TICKS(30)); continue; }
@@ -114,7 +180,10 @@ static void voiceTask(void *) {
     have += got;
     if (have < chunk) continue;
     have = 0;
-    if (recording && recFromFeed) { voiceFeedRecord(buf, chunk, voiceGain); continue; }   // what follows "Hi ESP"
+    if (recording && recFromFeed) {                 // what follows "Hi ESP"
+      voiceFeedRecord(buf, chunk, voiceGain, recFeedDone ? -1 : neuralSpeech(buf, chunk, voiceGain));
+      continue;
+    }
     // The clip's own speaker is playing (or just stopped): don't listen, so it can't wake itself
     if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { voiceCooldownUntil = millis() + 2000; continue; }
     voiceLevel(buf, chunk);
@@ -123,7 +192,12 @@ static void voiceTask(void *) {
       voiceBg = g < voiceBg ? voiceBg * 0.8f + g * 0.2f : voiceBg + (g - voiceBg) / 300;   // down fast, up over ~10 s
     }
     vstep(72);
+    int64_t t0 = esp_timer_get_time();
     int st = wnIface->detect(wnData, buf);
+    if (wakeTimed < 1875) {                         // the first minute or so of listening
+      wakeUs += esp_timer_get_time() - t0;
+      if (++wakeTimed == 1875) wakeAvgUs = wakeUs / wakeTimed;
+    }
     vstep(73);
     voiceChunks++;
     if ((voiceChunks & 31) == 0) {
@@ -132,6 +206,7 @@ static void voiceTask(void *) {
     }
     if (st > 0) {                                   // WAKENET_DETECTED: "Hi ESP"
       if ((int32_t)(millis() - voiceCooldownUntil) >= 0 && !recording) {
+        vadFill = 0; vadSpeech = false;
         if (secured) wakeRecordingBegin();         // record from the very next sound, no gap
         voiceWake = true;
         voiceCooldownUntil = millis() + 2500;      // one at a time
@@ -146,6 +221,7 @@ static void voiceTask(void *) {
 // itself), so it just waits; an ordinary one deletes itself.
 static void voiceFinish() {
   bool caps = voiceTaskCaps;
+  neuralFree(); vadState = 0;
   if (voiceOrphan && wnData) {                 // voiceStop gave up waiting for us: clean up here instead
     wnIface->destroy(wnData); wnData = nullptr;
   }
@@ -221,6 +297,7 @@ static bool voiceStart() {
   }
   xStreamBufferReset(voiceStream);
   voiceGain = 4.0f;
+  wakeAvgUs = 0;
   voiceQuit = false; voiceDone = false; voiceCreated = false; voiceFailed = false; voiceMicOn = false; voiceOrphan = false;
   voiceRun = true;
   cpuUpdate();
@@ -284,7 +361,11 @@ void voiceLoadPrefs() {
     lastStep = voiceStep; lastChunks = voiceChunks; lastFreeInt = voiceFreeInt; lastFreePs = voiceFreePs;
   }
   voiceStep = 0;
-  if (wasRunning && crashed && voiceWanted) { voiceHeld = true; voiceState = 4; }   // crashed while listening
+  vadWanted = prefs.getBool("nvad", false);
+  vadBlocked = prefs.getBool("nvadx", false);
+  if (wasRunning && crashed && (lastStep == 80 || lastStep == 81)) {   // inside the neural detector: only that goes off
+    vadBlocked = true; prefs.putBool("nvadx", true);
+  } else if (wasRunning && crashed && voiceWanted) { voiceHeld = true; voiceState = 4; }   // crashed while listening
   voiceGuard = 0;
 }
 
@@ -294,10 +375,14 @@ void voiceApplyConfig(const CfgDoc &doc) {
     voiceWanted = v; prefs.putBool("voice", v);
     if (voiceHeld) { voiceHeld = false; voiceState = 0; }   // switched off (and on again): try again
   }
+  bool nv = cfgB(doc, "nvad", vadWanted);
+  if (nv != vadWanted) { vadWanted = nv; prefs.putBool("nvad", nv); }
+  if (!nv && vadBlocked) { vadBlocked = false; prefs.putBool("nvadx", false); }
 }
 
 void voiceStatusJson(char *out, size_t n) {
-  snprintf(out, n, ",\"vc\":%u}", voiceState);
+  if (vadState) snprintf(out, n, ",\"vc\":%u,\"vv\":%u}", voiceState, vadState);
+  else snprintf(out, n, ",\"vc\":%u}", voiceState);
 }
 
 void voiceLoop() {
@@ -333,16 +418,35 @@ void voiceLoop() {
   }
   if (voiceRun && voiceGuard && voiceMicOn && millis() - voiceStartedAt > 20000) voiceGuard = 0;   // it's running fine
   if (voiceTaskH && voiceDone && !voiceRun) voiceReap();   // a task that finished after voiceStop gave up on it
+  static uint8_t vadTold = 0;
+  if (vadState != vadTold) {
+    vadTold = vadState;
+    char m[110];
+    if (vadTold == 1) { snprintf(m, sizeof m, "Neural speech detector on (%lu KB of memory)", (unsigned long)vadKb); sendLog(m); }
+    else if (vadTold == 2) sendLog("Neural speech detector: install the speech model again (Settings, Listening)");
+    else if (vadTold == 3) sendLog("Neural speech detector: not enough memory; using loudness");
+    else if (vadTold == 4) sendLog("The clip restarted in the neural speech detector, so it's off. Switch it off and on to try again.");
+    if (secured) sendStatus();
+  }
+  if (wakeAvgUs) {                                  // a measurement only, to judge a slower processor speed
+    char m[110];
+    snprintf(m, sizeof m, "Measured: the wake word takes %.1f ms of every 32 ms at %u MHz", wakeAvgUs / 1000.0f,
+             (unsigned)getCpuFrequencyMhz());
+    wakeAvgUs = 0;
+    sendLog(m);
+  }
   if (modelBusy && voiceRun) { voiceStop(); if (secured) sendStatus(); }
+  // The model is about to be rewritten: forget the loaded one, which points into that flash
+  if (modelBusy && !voiceRun && voiceDone && srModels) { esp_srmodel_deinit(srModels); srModels = nullptr; }
   if (modelRestartAt && (int32_t)(millis() - modelRestartAt) >= 0) { delay(200); ESP.restart(); }
-  if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && voiceState != 5 && !otaActive && !modelBusy &&
+  if (voiceWanted && !voiceHeld && !voiceRun && voiceState != 2 && !otaActive && !modelBusy &&
       (lastTry == 0 ? millis() > 8000 : millis() - lastTry > 30000)) {
     lastTry = millis();
     voiceStart();
     if (secured) sendStatus();
   }
   if (!voiceWanted && voiceRun) { voiceStop(); if (secured) sendStatus(); }
-  if (!voiceWanted && (voiceState == 2 || voiceState == 4 || voiceState == 5)) voiceState = 0;
+  if (!voiceWanted && (voiceState == 2 || voiceState == 4)) voiceState = 0;
   if (!voiceWake) return;
   voiceWake = false;
   if (!(recording && recFromFeed && recordPurpose == 2)) {   // the voice task couldn't start the recording
@@ -357,3 +461,5 @@ void voiceLoop() {
 }
 
 void voiceStopAll() { voiceStop(); }
+bool voiceWakePending() { return voiceWake; }
+bool voiceUsingModel() { return voiceRun || !voiceDone || srModels != nullptr; }

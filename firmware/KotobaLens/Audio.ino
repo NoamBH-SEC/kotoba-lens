@@ -31,6 +31,7 @@ static bool recAuto = false;                 // stops at the end of speech
 volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord, not recordStep
 volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
 static SpeechEnd vad;                        // speech_end.h: when you've finished speaking
+static bool recNeural = false;               // the neural detector judged this recording (for the log)
 // The room's background at the boosted level, learned by the voice task while it listens for "Hi ESP". The
 // boost (up to 16x) lifts a quiet room's hiss to about 1000, so speech is judged against this, not a fixed level.
 volatile float voiceBg = 600;
@@ -43,13 +44,14 @@ bool wakeRecordingBegin() {
   vad.begin(voiceBg, recordStart);
   recordMaxMs = 10500;
   recordPurpose = 2;
-  recAuto = true; recFeedDone = false; recFromFeed = true;
+  recAuto = true; recFeedDone = false; recFromFeed = true; recNeural = false;
   recording = true;
   return true;
 }
 
-// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), and the voice engine's gain.
-void voiceFeedRecord(const int16_t *s, int n, float gain) {
+// Voice task: the sound after "Hi ESP" (raw, as the microphone gave it), the voice engine's gain, and the neural
+// detector's answer for this block (-1: not in use).
+void voiceFeedRecord(const int16_t *s, int n, float gain, int speech) {
   if (!recording || !recFromFeed || recFeedDone) return;
   // Sent at the same boosted level the voice engine hears (the raw microphone is very quiet), so Gemini gets
   // clear speech
@@ -57,7 +59,8 @@ void voiceFeedRecord(const int16_t *s, int n, float gain) {
     int32_t v = (int32_t)(s[i] * gain);
     micBuf[micLen++] = muLawEncode((int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)));
   }
-  if (vad.step(soundLevel(s, n) * gain, millis()) || micLen >= MIC_MAX) recFeedDone = true;
+  if (speech >= 0) recNeural = true;
+  if (vad.step(soundLevel(s, n) * gain, millis(), speech) || micLen >= MIC_MAX) recFeedDone = true;
 }
 
 void startRecording(uint16_t maxMs, uint8_t purpose) {
@@ -89,7 +92,8 @@ void stopRecording() {
     sendLog(m);
   } else if (recAuto) {                        // levels, to tune the end-of-speech check if needed
     char m[96];
-    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d)", micLen / 16000.0f, (int)vad.noise, (int)vad.peak);
+    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d%s)", micLen / 16000.0f, (int)vad.noise, (int)vad.peak,
+             recNeural ? ", neural detector" : "");
     sendLog(m);
   }
   recAuto = false; recFromFeed = false; recFeedDone = false;
@@ -113,7 +117,12 @@ void abortRecording() {
 
 void recordStep() {
   static int16_t buf[512];
-  if (recFromFeed) { if (recFeedDone || millis() - recordStart >= recordMaxMs + 1000) stopRecording(); return; }
+  if (recFromFeed) {
+    // Not before voiceLoop has told the phone about the wake-up: after a long job (sending a photo) a short
+    // command could already be over, and was then sent first and followed by a false "microphone is busy"
+    if (!voiceWakePending() && (recFeedDone || millis() - recordStart >= recordMaxMs + 1000)) stopRecording();
+    return;
+  }
   size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
   for (size_t i = 0; i < got && micLen < MIC_MAX; i++) micBuf[micLen++] = muLawEncode(buf[i]);
   if (micLen >= MIC_MAX || millis() - recordStart >= recordMaxMs) stopRecording();
@@ -183,8 +192,6 @@ void beepKind(uint8_t kind) {
     case 4: beep(990, 80); break;                               // your turn (quiz)
     case 5: beep(660, 70); delay(40); beep(990, 70); delay(40); beep(990, 70); break;   // video started
     case 6: beep(990, 70); delay(40); beep(660, 70); delay(40); beep(440, 120); break;  // video stopped
-    case 7: beep(523, 70); delay(30); beep(659, 70); delay(30); beep(784, 70); delay(30); beep(1047, 140); break;   // voice, phone away: photos on
-    case 8: beep(1047, 70); delay(30); beep(784, 70); delay(30); beep(659, 70); delay(30); beep(523, 140); break;   // voice, phone away: photos paused
     case 9: beep(880, 60); delay(20); beep(1319, 90); break;     // "Hi ESP" heard: listening for your question
     default: beep(880, 60); break;
   }

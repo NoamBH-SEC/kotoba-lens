@@ -56,3 +56,23 @@ TEST(never_longer_than_ten_seconds) {
   Out o = listen(100, 0, 500, 60000);
   CHECK(o.seconds > 9.9f && o.seconds < 10.2f);
 }
+
+TEST(the_neural_answer_replaces_loudness) {
+  SpeechEnd e; e.begin(600, 0);
+  uint32_t t = 0;
+  for (; t < 2000; t += 32) CHECK(!e.step(3000, t, 1));     // speaking
+  CHECK(e.heard);
+  bool stopped = false;                                     // the room stays loud (a TV), but it isn't speech
+  for (; t < 6000 && !stopped; t += 32) stopped = e.step(3000, t, 0);
+  CHECK(stopped);
+  CHECK(t > 2900 && t < 3200);                              // 1 s after the last speech
+}
+
+TEST(neural_silence_is_nothing_said) {
+  SpeechEnd e; e.begin(600, 0);
+  uint32_t t = 0; bool stopped = false;
+  for (; t < 9000 && !stopped; t += 32) stopped = e.step(600, t, 0);
+  CHECK(stopped);
+  CHECK(!e.heard);
+  CHECK(t > 5000 && t < 5100);
+}
