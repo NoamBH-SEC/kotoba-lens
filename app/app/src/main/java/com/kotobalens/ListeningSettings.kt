@@ -26,6 +26,7 @@ fun ListeningSettings(s: Settings) {
     val wifiState by AppState.clipWifi.collectAsState()     // ClipVideos.ready() depends on it
     val modelMsg by AppState.speechModelMsg.collectAsState()
     val modelBusy by AppState.speechModelBusy.collectAsState()
+    val vad by AppState.clipVad.collectAsState()
     val proto by AppState.clipProto.collectAsState()
     val fwNow by AppState.clipFirmware.collectAsState()
     val ready = conn == AppState.Conn.READY
@@ -43,15 +44,28 @@ fun ListeningSettings(s: Settings) {
             !ready -> "Starts when the clip connects"
             else -> "Starting…"
         }, s.voiceCommands) { s.voiceCommands = it; service()?.pushClipConfig() }
-        // The "Hi ESP" model goes onto the clip over Wi-Fi (about 0.3 MB), only when it's missing or incomplete.
+        if (s.voiceCommands) {
+            SwitchRow("Buzz when it hears you", "The phone vibrates after \"Hi ESP\"", s.wakeBuzz) { s.wakeBuzz = it }
+            SwitchRow("Smarter end of speech (test)", when {
+                !s.neuralEndpoint -> "A neural detector decides when you've stopped talking"
+                vad == 1 -> "On"
+                vad == 2 -> "Needs the newer speech model. Install it below"
+                vad == 3 -> "The clip is short of memory, so loudness decides"
+                vad == 4 -> "The clip restarted while using it. Turn this off and on to try again"
+                !ready -> "Starts when the clip connects"
+                else -> "Not in use yet. Update the clip if this stays"
+            }, s.neuralEndpoint) { s.neuralEndpoint = it; service()?.pushClipConfig() }
+        }
+        val needsVad = s.neuralEndpoint && vad == 2
+        // The speech model goes onto the clip over Wi-Fi (about 0.6 MB), only when it's missing, incomplete or older.
         // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
-        if (s.voiceCommands && (voice == 2 || voice == 5 || modelBusy)) GroupItem {
+        if (s.voiceCommands && (voice == 2 || voice == 5 || needsVad || modelBusy)) GroupItem {
             Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel, loading = modelBusy) { Text("Install the speech model") }
             Hint(when {
                 modelMsg.isNotEmpty() -> modelMsg
                 !canModel -> "Update the clip first, on the Clip tab."
                 !ClipVideos.ready() -> "Connect the clip to Wi-Fi first, on the Clip tab."
-                else -> "About 0.3 MB. The clip restarts when it's done."
+                else -> "About 0.6 MB. The clip restarts when it's done."
             }, Modifier.padding(top = K.s8))
         } else if (modelMsg.isNotEmpty()) GroupItem { Hint(modelMsg) }
     }

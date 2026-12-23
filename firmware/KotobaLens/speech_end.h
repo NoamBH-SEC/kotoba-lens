@@ -29,10 +29,11 @@ struct SpeechEnd {
   float floorLevel() const { return noise * 1.6f > 500 ? noise * 1.6f : 500; }
   bool unclear() const { return !heard && peak > noise * 1.3f; }
 
-  // One block's level. True when the recording should stop.
-  bool step(float level, uint32_t now) {
+  // One block's level. True when the recording should stop. [speech]: what the neural detector says about the
+  // block (1 speech, 0 not); -1 when it isn't in use, and then loudness decides.
+  bool step(float level, uint32_t now, int speech = -1) {
     if (level > peak) peak = level;
-    bool loud = level > floorLevel();
+    bool loud = speech < 0 ? level > floorLevel() : speech > 0;
     // Follows the room down quickly and up slowly, also while "loud", so it can never get stuck below a noisy room
     noise = level < noise ? (noise * 3 + level) / 4 : noise + (level - noise) / (loud ? 1500 : 64);
     if (loud) { lastLoud = now; if (++loudBlocks >= 3) heard = true; }
