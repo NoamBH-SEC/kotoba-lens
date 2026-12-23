@@ -126,7 +126,7 @@ void recordStep() {
   if (talkFromLoop()) {
     static int16_t buf[512];
     size_t got = mic.readBytes((char *)buf, sizeof(buf)) / 2;
-    micLevel.process(buf, got, 1);
+    micLevel.process(buf, got, true);
     TalkGuard g;
     talk.feed(FROM_LOOP, buf, got, micLevel.raw, -1);
   }

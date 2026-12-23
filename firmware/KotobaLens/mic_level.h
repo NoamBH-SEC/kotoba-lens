@@ -19,9 +19,9 @@ struct MicLevel {
   // The microphone was off or its sound was skipped: start the offset filter afresh
   void restart() { primed = false; }
 
-  // One block, changed in place. [learn] 1: listening, the gain and the room's level follow the sound;
-  // 0: neither changes; -1: a recording, where the gain may only go down (so the pauses aren't turned up).
-  void process(int16_t *s, int n, int learn) {
+  // One block, changed in place. [learn]: the gain and the room's level follow the sound. Not while recording what
+  // follows the wake word: pauses would be turned up, and the clip's own beep would turn your words down.
+  void process(int16_t *s, int n, bool learn) {
     if (n <= 0) return;
     if (!primed) { x1 = s[0]; y1 = 0; primed = true; applied = gain; }
     // Pass 1 (on copies of the filter's state): how loud this block is without the offset
@@ -33,10 +33,10 @@ struct MicLevel {
       sq += b * b;
     }
     raw = sqrtf(sq / n);
-    if (learn > 0) room = raw < room ? room * 0.8f + raw * 0.2f : room + (raw - room) / 300;   // down fast, up over ~10 s
-    if (learn != 0) {
+    if (learn) room = raw < room ? room * 0.8f + raw * 0.2f : room + (raw - room) / 300;   // down fast, up over ~10 s
+    if (learn) {
       if (raw * gain > 6000) gain *= 0.9f;
-      else if (learn > 0 && raw * gain < 2000) gain *= 1.02f;       // slowly: about 1 s to double
+      else if (raw * gain < 2000) gain *= 1.02f;       // slowly: about 1 s to double
       if (gain < GAIN_MIN) gain = GAIN_MIN;
       if (gain > GAIN_MAX) gain = GAIN_MAX;
     }

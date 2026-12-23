@@ -188,7 +188,7 @@ static void voiceTask(void *) {
     if (talking()) {                                // what follows the wake word, or Talk
       if (!wasTalking) { wasTalking = true; vadFill = 0; vadSpeech = false; }
       bool wake = talkIsWake();
-      micLevel.process(buf, chunk, -1);
+      micLevel.process(buf, chunk, false);
       voiceFeedRecord(buf, chunk, talkAutoEnd() ? neuralSpeech(buf, chunk) : -1);
       // After Talk, wake-ups are ignored for 2 s while WakeNet's window fills with new sound (it still holds what
       // came before, the wake word included; resetting it with clean() crashed WakeNet 9)
@@ -198,11 +198,11 @@ static void voiceTask(void *) {
     wasTalking = false;
     // The clip's own speaker is playing (or just stopped): don't listen, so it can't wake itself
     if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) {
-      micLevel.process(buf, chunk, 0);
+      micLevel.process(buf, chunk, false);
       voiceCooldownUntil = millis() + 2000;
       continue;
     }
-    micLevel.process(buf, chunk, 1);
+    micLevel.process(buf, chunk, true);
     vstep(72);
     int64_t t0 = esp_timer_get_time();
     int st = wnIface->detect(wnData, buf);

@@ -14,13 +14,13 @@ Out listen(float room, float offset, float voice, int talkMs, int from = 300) {
   std::vector<int16_t> b(N);
   auto fill = [&](float level) { for (auto &x : b) x = (int16_t)(offset + hiss(rnd) * level); };
   MicLevel mic;
-  for (int i = 0; i < 1900; i++) { fill(room); mic.process(b.data(), N, 1); }   // Voice.ino, while it listens
+  for (int i = 0; i < 1900; i++) { fill(room); mic.process(b.data(), N, true); }   // Voice.ino, while it listens
   SpeechEnd e; const float scale = mic.gain;
   e.begin(mic.room * scale, 1000);
   for (int t = 0;; t += 32) {
     bool talking = t > from && t < from + talkMs && (t / 160) % 4 != 3;
     fill(talking ? voice * u(rnd) : room);
-    mic.process(b.data(), N, -1);
+    mic.process(b.data(), N, false);
     if (e.step(mic.raw * scale, 1000 + t)) return {t / 1000.f, e.heard, e.peak};
   }
 }

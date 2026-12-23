@@ -24,25 +24,25 @@ struct Rec { std::vector<uint8_t> a, b; TalkRecorder t; Rec(size_t cap, bool two
 
 TEST(a_distant_voice_is_turned_up_from_its_first_word) {
   MicLevel m;
-  for (int i = 0; i < 600; i++) { auto b = tone(0, 1500, 8); m.process(b.data(), 512, 1); }   // a quiet room
+  for (int i = 0; i < 600; i++) { auto b = tone(0, 1500, 8); m.process(b.data(), 512, true); }   // a quiet room
   auto b = tone(57, 1500, 8);                                // rms 40
-  m.process(b.data(), 512, 1);
+  m.process(b.data(), 512, true);
   CHECK(level(b) > 1000);                                    // (the old gain stayed at 4 here: 160)
 }
 
 TEST(the_gain_recovers_after_a_near_voice) {
   MicLevel m;
-  for (int i = 0; i < 60; i++) { auto b = tone(4000, 0, 8); m.process(b.data(), 512, 1); }
+  for (int i = 0; i < 60; i++) { auto b = tone(4000, 0, 8); m.process(b.data(), 512, true); }
   CHECK(m.gain < 4);
-  for (int i = 0; i < 160; i++) { auto b = tone(0, 0, 8); m.process(b.data(), 512, 1); }      // 5 s of quiet
+  for (int i = 0; i < 160; i++) { auto b = tone(0, 0, 8); m.process(b.data(), 512, true); }      // 5 s of quiet
   CHECK(m.gain > 25);
 }
 
 TEST(nothing_is_distorted_by_the_gain) {
   MicLevel m;
-  for (int i = 0; i < 600; i++) { auto b = tone(0, -1500, 8); m.process(b.data(), 512, 1); }
+  for (int i = 0; i < 600; i++) { auto b = tone(0, -1500, 8); m.process(b.data(), 512, true); }
   for (int i = 0; i < 40; i++) {                             // suddenly near and loud, at full gain
-    auto b = tone(6000, -1500, 8); m.process(b.data(), 512, 1);
+    auto b = tone(6000, -1500, 8); m.process(b.data(), 512, true);
     if (i) CHECK(peakOf(b) <= 30500);
   }
 }
@@ -51,16 +51,17 @@ TEST(the_offset_is_gone_and_voices_are_kept) {
   for (float off : {-3000.f, 0.f, 3000.f}) {
     MicLevel m; m.gain = 1;
     std::vector<int16_t> b;
-    for (int i = 0; i < 20; i++) { b = tone(3000, off, 0); m.process(b.data(), 512, 0); }
+    for (int i = 0; i < 20; i++) { b = tone(3000, off, 0); m.process(b.data(), 512, false); }
     int64_t sum = 0; for (int x : b) sum += x;
     CHECK(llabs(sum / 512) < 150);
     CHECK(level(b) > 2000 && level(b) < 2150);               // 3000 / sqrt(2) = 2121
   }
 }
 
-TEST(a_recording_never_turns_the_gain_up) {
+TEST(a_recording_leaves_the_gain_alone) {
   MicLevel m; m.gain = 10;
-  for (int i = 0; i < 100; i++) { auto b = tone(0, 0, 10); m.process(b.data(), 512, -1); }
+  for (int i = 0; i < 6; i++) { auto b = tone(9000, 0, 10); m.process(b.data(), 512, false); }   // the clip's own beep
+  for (int i = 0; i < 100; i++) { auto b = tone(0, 0, 10); m.process(b.data(), 512, false); }
   CHECK(m.gain == 10);
 }
 
