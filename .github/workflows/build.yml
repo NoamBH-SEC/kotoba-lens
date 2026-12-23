@@ -102,11 +102,14 @@ jobs:
           # A different board support version must be matched here on purpose, not by guessing.
           [ "$V" = "2.6.2" ] || { echo "esp-sr in the board support is '$V', not 2.6.2: update the pinned commit"; exit 1; }
           git checkout -q 376985dc51ba8f801f524df898f760f5a315ddb3
-          git sparse-checkout set --no-cone '/model/wakenet_model/wn9_hiesp/' '/model/vadnet_model/vadnet1_medium/' '/model/pack_model.py'
-          # "Hi ESP" (WakeNet 9, trained on real recordings) and the optional neural end-of-speech detector
-          # (VADNet); about 0.3 MB each
-          mkdir -p /tmp/srm/wn9_hiesp /tmp/srm/vadnet1_medium
-          cp model/wakenet_model/wn9_hiesp/* /tmp/srm/wn9_hiesp/
+          git sparse-checkout set --no-cone '/model/wakenet_model/' '/model/vadnet_model/vadnet1_medium/' '/model/pack_model.py'
+          # The wake words to choose from (WakeNet 9; the same list as WAKE_WORDS in Voice.ino) and the optional
+          # neural end-of-speech detector (VADNet); about 0.3 MB each
+          for w in wn9_hiesp wn9_alexa wn9_jarvis_tts wn9_computer_tts wn9_heywillow_tts wn9_mycroft_tts wn9_sophia_tts; do
+            mkdir -p /tmp/srm/$w
+            cp model/wakenet_model/$w/* /tmp/srm/$w/
+          done
+          mkdir -p /tmp/srm/vadnet1_medium
           cp model/vadnet_model/vadnet1_medium/* /tmp/srm/vadnet1_medium/
           python3 model/pack_model.py -m /tmp/srm -o srmodels.bin
           cd -

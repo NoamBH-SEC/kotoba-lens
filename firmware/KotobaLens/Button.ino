@@ -19,7 +19,7 @@ ButtonEvent readButton() {
     if (longSent) return BTN_NONE;
     if (held > 2000) { clicks = 0; return BTN_HOLD_SHORT; }
     if (held > 30) {
-      if (recording) { clicks = 0; return BTN_SINGLE; }   // stop talking right away
+      if (talking()) { clicks = 0; return BTN_SINGLE; }   // stop talking right away
       clicks++;
       lastUp = now;
     }
@@ -62,7 +62,7 @@ void handleButton(ButtonEvent e) {
   if (!secured) { beepKind(3); return; }
   switch (e) {
     case BTN_SINGLE:
-      if (recording) { stopRecording(); break; }
+      if (talking()) { stopRecording(); break; }
       sendEvent(EV_PRESS_1, 0);
       captureNow(REASON_BUTTON);
       lastChangeMs = millis();                 // you're wearing it: stop resting

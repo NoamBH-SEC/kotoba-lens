@@ -36,6 +36,7 @@ object AppState {
     val clipPageKey = MutableStateFlow("")         // password the app uses for the clip's video downloads
     /** Voice commands on the clip: 0 off, 1 listening, 2 needs the one-time USB install, 3 not enough memory, -1 unknown. */
     val clipVad = MutableStateFlow(0)     // neural end of speech on the clip: 0 off, 1 in use, 2 needs model, 3 memory, 4 crashed
+    val clipWord = MutableStateFlow(0)    // the wake word the clip listens for (WakeWords)
     val clipVoice = MutableStateFlow(-1)
     /** The clip is resting: nothing has changed for a while, so it only looks now and then. */
     val clipResting = MutableStateFlow(false)

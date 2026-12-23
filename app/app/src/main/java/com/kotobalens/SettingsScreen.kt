@@ -61,8 +61,8 @@ private val GROUPS = listOf(
             listOf("N5", "N4", "N3")[s.level - 1] + ", " + when (s.englishMode) { 1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }
         },
         Page("anki", "Anki", KIcons.Learn, "deck note type flashcards kaishi ankidroid picture") { s -> s.ankiDeck },
-        Page("listening", "Asking and Hi ESP", KIcons.Mic, "listening hi esp wake word voice commands talk ask question microphone speech model search google summaries") { s ->
-            (if (s.voiceCommands) "Hi ESP on" else "Hi ESP off") + (if (s.search) ", Google Search" else "")
+        Page("listening", "Asking and wake word", KIcons.Mic, "listening hi esp alexa jarvis computer wake word voice commands talk ask question microphone speech model search google summaries") { s ->
+            (if (s.voiceCommands) "\"${s.wakeName}\" on" else "Wake word off") + (if (s.search) ", Google Search" else "")
         },
         Page("calendar", "Reminders and calendar", KIcons.Agenda, "reminders timers alarms calendar events alert notification") { _ -> "Where events go, and alerts" },
         Page("voice", "Voice and sound", KIcons.Sound, "speaking voice speed japanese fast slow speaker volume tts gemini voices play output earbuds") { s ->
@@ -327,7 +327,7 @@ private fun CalendarSettings(s: Settings) {
     }
     val exact = remember { com.kotobalens.assist.Reminders.exactAllowed(ctx) }
     val notes = remember { !com.kotobalens.assist.Alerts.notificationsOff(ctx) }
-    Group("Timers and reminders", footer = "Said out loud, up to 4 times until you answer. Press the clip twice, or say \"Hi ESP, done\". After the phone restarts, unlock it once so reminders can go off.") {
+    Group("Timers and reminders", footer = "Said out loud, up to 4 times until you answer. Press the clip twice, or say \"${s.wakeName}, done\". After the phone restarts, unlock it once so reminders can go off.") {
         ListRow("On time", value = if (exact) "Yes" else "Not allowed", sub = if (exact) "" else "Tap to allow exact alarms", chevron = false, onClick = if (exact) null else ({
             if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName))) }
         }))

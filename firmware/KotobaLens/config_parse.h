@@ -209,7 +209,7 @@ static const CfgRule CFG_RULES[] = {
   {"speaker", CK_BOOL, 0, 0},          {"divider", CK_BOOL, 0, 0},         {"burst", CK_BOOL, 0, 0},
   {"sdQueue", CK_BOOL, 0, 0},          {"awayMin", CK_INT, 0, 1440},       {"vq", CK_INT, 6, 30},
   {"vdim", CK_BOOL, 0, 0},             {"vseg", CK_INT, 1, 20},            {"voice", CK_BOOL, 0, 0},
-  {"nvad", CK_BOOL, 0, 0},
+  {"nvad", CK_BOOL, 0, 0},             {"ww", CK_INT, 0, 6},
   {"vres", CK_INT, 0, 6},              {"vflip", CK_BOOL, 0, 0},           {"hmirror", CK_BOOL, 0, 0},
   {"flip", CK_BOOL, 0, 0},             {"epoch", CK_INT, 0, 4294967295.0},
 };

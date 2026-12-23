@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.149
+
+**Update both the app and the clip.**
+
+- **Heard from further away.** The microphone's gain now rises in a quiet room, ready for a voice across the table; before, it could stay low until something loud enough was heard. A near voice is turned down by itself, so it isn't distorted. The microphone's constant offset is taken out first.
+- Talk and spoken answers are recorded at the same level as "Hi ESP". They were very quiet.
+- **Yes or no answers stop when you stop speaking**, instead of always recording 5 seconds.
+- **Choose the wake word**: Settings → Asking and wake word. Hi ESP, Alexa, Jarvis, Computer, Hey Willow, Mycroft or Sophia. Other words than Hi ESP need the new speech model once: tap Install the speech model there, with the clip on Wi-Fi.
+- While the phone is away, the clip stops listening for its wake word until the phone is back, which saves battery.
+- Fixed: saying the wake word while the last recording was still being sent could damage that recording.
+- Inside: listening has one state instead of many flags, and one place controls recordings.
+
 ## 2.0.148
 
 **Update both the app and the clip.**

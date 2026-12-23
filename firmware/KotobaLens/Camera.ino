@@ -42,7 +42,7 @@ bool cameraStart() {
       snprintf(m, sizeof m, "Camera didn't start (error 0x%x; memory %u KB, largest %u KB, PSRAM %u KB free%s)", camErr,
                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
-               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), voiceRun ? ", voice commands on" : "");
+               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), voiceOn() ? ", voice commands on" : "");
       sendLog(m);
     }
     return false;

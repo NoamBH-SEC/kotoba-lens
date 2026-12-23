@@ -132,7 +132,7 @@ class Assistant(
                 intent == "yes" -> return answerEvent(true, heard)
                 intent == "no" -> return answerEvent(false, heard)
                 heard.isBlank() -> { p.told = true
-                    return confirm("", "I didn't hear a yes, so it isn't in your calendar. To add it, say Hi ESP, yes, or tap Add it.", ok = false) }
+                    return confirm("", "I didn't hear a yes, so it isn't in your calendar. To add it, say ${s.wakeName}, yes, or tap Add it.", ok = false) }
                 intent == "event" -> AppState.pending.value = null        // corrected: asked again below
             }
             is Pending.ReminderTime -> {

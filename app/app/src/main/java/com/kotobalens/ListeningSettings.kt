@@ -33,9 +33,15 @@ fun ListeningSettings(s: Settings) {
     wifiState.hashCode()
 
     val canModel = proto >= 2 || (fwNow.isNotEmpty() && !com.kotobalens.ota.Updater.newer("2.0.77", fwNow))
-    Group("Hi ESP", footer = "Works with the screen off. Uses more of the clip's battery.") {
-        SwitchRow("Listen for \"Hi ESP\"", when {
+    val word by AppState.clipWord.collectAsState()
+    // The clip listens for another word than the chosen one: its speech model is from before there was a choice
+    val oldModel = s.voiceCommands && voice == 1 && word != s.wakeWord
+    val oldClip = fwNow.isNotEmpty() && !com.kotobalens.ota.Updater.newer(fwNow, "2.0.148")
+    Group("Wake word", footer = "Works with the screen off. Uses more of the clip's battery. While the phone is away, the clip stops listening until it's back.") {
+        SwitchRow("Listen for \"${s.wakeName}\"", when {
             !s.voiceCommands -> "Ask hands-free"
+            oldModel && oldClip -> "Update the clip to use this word. It still listens for \"Hi ESP\""
+            oldModel -> "The clip listens for \"${WakeWords.name(word)}\". Install the speech model below for this word"
             voice == 1 -> "Listening"
             voice == 2 -> "The clip needs its speech model. Install it below"
             voice == 5 -> "The speech model is incomplete. Install it again below"
@@ -45,7 +51,12 @@ fun ListeningSettings(s: Settings) {
             else -> "Starting…"
         }, s.voiceCommands) { s.voiceCommands = it; service()?.pushClipConfig() }
         if (s.voiceCommands) {
-            SwitchRow("Buzz when it hears you", "The phone vibrates after \"Hi ESP\"", s.wakeBuzz) { s.wakeBuzz = it }
+            Choice("Wake word", WakeWords.names.mapIndexed { i, n -> i.toString() to n }, s.wakeWord.toString()) {
+                s.wakeWord = it.toInt(); service()?.pushClipConfig()
+            }
+            if (s.wakeWord > 1) GroupItem { Hint("This word was trained on computer-made voices, so it may be heard less often than \"Hi ESP\" or \"Alexa\".") }
+            if (s.wakeWord == 1) GroupItem { Hint("Amazon devices nearby will answer to it too.") }
+            SwitchRow("Buzz when it hears you", "The phone vibrates after \"${s.wakeName}\"", s.wakeBuzz) { s.wakeBuzz = it }
             SwitchRow("Smarter end of speech (test)", when {
                 !s.neuralEndpoint -> "A neural detector decides when you've stopped talking"
                 vad == 1 -> "On"
@@ -57,20 +68,20 @@ fun ListeningSettings(s: Settings) {
             }, s.neuralEndpoint) { s.neuralEndpoint = it; service()?.pushClipConfig() }
         }
         val needsVad = s.neuralEndpoint && vad == 2
-        // The speech model goes onto the clip over Wi-Fi (about 0.6 MB), only when it's missing, incomplete or older.
+        // The speech model goes onto the clip over Wi-Fi (about 2.3 MB), only when it's missing, incomplete or older.
         // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
-        if (s.voiceCommands && (voice == 2 || voice == 5 || needsVad || modelBusy)) GroupItem {
+        if (s.voiceCommands && (voice == 2 || voice == 5 || needsVad || (oldModel && !oldClip) || modelBusy)) GroupItem {
             Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel, loading = modelBusy) { Text("Install the speech model") }
             Hint(when {
                 modelMsg.isNotEmpty() -> modelMsg
                 !canModel -> "Update the clip first, on the Clip tab."
                 !ClipVideos.ready() -> "Connect the clip to Wi-Fi first, on the Clip tab."
-                else -> "About 0.6 MB. The clip restarts when it's done."
+                else -> "About 2.3 MB. The clip restarts when it's done."
             }, Modifier.padding(top = K.s8))
         } else if (modelMsg.isNotEmpty()) GroupItem { Hint(modelMsg) }
     }
 
-    Group("Things to say", footer = "After \"Hi ESP\", with Talk on Home, or after pressing the clip 3 times.") {
+    Group("Things to say", footer = "After \"${s.wakeName}\", with Talk on Home, or after pressing the clip 3 times.") {
         for ((say, what) in listOf(
             "Set a timer for 10 minutes" to "Says when it ends, and when it's done",
             "Remind me tomorrow at 9 to buy milk" to "Also \"every weekday at 8\"",

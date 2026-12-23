@@ -24,7 +24,7 @@
 #define CMD_SET_CONFIG   0x10  // [json text]
 #define CMD_CAPTURE      0x11  // take and send a photo now
 #define CMD_PAUSE        0x12  // [on u8]
-#define CMD_RECORD       0x13  // [max ms u16][purpose u8]
+#define CMD_RECORD       0x13  // [max ms u16][purpose u8][flags u8, may be missing: RECORD_UNTIL_QUIET]
 #define CMD_SPK_BEGIN    0x14  // [len u32][rate u16][codec u8]
 #define CMD_SPK_CHUNK    0x15  // [offset u32][bytes...]
 #define CMD_SPK_END      0x16  // play it
@@ -41,6 +41,9 @@
 #define CMD_WIFI         0x21  // [on u8] use Wi-Fi for photos (only while the phone is connected)
 #define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
 #define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START or VIDEO_NEW_KEY
+
+// CMD_RECORD flags
+#define RECORD_UNTIL_QUIET 1   // stop when the person stops speaking (at max ms at the latest)
 
 // CMD_VIDEO actions
 #define VIDEO_STOP       0

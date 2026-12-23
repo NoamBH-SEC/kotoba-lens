@@ -94,7 +94,7 @@ void handleCommand(const uint8_t *d, size_t n) {
       sendStatus();
       break;
     case CMD_RECORD:
-      if (n >= 4) startRecording(get16(d + 1), d[3]);
+      if (n >= 4) startRecording(get16(d + 1), d[3], n >= 5 && (d[4] & RECORD_UNTIL_QUIET));
       break;
     case CMD_STOP_RECORD: stopRecording(); break;
     case CMD_SPK_BEGIN:
