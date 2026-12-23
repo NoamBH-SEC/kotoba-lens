@@ -6,6 +6,27 @@
 //  Bluetooth: only your bonded phone can use the clip
 // ---------------------------------------------------------------------
 
+#if defined(USING_NIMBLE_ARDUINO_HEADERS)
+#include "nimble/nimble/host/include/host/ble_store.h"
+#else
+#include "host/ble_store.h"
+#endif
+
+// The stored keys of the paired phone, as they were when this connection started. A link is only the owner's
+// if it uses one of them: counting bonds isn't enough (a pairing that stores nothing, or that replaces the
+// phone's bond under the same address, doesn't change the count).
+static uint8_t ownerKeys[CONFIG_BT_NIMBLE_MAX_BONDS][16];
+static int ownerKeyCount = 0;
+
+static bool storedKey(const NimBLEAddress &who, uint8_t out[16]) {
+  ble_store_key_sec k = {};
+  ble_store_value_sec v = {};
+  k.peer_addr = *who.getBase();
+  if (ble_store_read_our_sec(&k, &v) != 0 || !v.ltk_present) return false;
+  memcpy(out, v.ltk, 16);
+  return true;
+}
+
 class ServerCB : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer *s, NimBLEConnInfo &info) {
@@ -13,6 +34,9 @@ class ServerCB : public NimBLEServerCallbacks {
     secured = false;
     connHandle = info.getConnHandle();
     bondsAtConnect = NimBLEDevice::getNumBonds();
+    ownerKeyCount = 0;
+    for (int i = 0; i < bondsAtConnect && ownerKeyCount < CONFIG_BT_NIMBLE_MAX_BONDS; i++)
+      if (storedKey(NimBLEDevice::getBondedAddress(i), ownerKeys[ownerKeyCount])) ownerKeyCount++;
     NimBLEDevice::startSecurity(connHandle);   // ask the phone to encrypt (or pair)
   }
   void onDisconnect(NimBLEServer *s, NimBLEConnInfo &info, int reason) {
@@ -32,12 +56,16 @@ class ServerCB : public NimBLEServerCallbacks {
       server->disconnect(info.getConnHandle());
       return;
     }
-    bool newBond = NimBLEDevice::getNumBonds() > bondsAtConnect;
-    if (newBond && !pairingOpen()) {           // a stranger tried to pair: refuse
-      NimBLEDevice::deleteBond(info.getIdAddress());
+    uint8_t key[16];
+    bool known = false;
+    if (info.isBonded() && storedKey(info.getIdAddress(), key))
+      for (int i = 0; i < ownerKeyCount; i++) known |= memcmp(key, ownerKeys[i], 16) == 0;
+    if (!pairingAccepts(info.isBonded(), known, pairingOpen())) {   // a stranger: refuse
+      if (info.isBonded()) NimBLEDevice::deleteBond(info.getIdAddress());
       server->disconnect(info.getConnHandle());
       return;
     }
+    if (!owned) { owned = true; prefs.putBool("owned", true); }
     pairingUntil = 0;
     secured = true;
     server->updateConnParams(info.getConnHandle(), 24, 40, 0, 400);  // 30-50 ms, saves power
@@ -72,6 +100,8 @@ void bleInit() {
   NimBLEDevice::setMTU(517);
   NimBLEDevice::setSecurityAuth(true, false, true);         // bond, secure connections
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  // Once a phone has paired, losing its bond must not open the clip to whoever comes next (only the button does).
+  owned = prefs.getBool("owned", false) || NimBLEDevice::getNumBonds() > 0;
   server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCB());
   server->advertiseOnDisconnect(true);
@@ -103,6 +133,8 @@ void bleInit() {
 
 void openPairing() {
   NimBLEDevice::deleteAllBonds();
+  owned = false;
+  prefs.putBool("owned", false);
   pairingUntil = (millis() + PAIRING_WINDOW_MS) | 1;   // 2 minutes to pair a phone (never 0: no window)
   if (connected) server->disconnect(connHandle);
   Serial.println("Pairing mode: pair from the app within 2 minutes");

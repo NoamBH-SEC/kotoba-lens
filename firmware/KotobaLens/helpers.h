@@ -157,6 +157,12 @@ static void sha256Part(Sha256Run *s, const uint8_t *data, size_t len, bool last,
   }
 }
 
+// Whether an encrypted Bluetooth link may use the clip. It must be a bonded pairing, and either use a key
+// the owner's phone already had, or happen while pairing is open.
+static inline bool pairingAccepts(bool bonded, bool ownersKey, bool pairingIsOpen) {
+  return bonded && (ownersKey || pairingIsOpen);
+}
+
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
   uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
   size_t full = len / 64;

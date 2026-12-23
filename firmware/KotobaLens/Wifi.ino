@@ -78,6 +78,7 @@ void wifiStep() {
   if (wifiState == WS_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) {
       snprintf(wifiToken, sizeof wifiToken, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+      videoNewPageKey();                       // a new video key every time, so an old one is useless
       web = new WebServer(80);
       web->on("/photo", webPhoto);
       web->on("/ping", webPing);
