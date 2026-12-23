@@ -97,6 +97,9 @@ class Settings private constructor(ctx: Context) {
     // ---- Voice and sound ----
     var useGeminiVoice: Boolean get() = b("useGeminiVoice", true); set(v) = edit { putBoolean("useGeminiVoice", v) }
     var voiceName: String get() = s("voiceName", "Kore"); set(v) = edit { putString("voiceName", v.trim()) }
+    /** How fast Japanese is said, in any voice. Until it's changed it's the same as the English speed, as it always was. */
+    var japaneseRate: Float get() = f("japaneseRate", androidRate); set(v) = edit { putFloat("japaneseRate", v) }
+    val hasJapaneseRate get() = p.contains("japaneseRate")
     var androidRate: Float get() = f("androidRate", 0.9f); set(v) = edit { putFloat("androidRate", v) }
     // ---- Earbud controls ----
     /** Let earbud gestures control Kotoba Lens when no music is playing. */

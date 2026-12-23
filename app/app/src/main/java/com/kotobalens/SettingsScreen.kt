@@ -65,7 +65,7 @@ private val GROUPS = listOf(
             (if (s.voiceCommands) "Hi ESP on" else "Hi ESP off") + (if (s.search) ", Google Search" else "")
         },
         Page("calendar", "Reminders and calendar", KIcons.Agenda, "reminders timers alarms calendar events alert notification") { _ -> "Where events go, and alerts" },
-        Page("voice", "Voice and sound", KIcons.Sound, "speaking voice speed speaker volume tts gemini voices play output earbuds") { s ->
+        Page("voice", "Voice and sound", KIcons.Sound, "speaking voice speed japanese fast slow speaker volume tts gemini voices play output earbuds") { s ->
             when (s.output) { "phone" -> "Phone or earbuds"; "clip" -> "Clip speaker"; else -> "Automatic output" }
         },
     )),
@@ -183,8 +183,17 @@ private fun SettingsPage(id: String, s: Settings) {
                 Choice("", listOf("auto" to "Automatic", "phone" to "Phone", "clip" to "Clip"), s.output) { s.output = it }
                 if (s.speakerFitted) SliderRow("Clip volume", "${(s.clipVolume * 100).toInt()}%", s.clipVolume, 0.05f..1f) { s.clipVolume = it }
             }
+            Group("Speed", footer = "1.00× is the phone voice's normal speed. Japanese applies to both voices; English to the phone's voice.") {
+                SliderRow("Japanese", "${"%.2f".format(s.japaneseRate)}×", s.japaneseRate, 0.4f..1.5f) { s.japaneseRate = it }
+                ListRow("Hear it", "今日はいい天気ですね", icon = KIcons.Sound, chevron = false) {
+                    service()?.let { it.speech.sayWord(it.scope, "speed", "今日はいい天気ですね。") }
+                }
+                SliderRow("English", "${"%.2f".format(s.androidRate)}×", s.androidRate, 0.5f..1.3f) {
+                    if (!s.hasJapaneseRate) s.japaneseRate = s.androidRate       // (moving English must not move Japanese)
+                    s.androidRate = it
+                }
+            }
             Group("Voice", footer = "Gemini's voice has about 10 free uses a day. The rest use the phone's voice, and so do timers, reminders and confirmations.") {
-                SliderRow("Phone voice speed", "${"%.2f".format(s.androidRate)}×", s.androidRate, 0.5f..1.3f) { s.androidRate = it }
                 SwitchRow("Gemini's voice", "More natural", s.useGeminiVoice) { s.useGeminiVoice = it }
                 if (s.useGeminiVoice) {
                     Choice("Use it for", listOf("played" to "What I play", "all" to "Everything"), s.geminiVoiceFor) { s.geminiVoiceFor = it }

@@ -57,6 +57,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     var lastAudio: Pcm? = null
         private set
     private var lastSays: List<Say> = emptyList()
+    private var lastSpeeds = 0f to 0f
+    private fun speeds() = settings.androidRate to settings.japaneseRate
 
     // ------------------------------------------------------------ the phone's own voice
     private suspend fun androidTts(): TextToSpeech? {
@@ -71,12 +73,12 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     }
 
     /** Tried twice, the second time with the voice started afresh: Android can end or update it while the app runs. */
-    private suspend fun synthAndroid(s: Say): Pcm? = ttsLock.withLock { synthOnce(s) ?: run { ttsOk = false; synthOnce(s) } }
+    private suspend fun synthAndroid(s: Say, slow: Boolean = false): Pcm? = ttsLock.withLock { synthOnce(s, slow) ?: run { ttsOk = false; synthOnce(s, slow) } }
 
-    private suspend fun synthOnce(s: Say): Pcm? {
+    private suspend fun synthOnce(s: Say, slow: Boolean): Pcm? {
         val t = androidTts() ?: return null
         t.language = if (s.english) Locale.US else Locale.JAPAN
-        t.setSpeechRate(settings.androidRate)
+        t.setSpeechRate((if (s.english) settings.androidRate else settings.japaneseRate) * (if (slow) 0.75f else 1f))
         t.setPitch(1.0f)
         val file = File(ctx.cacheDir, "tts-${System.identityHashCode(this)}.wav")    // (its own: a reminder may be speaking too)
         file.delete()
@@ -101,7 +103,8 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     suspend fun synth(s: Say, online: Boolean = true, style: String = Gemini.STYLE_NORMAL, played: Boolean = false): Pcm? {
         if (s.text.isBlank()) return null
         val key = cacheFile(s.text, style)
-        if (settings.useGeminiVoice) cached(key)?.let { return it }
+        val slow = style == Gemini.STYLE_SLOW
+        if (settings.useGeminiVoice) cached(key)?.let { return atSpeed(it, s, slow) }
         val t0 = System.currentTimeMillis()
         // Gemini's voice has about 10 free a day per model: by default it's kept for speech you play yourself
         // (▶, repeat); automatic sentences use the phone's voice. A sentence played once in Gemini's voice is kept.
@@ -110,16 +113,26 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             save(key, p)
             AppState.log("Voice: Gemini (${p.rate} Hz, %.1f s of speech, made in %.1f s)".format(p.seconds,
                 (System.currentTimeMillis() - t0) / 1000.0))
-            return p
+            return atSpeed(p, s, slow)
         }
         if (gem && settings.useGeminiVoice && settings.apiKey.isNotBlank() &&
             System.currentTimeMillis() - lastFallbackNote > 3_600_000L) {
             lastFallbackNote = System.currentTimeMillis()
             AppState.log("Gemini's voice isn't available right now (free limit or no connection): using the phone's voice")
         }
-        val p = synthAndroid(s)
+        val p = synthAndroid(s, slow)
         AppState.log(if (p != null) "Voice: the phone's own voice (${p.rate} Hz)" else "Voice: no voice could be made")
         return p
+    }
+
+    /**
+     * Gemini's voice takes no speed, so its Japanese is stretched to yours. It speaks at about our usual 0.9 by itself
+     * and is kept as it was made, so changing the speed uses no new request. "Slowly" is never made faster than that.
+     */
+    private fun atSpeed(p: Pcm, s: Say, slow: Boolean): Pcm {
+        if (s.english) return p
+        val f = settings.japaneseRate / 0.9f
+        return Codec.stretch(p, if (slow) minOf(f, 1f) else f)
     }
 
     // ------------------------------------------------------------ Gemini voice kept on the phone
@@ -182,12 +195,15 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
         val all = Codec.concat(parts)
         lastAudio = all
         lastSays = says
+        lastSpeeds = speeds()
         return play(all, since, alert)
     }
 
     /** Plays the last speech again (free: it is kept from last time). */
     suspend fun repeat() {
         val since = stops.get()
+        // (the speed was changed since: made again, with a voice that costs nothing)
+        if (lastAudio != null && lastSpeeds != speeds()) { speak(lastSays, online = false); return }
         lastAudio?.let { play(it, since) }
     }
 

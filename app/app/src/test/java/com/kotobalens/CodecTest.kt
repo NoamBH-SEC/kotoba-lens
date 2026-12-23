@@ -32,6 +32,26 @@ class CodecTest {
         assertEquals(16000, r.samples.size)
     }
 
+    @Test fun stretchChangesTheLengthButNotThePitch() {
+        val p = Pcm(24000, ShortArray(48000) { (8000 * kotlin.math.sin(2 * Math.PI * 180 * it / 24000)).toInt().toShort() })
+        fun crossings(x: Pcm) = (1 until x.samples.size).count { x.samples[it - 1] < 0 && x.samples[it] >= 0 } / x.seconds
+        for (speed in listOf(0.45f, 0.7f, 1.2f, 1.66f)) {
+            val r = Codec.stretch(p, speed)
+            assertEquals(2.0 / speed, r.seconds, 0.01)
+            assertEquals("pitch at $speed", 180.0, crossings(r), 4.0)
+            val mid = r.samples.copyOfRange(2400, r.samples.size - 4800)
+            assertTrue("level at $speed", mid.max() in 7000..9000)
+            for (i in 1 until mid.size) assertTrue("a click at $speed", kotlin.math.abs(mid[i] - mid[i - 1]) < 900)
+        }
+    }
+
+    @Test fun stretchLeavesShortOrNormalSpeechAlone() {
+        val p = Pcm(24000, ShortArray(24000) { it.toShort() })
+        assertTrue(Codec.stretch(p, 1f) === p)
+        val tiny = Pcm(24000, ShortArray(100))
+        assertTrue(Codec.stretch(tiny, 0.5f) === tiny)
+    }
+
     private fun wav(vararg chunks: Pair<String, ByteArray>, lens: Map<String, Int> = emptyMap()): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val bb = { n: Int -> java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(n).array() }

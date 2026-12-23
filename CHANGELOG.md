@@ -4,6 +4,7 @@ What changed in each version, newest first. Version numbers match the releases o
 
 ## 2.0.143
 - **"Hi ESP" stops recording when you stop speaking, and doesn't cut you off at 5 seconds.** With the room's sound boosted, ordinary speech often didn't count as speech, so every recording ran a fixed 5 s: short questions waited, long ones lost their last words. Needs the clip's firmware update.
+- **Choose how fast Japanese is spoken**: Settings → Voice and sound → Speed, with a button to hear it. English has its own speed. It works for the phone's voice and Gemini's, and "say it slowly" is now slower in the phone's voice too.
 - The log now shows when a timer's alarm is set, when it arrives, and if its notification can't be shown.
 
 ## 2.0.142
