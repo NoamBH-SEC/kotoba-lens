@@ -62,9 +62,7 @@ void voiceFeed(const int16_t *pcm, size_t samples) {
 // Keeps speech at a steady level for the recogniser (the PDM microphone is quiet). Slow, so a
 // loud moment doesn't make the following quiet words vanish.
 static void voiceLevel(int16_t *s, int n) {
-  int64_t sum = 0;
-  for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
-  float rms = sqrtf((float)sum / n);
+  float rms = soundLevel(s, n);
   float loud = rms * voiceGain;
   if (rms > 60) {                                   // only learn from sound, not silence
     if (loud > 6000) voiceGain *= 0.9f;
@@ -121,9 +119,7 @@ static void voiceTask(void *) {
     if (spkBusy || (int32_t)(millis() - spkQuietUntil) < 0) { voiceCooldownUntil = millis() + 2000; continue; }
     voiceLevel(buf, chunk);
     {                                               // the room's background (boosted level), for wakeRecordingBegin
-      int64_t sum = 0;
-      for (int i = 0; i < chunk; i++) sum += (int32_t)buf[i] * buf[i];
-      float g = sqrtf((float)sum / chunk);
+      float g = soundLevel(buf, chunk);
       voiceBg = g < voiceBg ? voiceBg * 0.8f + g * 0.2f : voiceBg + (g - voiceBg) / 300;   // down fast, up over ~10 s
     }
     vstep(72);

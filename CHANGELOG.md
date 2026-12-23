@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.144
+- **"Hi ESP" stops recording when you stop speaking, and doesn't cut you off at 5 seconds.** With the room's sound boosted, ordinary speech often didn't count as speech, so every recording ran a fixed 5 s: short questions waited, long ones lost their last words. Needs the clip's firmware update.
+- **Choose how fast Japanese is spoken**: Settings → Voice and sound → Speed, with a button to hear it. English has its own speed. It works for the phone's voice and Gemini's, and "say it slowly" is now slower in the phone's voice too.
+- The log now shows when a timer's alarm is set, when it arrives, and if its notification can't be shown.
+
 ## 2.0.142
 - **Timers and reminders by voice.** "Set a timer for 10 minutes", "Remind me tomorrow at 9 to buy milk", "every weekday at 8", "add 5 minutes to the timer", "what reminders do I have?", "cancel the pasta timer". They go off with the app closed, are said out loud up to 4 times until you answer (press the clip twice, or say "Hi ESP, done"), and one you miss stays as a notification.
 - **You always hear whether it worked.** Everything it adds is saved first, read back from the phone and then said: "Reminder set for today at 6 PM: call Dana." If anything goes wrong you hear that nothing was added. If you can't be reached by voice (a call, the volume off), the same words come as a notification.

@@ -30,43 +30,17 @@ void micRelease(uint8_t who) {
 static bool recAuto = false;                 // stops at the end of speech
 volatile bool recFromFeed = false;           // the samples come from voiceFeedRecord, not recordStep
 volatile bool recFeedDone = false;           // voiceFeedRecord says the speech ended (the main loop sends it)
-static float vadNoise = 0, vadPeak = 0;
+static SpeechEnd vad;                        // speech_end.h: when you've finished speaking
 // The room's background at the boosted level, learned by the voice task while it listens for "Hi ESP". The
 // boost (up to 16x) lifts a quiet room's hiss to about 1000, so speech is judged against this, not a fixed level.
 volatile float voiceBg = 600;
-static uint32_t vadLastLoud = 0;
-static int vadLoudBlocks = 0;
-static bool vadHeard = false;
-
-// Levels are measured after the voice task's automatic gain, which brings speech to about 2000-6000 whatever
-// the microphone's distance; the room's background is learned as it goes, starting from a low guess (so
-// speaking straight away still counts as speech).
-static bool vadStep(const int16_t *s, int n, float gain) {
-  if (n <= 0) return false;
-  int64_t sum = 0;
-  for (int i = 0; i < n; i++) sum += (int32_t)s[i] * s[i];
-  float g = sqrtf((float)sum / n) * gain;
-  if (g > vadPeak) vadPeak = g;
-  float floorLevel = vadNoise * 2.2f > 600 ? vadNoise * 2.2f : 600;
-  bool loud = g > floorLevel;
-  // Follows the background down quickly and up slowly, also while "loud", so it can never get stuck below a
-  // noisy room and take the room for speech forever (which kept every recording going for the full 10 s)
-  vadNoise = g < vadNoise ? (vadNoise * 3 + g) / 4 : vadNoise + (g - vadNoise) / (loud ? 1500 : 64);
-  uint32_t now = millis();
-  if (loud) { vadLastLoud = now; if (++vadLoudBlocks >= 2) vadHeard = true; }
-  uint32_t el = now - recordStart;
-  if (el > 10000) return true;                 // 10 s at most
-  if (!vadHeard) return el > 5000;             // nothing said within 5 s
-  return now - vadLastLoud > 1000;             // 1 s quiet after speaking
-}
 
 // Voice task, on "Hi ESP": start recording from the very next sound.
 bool wakeRecordingBegin() {
   if (!micOk || !micBuf || recording) return false;
-  vadNoise = voiceBg < 100 ? 100 : voiceBg; vadPeak = 0; vadLoudBlocks = 0; vadHeard = false;
   micLen = 0;
   recordStart = millis();
-  vadLastLoud = recordStart;
+  vad.begin(voiceBg, recordStart);
   recordMaxMs = 10500;
   recordPurpose = 2;
   recAuto = true; recFeedDone = false; recFromFeed = true;
@@ -83,7 +57,7 @@ void voiceFeedRecord(const int16_t *s, int n, float gain) {
     int32_t v = (int32_t)(s[i] * gain);
     micBuf[micLen++] = muLawEncode((int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v)));
   }
-  if (vadStep(s, n, gain) || micLen >= MIC_MAX) recFeedDone = true;
+  if (vad.step(soundLevel(s, n) * gain, millis()) || micLen >= MIC_MAX) recFeedDone = true;
 }
 
 void startRecording(uint16_t maxMs, uint8_t purpose) {
@@ -106,16 +80,16 @@ void stopRecording() {
   led(false);
   micRelease(MIC_TALK);                        // the microphone is off unless someone needs it ("Hi ESP"
                                                // recordings never took it: a no-op for them)
-  if (recAuto && !vadHeard) {
+  if (recAuto && !vad.heard) {
     char m[96];
-    if (vadPeak < 600) {                       // silence after "Hi ESP": send next to nothing
+    if (vad.peak < 600) {                       // silence after "Hi ESP": send next to nothing
       if (micLen > 100) micLen = 100;          // (the app calls it too short, without asking Gemini)
-      snprintf(m, sizeof m, "Hi ESP: nothing heard after it (loudest %d)", (int)vadPeak);
-    } else snprintf(m, sizeof m, "Hi ESP: speech end not clear (loudest %d); sending 5 s", (int)vadPeak);
+      snprintf(m, sizeof m, "Hi ESP: nothing heard after it (loudest %d)", (int)vad.peak);
+    } else snprintf(m, sizeof m, "Hi ESP: speech end not clear (background %d, loudest %d); sending %.0f s", (int)vad.noise, (int)vad.peak, micLen / 16000.0f);
     sendLog(m);
   } else if (recAuto) {                        // levels, to tune the end-of-speech check if needed
     char m[96];
-    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d)", micLen / 16000.0f, (int)vadNoise, (int)vadPeak);
+    snprintf(m, sizeof m, "Hi ESP: recorded %.1f s (background %d, loudest %d)", micLen / 16000.0f, (int)vad.noise, (int)vad.peak);
     sendLog(m);
   }
   recAuto = false; recFromFeed = false; recFeedDone = false;

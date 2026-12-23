@@ -119,6 +119,9 @@ object Alerts {
 
     fun clear(ctx: Context, note: Int) = ctx.getSystemService(NotificationManager::class.java).cancel(note)
 
+    /** Notifications are on, but the running timer's own kind is switched off in Android's settings: nothing would show. */
+    fun countdownOff(ctx: Context) = manager(ctx).getNotificationChannel(QUIET)?.importance == NotificationManager.IMPORTANCE_NONE
+
     fun notificationsOff(ctx: Context) = !ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 }
 
@@ -136,7 +139,7 @@ class AlertReceiver : BroadcastReceiver() {
         val app = ctx.applicationContext
         AppLog.init(app)
         when (intent.action) {
-            DUE -> AlertService.ring(app)
+            DUE -> { AppState.log("Alarm: Android says a timer or reminder is due"); AlertService.ring(app) }
             DONE -> AlertService.finish(app, snooze = false)
             SNOOZE -> AlertService.finish(app, snooze = true)
             CANCEL -> safely { Reminders.remove(app, setOf(intent.getLongExtra("id", 0))); AppState.log("Timer cancelled from its notification") }

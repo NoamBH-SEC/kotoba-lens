@@ -65,6 +65,7 @@
 #include "config_parse.h"
 #include "rec_lifecycle.h"
 #include "mic_owners.h"
+#include "speech_end.h"
 #include "ota_guard.h"
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"

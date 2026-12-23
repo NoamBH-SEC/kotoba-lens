@@ -75,6 +75,12 @@ object Reminders {
         }
         val back = ReminderList.read(file(ctx).readText()).filter { it.id in ids }
         check(back.size == made.size) { "it couldn't be saved" }
+        // For the log: what was really set, and whether it can be seen while it runs
+        for (r in back) AppState.log("Alarm set for ${at(r.due)}" + (if (exact) "" else " (Android may be a few minutes late)") + when {
+            Alerts.notificationsOff(ctx) -> "; notifications are off for this app"
+            r.timer && Alerts.countdownOff(ctx) -> "; the \"Running timers\" notification is off in Android's settings"
+            else -> ""
+        })
         return Added(back.sortedBy { it.due }, exact)
     }
 
@@ -114,6 +120,8 @@ object Reminders {
         schedule(ctx)
     }
 
+    private fun at(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))
+
     fun nowLocal(): LocalDateTime = LocalDateTime.now()
 
     private fun alarmIntent(ctx: Context) = PendingIntent.getBroadcast(ctx, 0,
@@ -131,6 +139,7 @@ object Reminders {
         val next = ReminderList.next(list.value)
         // (the countdown is only for show: if Android refuses it, the alarm is still set)
         runCatching { Alerts.countdown(app, list.value.filter { it.active && it.timer }.minByOrNull { it.due }) }
+            .onFailure { AppState.log("Timer: its notification couldn't be shown ($it)") }
         if (next == null) { am.cancel(pi); return@synchronized true }
         val at = maxOf(next.due, System.currentTimeMillis() + 100)
         if (exactAllowed(app)) try {

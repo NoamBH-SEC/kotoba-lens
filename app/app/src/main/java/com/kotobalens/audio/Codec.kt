@@ -56,6 +56,48 @@ object Codec {
         return Pcm(rate, out)
     }
 
+    /**
+     * The same speech faster (above 1) or slower (below 1), at the same pitch: short overlapping pieces are laid
+     * closer together or further apart, each moved slightly to where its wave lines up with the one before.
+     */
+    fun stretch(p: Pcm, speed: Float): Pcm {
+        val x = p.samples
+        val win = p.rate * 30 / 1000 / 2 * 2            // 30 ms pieces, half overlapping
+        val half = win / 2
+        val seek = p.rate * 8 / 1000                    // up to 8 ms either way: a full wave of a low voice
+        if (kotlin.math.abs(speed - 1f) < 0.02f || speed <= 0f || x.size < win * 3) return p
+        val total = (x.size / speed).toInt()
+        val out = FloatArray(total + win)
+        val w = FloatArray(win) { 0.5f - 0.5f * kotlin.math.cos(2 * Math.PI.toFloat() * it / win) }
+        for (i in 0 until half) out[i] = x[i] * (1 - w[i])     // (the first half piece has nothing before it)
+        var from = 0
+        var o = 0
+        while (o < total) {
+            val aim = (o * speed).toInt()
+            if (o > 0) {
+                // What would have come next, had the piece before gone on: find the most similar place near the aim
+                val next = from + half
+                var best = aim; var bestScore = Float.NEGATIVE_INFINITY
+                for (c in maxOf(0, aim - seek)..minOf(x.size - half - 1, aim + seek)) {
+                    var dot = 0f; var e = 1f
+                    var i = 0
+                    while (i < half) {
+                        val a = if (next + i < x.size) x[next + i].toFloat() else 0f
+                        val b = x[c + i].toFloat()
+                        dot += a * b; e += b * b
+                        i += 3
+                    }
+                    val score = dot / kotlin.math.sqrt(e)
+                    if (score > bestScore) { bestScore = score; best = c }
+                }
+                from = best
+            }
+            for (i in 0 until win) if (from + i < x.size) out[o + i] += x[from + i] * w[i]
+            o += half
+        }
+        return Pcm(p.rate, ShortArray(total) { out[it].toInt().coerceIn(-32768, 32767).toShort() })
+    }
+
     fun silence(rate: Int, ms: Int): Pcm = Pcm(rate, ShortArray(rate * ms / 1000))
 
     fun concat(parts: List<Pcm>): Pcm {
