@@ -107,7 +107,8 @@ class Pipeline(
             if (reason == Protocol.REASON_BUTTON) beep(Protocol.BEEP_PAUSED)   // so a press isn't met with silence
             return
         }
-        if (!AppState.capturing.value && (reason == Protocol.REASON_AUTO || reason == Protocol.REASON_QUEUED)) {
+        val card = reason == Protocol.REASON_QUEUED && !AppState.keepCardPhotos
+        if (!AppState.capturing.value && (reason == Protocol.REASON_AUTO || card)) {
             AppState.log("Photo not used: not capturing"); return
         }
         // With Blur faces on, a photo that couldn't be checked is dropped: it is never sent, shown or saved
@@ -124,7 +125,7 @@ class Pipeline(
         val jpeg = forAi(full)
         // Photos kept on the card while away follow the same rule: nothing while paused or not capturing
         if (reason == Protocol.REASON_QUEUED) {
-            if (AppState.paused.value || !AppState.capturing.value) { AppState.log("A photo from the card was dropped (paused)"); return }
+            if (AppState.paused.value || (!AppState.capturing.value && !AppState.keepCardPhotos)) { AppState.log("A photo from the card was dropped (paused)"); return }
             onAwayPhoto(full, jpeg, takenAt); return
         }
         if (AppState.paused.value) return            // (paused while its faces were being blurred)

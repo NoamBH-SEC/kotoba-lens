@@ -67,6 +67,7 @@ class NarratorService : Service(), BleClient.Listener {
         }
 
         private const val NOTIFICATION_ID = 1
+        private const val RECONNECT_GRACE_MS = 60_000L
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -100,7 +101,8 @@ class NarratorService : Service(), BleClient.Listener {
         AppLog.init(this)
         AppState.log("Service started (connecting to the clip)")
         settings = Settings.get(this)
-        AppState.capturing.value = settings.capturing
+        AppState.capturing.value = false     // connecting never starts capturing by itself
+        AppState.keepCardPhotos = false
         store = Store(this)
         gemini = Gemini(this)
         offline = OfflineAi()
@@ -119,6 +121,15 @@ class NarratorService : Service(), BleClient.Listener {
         wifi = WifiPhotos(this, scope) { ble }
         wifi.start()
         scope.launch { AppState.conn.collectLatest { if (it != Conn.READY) wifi.onDisconnected() } }
+        // When the clip was lost: a reconnect after more than a moment starts not capturing (see onReady)
+        scope.launch {
+            var was = false
+            AppState.conn.collect {
+                val ready = it == Conn.READY
+                if (was && !ready) lostAt = android.os.SystemClock.elapsedRealtime()
+                was = ready
+            }
+        }
         privacy = com.kotobalens.privacy.PrivacyGuard(this, scope) { applyPaused(it) }
         scope.launch {
             settings.changes.collectLatest {
@@ -181,7 +192,15 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
 
+    private var started = false
+    private var lostAt = 0L
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android restarting the service by itself (no intent) carries on as before; anything you start doesn't
+        if (!started) {
+            started = true
+            if (intent == null) AppState.capturing.value = settings.capturing else settings.capturing = false
+        }
         if (intent?.hasExtra(EXTRA_CAPTURE) == true) setCapturing(intent.getBooleanExtra(EXTRA_CAPTURE, false))
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
@@ -245,11 +264,13 @@ class NarratorService : Service(), BleClient.Listener {
             .setCategory(Notification.CATEGORY_SERVICE)
             .apply {
                 // The same choices as the Home screen: while capturing, Pause/Resume and Stop capturing;
-                // otherwise Start capturing. Disconnect always (Android shows up to three).
-                val capturing = AppState.capturing.value
-                if (capturing) addAction(Notification.Action.Builder(null,
-                    if (AppState.paused.value) "Resume" else "Pause", pause).build())
-                addAction(Notification.Action.Builder(null, if (capturing) "Stop capturing" else "Start capturing", capture).build())
+                // otherwise Start capturing. Only with the clip connected. Disconnect always.
+                if (AppState.conn.value == Conn.READY) {
+                    val capturing = AppState.capturing.value
+                    if (capturing) addAction(Notification.Action.Builder(null,
+                        if (AppState.paused.value) "Resume" else "Pause", pause).build())
+                    addAction(Notification.Action.Builder(null, if (capturing) "Stop capturing" else "Start capturing", capture).build())
+                }
                 addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
             }
             .build()
@@ -314,6 +335,7 @@ class NarratorService : Service(), BleClient.Listener {
 
     /** Capturing on or off. Off keeps the clip connected (updates, video, settings) but takes no automatic photos. */
     fun setCapturing(c: Boolean) {
+        AppState.keepCardPhotos = false
         settings.capturing = c
         AppState.capturing.value = c
         if (c && AppState.paused.value) { privacy.userChanged(); AppState.paused.value = false }
@@ -341,7 +363,7 @@ class NarratorService : Service(), BleClient.Listener {
     @Synchronized
     private fun post(text: String) {
         // The buttons too: "Pause" has to become "Resume" even when the text stays the same (not connected)
-        val buttons = "${AppState.capturing.value} ${AppState.paused.value}"
+        val buttons = "${AppState.conn.value == Conn.READY} ${AppState.capturing.value} ${AppState.paused.value}"
         if (stopping || (text == lastText && buttons == lastButtons)) return
         lastText = text
         lastButtons = buttons
@@ -462,6 +484,13 @@ class NarratorService : Service(), BleClient.Listener {
     // ------------------------------------------------------------ from the clip
     override fun onReady() {
         lastConfig = null
+        // A short Bluetooth drop carries on; after the clip was off or away, you choose when to start again
+        if (lostAt > 0 && android.os.SystemClock.elapsedRealtime() - lostAt > RECONNECT_GRACE_MS && AppState.capturing.value) {
+            setCapturing(false)
+            AppState.keepCardPhotos = true      // photos the clip saved while away were taken while capturing
+            AppState.log("Clip back after a while: not capturing until you start it")
+        }
+        lostAt = 0
         scope.launch {
             sendConfig()
             ble?.command(Protocol.CMD_PAUSE, if (AppState.paused.value || !AppState.capturing.value) 1 else 0)
