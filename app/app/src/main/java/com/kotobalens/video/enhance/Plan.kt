@@ -53,7 +53,7 @@ class Plan(private val times: DoubleArray, private val motions: List<Motion>, st
     class Finish(val steady: FloatArray, val wobble: FloatArray, val gain: Float, val white: FloatArray, val look: FloatArray, val grain: Float)
 
     /** Grain in the full-size picture, from what the small copy shows ([shrunk]: how many times smaller that was). */
-    fun noise(at: Double, shrunk: Float) = (grain[at.toInt().coerceIn(0, n - 1)] * (1 + 0.5f * (shrunk - 1))).coerceIn(0f, 0.12f)
+    fun noise(at: Double, shrunk: Float) = (grain[at.toInt().coerceIn(0, n - 1)] * (1 + 0.35f * (shrunk - 1))).coerceIn(0f, 0.12f)
 
     /** From the picture at [to] back to the earlier one at [from]. */
     fun step(from: Double, to: Double, shrunk: Float): Step {

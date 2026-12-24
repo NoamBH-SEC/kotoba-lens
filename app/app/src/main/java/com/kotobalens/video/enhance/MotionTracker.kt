@@ -76,10 +76,11 @@ class MotionTracker(private val w: Int, private val h: Int) {
         val inside = tracks.filter { off(fit, it) < NEAR }
         if (inside.size < 10 || inside.size < tracks.size * 0.3f) return Motion.NONE
         val light = inside.map { it.ratio }.sorted().let { ln(it[it.size / 2].coerceIn(0.5f, 2f)) }
-        // The calmest patches show the grain; busy ones also show tiny misalignments
+        // The calmest patches show the grain; busy ones also show tiny misalignments. (Reading between pixels hides some
+        // of it: measured, about a third.)
         val calm = inside.map { it.err }.sorted().let { it[it.size / 4] }
         val turn = kotlin.math.atan2(fit[1], fit[0]); val zoom = ln(hypot(fit[0], fit[1]))
-        return Motion(fit[2] / h, fit[3] / h, turn, zoom, true, light, calm / 1.4142f / 255f, mesh(fit, tracks))
+        return Motion(fit[2] / h, fit[3] / h, turn, zoom, true, light, calm / 1.4142f * 1.35f / 255f, mesh(fit, tracks))
     }
 
     /** The whole picture's shift, by trying every one on the smallest copies: finds fast turns the patches would miss. */

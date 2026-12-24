@@ -102,11 +102,11 @@ void main() {
     float d = max(dot(diff, Y), 0.5 * max(diff.r, diff.b));
     float detail = dot(dev, Y);
     // Differences up to the grain are expected, and a little more where there are edges
-    float expected = noise * 0.55 + max(detail - noise, 0.0) * 0.10 + 0.004;
+    float expected = noise * 0.65 + max(detail - noise, 0.0) * 0.10 + 0.004;
     float r = max(d - expected, 0.0) / (expected * 1.2);
     float fit = inside * exp(-r * r);
     // Never outside what is around this spot now: stops trails
-    vec3 room = dev * 1.25 + noise * 0.5 + 0.004;
+    vec3 room = dev * 1.25 + noise * 0.8 + 0.004;
     old = clamp(old, m - room, m + room);
 
     float n = min(count * fit + 1.0, most);
