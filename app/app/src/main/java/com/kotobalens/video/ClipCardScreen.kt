@@ -110,10 +110,10 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
     fun leave() { if (chosen != null) chosen = null else if (trail.size > 1) { trail = trail.dropLast(1); listing = null } else onBack() }
     BackHandler { leave() }
 
-    LaunchedEffect(wifi, ip, folder, tick, sending, if (s.videoDeleteAfter) finished else 0) {
+    LaunchedEffect(wifi, ip, folder, tick, sending, if (s.videoDeleteAfter) finished else 0) { withContext(Dispatchers.Main.immediate) {      // (so everything the screen shows changes on its own thread)
         problem = ""
-        if (!ClipVideos.ready()) { listing = null; return@LaunchedEffect }
-        if (sending) return@LaunchedEffect             // the clip answers when the file is through; this runs again then
+        if (!ClipVideos.ready()) { listing = null; return@withContext }
+        if (sending) return@withContext             // the clip answers when the file is through; this runs again then
         val got = withContext(Dispatchers.IO) { runCatching { ClipFiles.list(ctx, folder) } }
         got.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
@@ -122,19 +122,18 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
             AppState.log("Clip card: listing $folder failed: $it")
             listing = null
         }
-        val l = got.getOrNull() ?: return@LaunchedEffect
+        val l = got.getOrNull() ?: return@withContext
         listing = l
-        if (l.state == ClipFiles.State.BUSY) { delay(5000); tick++; return@LaunchedEffect }
+        if (l.state == ClipFiles.State.BUSY) { delay(5000); tick++; return@withContext }
         // First pictures of the videos, one after another. Not while it records (that needs the card) or sends a file.
-        if (l.old || l.recording) return@LaunchedEffect
+        if (l.old || l.recording) return@withContext
         for (e in l.entries) {
             val v = e.video ?: continue
             if (v.busy || v.bytes == 0L) continue
-            withContext(Dispatchers.IO) {
-                if (ClipFiles.cachedThumb(ctx, e) == null && runCatching { ClipFiles.fetchThumb(ctx, e) }.getOrNull() != null) thumbs++
-            }
+            val new = withContext(Dispatchers.IO) { ClipFiles.cachedThumb(ctx, e) == null && runCatching { ClipFiles.fetchThumb(ctx, e) }.getOrNull() != null }
+            if (new) thumbs++
         }
-    }
+    } }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
