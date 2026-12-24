@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.154
+
+**Update the clip.** Fixes a fault that came with 2.0.152.
+
+- **Recording a video starts again.** On 2.0.152 and 2.0.153 it could fail with "couldn't start the card writer (memory)": the new file server kept 16 KB of the clip's small fast memory all the time. It now holds it only while a file is being sent, and gives most of it back when a recording starts.
+- Recording itself needs about 8 KB less of that memory, which also leaves more for Bluetooth and Wi-Fi during a video.
+- When a video can't start, the app no longer guesses that the card is missing.
+
 ## 2.0.153
 
 **Update both the app and the clip.** These are new camera settings and can be tried one by one: nothing about the recording on the card changes that can't be set back.
