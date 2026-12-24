@@ -47,7 +47,7 @@ class FastFilesTest {
     @After fun stop() {
         srv.close(); FastFiles.port = 83
         AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
-        VideoJobs.cancelAll(); VideoJobs.rows.value.forEach { VideoJobs.cancel(it.id) }
+        VideoJobs.cancelAll(); VideoJobs.rows.value.forEach { VideoJobs.cancel(it.id) }; VideoJobs.rows.value = emptyList(); VideoJobs.lastMessage.value = ""
     }
 
     private fun answer(so: java.net.Socket) {

@@ -143,7 +143,7 @@ class ScreensTest {
         try {
             card("card_queue", """{"card":true,"rec":false,"free":20480,"files":[${(0..3).joinToString { """{"n":"V_17665${it}0000.avi","b":84000000,"s":42.0,"f":34.8,"w":960,"h":540}""" }}]}""")
             says("Downloading: 1 of 2"); says("22 s left"); says("Downloading 45%"); says("In the queue"); says("Try again"); says("Stop all")
-        } finally { jobs.cancelAll(); jobs.rows.value.toList().forEach { r -> jobs.cancel(r.id) }; jobs.rows.value = emptyList() }
+        } finally { jobs.cancelAll(); jobs.rows.value.toList().forEach { r -> jobs.cancel(r.id) }; jobs.rows.value = emptyList(); jobs.lastMessage.value = "" }
     }
     @Test fun cardMissing() { card("card_missing", """{"card":false,"files":[]}"""); says("No memory card in the clip") }
     @Test fun cardFolderGone() { card("card_gone", """{"card":true,"gone":true,"files":[]}"""); says("This folder isn't there") }
