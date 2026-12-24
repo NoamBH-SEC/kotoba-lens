@@ -2,6 +2,26 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.153
+
+**Update both the app and the clip.** These are new camera settings and can be tried one by one: nothing about the recording on the card changes that can't be set back.
+
+**On the phone,** when it makes a 720p video (Clip → Video → Better video, all on to begin with):
+
+- **Steady picture:** takes the shake out of walking, and straightens the wobble that a fast turn gives. It cuts off a little of the edges; Strong cuts off more. Real turns of the head are followed.
+- **Less grain:** each picture is blended with what the ones before it showed of the same things. Things that move aren't smeared.
+- **Better colours:** contrast, brightness and white balance, changing slowly. Brightness that jumps from picture to picture is evened out.
+- **Clearer speech:** less rumble and background noise, and quiet voices are brought up.
+- Finer sharpening, and a higher bitrate, so the files are up to about a third bigger. If a phone can't do any of this, the video is made the old way.
+
+**On the clip** (OV3660 camera):
+
+- **No more dark bands under lamps.** The camera now exposes for whole flashes of the lamps. 50 or 60 Hz is set by the country you're in, or choose it under Lamp flicker.
+- **Light:** Normal, Indoor (brighter and less grainy, 25 to 30 pictures a second) or Fast movement (less blur, darker indoors).
+- **Two faster 1280×720 sizes:** 25 pictures a second with a slightly closer view, and 30 for a wide lens. The full-view 1280×720 went from about 17 to 20.
+- The camera does less noise removal and sharpening of its own while "Less grain" is on, so more fine texture reaches the phone.
+- Normal and Best quality are a little better than before. If the card falls behind, the clip lowers the quality for a moment instead of skipping pictures.
+
 ## 2.0.152
 
 **Update both the app and the clip.** With an older clip, downloads and watching work the old, slow way.

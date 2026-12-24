@@ -44,10 +44,10 @@
 // or restart rolls it back to the previous one.
 #define CONFIRM_AFTER_MS          (3UL * 60 * 1000)
 // ---- Limits (named so a change in one place can't quietly break another) ----
-// The settings text the app sends (CMD_SET_CONFIG), including its end byte. The app's is about 330 bytes; a
+// The settings text the app sends (CMD_SET_CONFIG), including its end byte. The app's is about 400 bytes; a
 // longer one is rejected as a whole (nothing applied, the app's log says why), so raise this before adding
 // many more settings.
-#define CONFIG_JSON_MAX           400
+#define CONFIG_JSON_MAX           640
 // Room for the status text the clip sends. The text itself must fit one Bluetooth packet (MTU 517 - 3 =
 // 514 bytes; it's about 450 today): the clip logs a warning if it doesn't.
 #define STATUS_JSON_MAX           700

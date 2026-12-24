@@ -180,14 +180,25 @@ class Settings private constructor(ctx: Context) {
     fun forgetClipNet(ssid: String) { clipNetworks = clipNetworks.filter { it.ssid != ssid } }
 
     // ---- Video ----
-    /** JPEG quality on the clip: 9 best, 12 normal, 16 smaller files. */
-    var videoQuality: Int get() = i("videoQuality", 12); set(v) = edit { putInt("videoQuality", v.coerceIn(6, 30)) }
+    /** JPEG quality on the clip: 8 best, 10 normal, 16 smaller files. (12 and 9 were normal and best before 2.0.153.) */
+    var videoQuality: Int get() = i("videoQuality", 10).let { when (it) { 12 -> 10; 9 -> 8; else -> it } }; set(v) = edit { putInt("videoQuality", v.coerceIn(6, 30)) }
     /** Keep the frame rate in dim light (darker, grainier picture instead of a slower one). */
     var videoDim: Boolean get() = b("videoDim", true); set(v) = edit { putBoolean("videoDim", v) }
     /** A new file on the clip every this many minutes. */
     var videoSegMin: Int get() = i("videoSegMin", 10); set(v) = edit { putInt("videoSegMin", v.coerceIn(1, 20)) }
-    /** Video picture size: 0 fast 960x540, 1 1280x720, 2 1920x1080, 3 1024x768 (4:3), 4 640x360, 5 480x270, 6 640x480 (4:3). */
-    var videoRes: Int get() = i("videoRes", 0); set(v) = edit { putInt("videoRes", v.coerceIn(0, 6)) }
+    /** Video picture size: 0 fast 960x540, 1 1280x720, 2 1920x1080, 3 1024x768 (4:3), 4 640x360, 5 480x270, 6 640x480 (4:3),
+     *  7 1280x720 from the middle of the picture, 8 the same for a wide lens. */
+    var videoRes: Int get() = i("videoRes", 0); set(v) = edit { putInt("videoRes", v.coerceIn(0, 8)) }
+    /** Light: 0 normal, 1 indoor (brighter, about 25 fps), 2 fast movement (less blur, darker). */
+    var videoLight: Int get() = i("videoLight", 0); set(v) = edit { putInt("videoLight", v.coerceIn(0, 2)) }
+    /** How fast lamps flicker: 0 from the country you're in, or 50 or 60 Hz. */
+    var videoMains: Int get() = i("videoMains", 0); set(v) = edit { putInt("videoMains", v) }
+    // What the phone does to a recording when it makes the finished video
+    /** Steadying: 0 off, 1 normal, 2 strong (a tighter picture). */
+    var videoSteady: Int get() = i("videoSteady", 1); set(v) = edit { putInt("videoSteady", v.coerceIn(0, 2)) }
+    var videoDenoise: Boolean get() = b("videoDenoise", true); set(v) = edit { putBoolean("videoDenoise", v) }
+    var videoColours: Boolean get() = b("videoColours", true); set(v) = edit { putBoolean("videoColours", v) }
+    var videoSpeech: Boolean get() = b("videoSpeech", true); set(v) = edit { putBoolean("videoSpeech", v) }
     /** Flip photos and video top to bottom / left to right on the clip (both = a half turn). 2.0.50 had one switch for both. */
     var flipVertical: Boolean get() = b("flipVertical", b("cameraFlip", false)); set(v) = edit { putBoolean("flipVertical", v) }
     var flipHorizontal: Boolean get() = b("flipHorizontal", b("cameraFlip", false)); set(v) = edit { putBoolean("flipHorizontal", v) }
@@ -278,9 +289,10 @@ class Settings private constructor(ctx: Context) {
     /**
      * The settings the clip needs, as the JSON it reads. Each value is kept inside the range the clip accepts
      * ([ClipLimits], the same as CFG_RULES in firmware/KotobaLens/config_parse.h): the clip rejects the whole
-     * text if any value is out of range.
+     * text if any value is out of range. [firmware]: the clip's version, or empty if it hasn't said yet; values that
+     * only newer clips know are left out for older ones. [mainsHz]: 50 or 60 (MainsPower).
      */
-    fun clipConfigJson(): String = JSONObject().apply {
+    fun clipConfigJson(firmware: String = "", mainsHz: Int = 50): String = JSONObject().apply {
         put("checkSec", checkSec.coerceIn(ClipLimits.checkSec)); put("minGapSec", minGapSec.coerceIn(ClipLimits.minGapSec))
         put("maxQuietSec", maxQuietSec.coerceIn(ClipLimits.maxQuietSec))
         put("threshold", threshold.coerceIn(ClipLimits.threshold)); put("auto", autoMode); put("camSleep", camSleep)
@@ -291,7 +303,11 @@ class Settings private constructor(ctx: Context) {
         put("vq", videoQuality.coerceIn(ClipLimits.vq)); put("vdim", videoDim); put("vseg", videoSegMin.coerceIn(ClipLimits.vseg))
         put("voice", voiceCommands)
         put("nvad", neuralEndpoint); put("ww", wakeWord)
-        put("vres", videoRes.coerceIn(ClipLimits.vres)); put("vflip", flipVertical); put("hmirror", flipHorizontal)
+        val newer = com.kotobalens.ota.Updater.newer(firmware, "2.0.152")
+        // (an older clip has only the slower 1280x720; before the clip has said its version, nothing is said about size)
+        if (videoRes <= 6 || newer) put("vres", videoRes.coerceIn(ClipLimits.vres)) else if (firmware.isNotEmpty()) put("vres", 1)
+        if (newer) { put("vhz", mainsHz.coerceIn(ClipLimits.vhz)); put("vexp", videoLight.coerceIn(ClipLimits.vexp)); put("vpic", videoDenoise) }
+        put("vflip", flipVertical); put("hmirror", flipHorizontal)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 
@@ -306,12 +322,14 @@ class Settings private constructor(ctx: Context) {
         val awayMin = 0..1440
         val vq = 6..30
         val vseg = 1..20
-        val vres = 0..6
+        val vres = 0..8
+        val vhz = 50..60
+        val vexp = 0..2
         val ww = 0..5
         /** By name, for the test that compares them with the firmware. */
         val all = mapOf("checkSec" to checkSec, "minGapSec" to minGapSec, "maxQuietSec" to maxQuietSec,
             "threshold" to threshold, "restMin" to restMin, "restCheckMin" to restCheckMin, "awayMin" to awayMin,
-            "vq" to vq, "vseg" to vseg, "vres" to vres, "ww" to ww)
+            "vq" to vq, "vseg" to vseg, "vres" to vres, "vhz" to vhz, "vexp" to vexp, "ww" to ww)
     }
 
     companion object {

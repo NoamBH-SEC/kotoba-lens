@@ -272,9 +272,25 @@ fun VideoScreen(onBack: () -> Unit) {
         }
 
         // ---- Settings
-        Group("Video settings", footer = "The phone turns recordings into 720p videos. Bigger sizes and Best quality need a fast card.") {
+        Group("Better video", footer = "Done by the phone when it makes a 720p video. The clip's original isn't changed, so you can try other choices on the same recording (keep the original file for that).") {
+            Choice("Steady picture", listOf("0" to "Off", "1" to "Normal", "2" to "Strong"), s.videoSteady.toString(),
+                sub = "Takes the shake out of walking. The edges are cut off a little; more with Strong.") { s.videoSteady = it.toInt() }
+            SwitchRow("Less grain", "Blends each picture with the ones before it", s.videoDenoise) { s.videoDenoise = it; service()?.pushClipConfig() }
+            SwitchRow("Better colours", "Contrast, brightness and a truer white", s.videoColours) { s.videoColours = it }
+            SwitchRow("Clearer speech", "Less background noise, and an even volume", s.videoSpeech) { s.videoSpeech = it }
+        }
+        Group("Video settings", footer = "Bigger sizes and Best quality need a fast card. If the card falls behind, the clip lowers the quality for a moment instead of skipping pictures.") {
             VideoSizeChoice(s)
-            Choice("Quality", listOf("16" to "Smaller files", "12" to "Normal", "9" to "Best"), s.videoQuality.toString()) { s.videoQuality = it.toInt(); service()?.pushClipConfig() }
+            val newClip = com.kotobalens.ota.Updater.newer(AppState.clipFirmware.collectAsState().value, "2.0.152")
+            if (newClip && (camera.isEmpty() || camera == "OV3660")) {
+                Choice("Light", listOf("0" to "Normal", "1" to "Indoor", "2" to "Fast movement"), s.videoLight.toString(),
+                    sub = when (s.videoLight) { 1 -> "Brighter and less grainy, about 25 to 30 pictures a second"; 2 -> "Less blur when you move, but darker indoors"; else -> "As many pictures a second as the size allows" }) {
+                    s.videoLight = it.toInt(); service()?.pushClipConfig() }
+                val here = remember(s.videoMains) { com.kotobalens.MainsPower.hz(ctx) }
+                Choice("Lamp flicker", listOf("0" to "Automatic", "50" to "50 Hz", "60" to "60 Hz"), s.videoMains.toString(),
+                    sub = "Now $here Hz. If you see dark bands under lamps, try the other one.") { s.videoMains = it.toInt(); service()?.pushClipConfig() }
+            }
+            Choice("Quality", listOf("16" to "Smaller files", "10" to "Normal", "8" to "Best"), s.videoQuality.toString()) { s.videoQuality = it.toInt(); service()?.pushClipConfig() }
             SwitchRow("Keep it smooth in dim light", "Darker and grainier, but not slower", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
             Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) { s.videoSegMin = it.toInt(); service()?.pushClipConfig() }
             SwitchRow("Delete from the clip after downloading", "", s.videoDeleteAfter) { s.videoDeleteAfter = it }
@@ -396,9 +412,12 @@ fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
     val fps = cam.isEmpty() || cam == "OV3660"
     fun l(size: String, rate: String, extra: String = "") = size + if (fps) ", ${rate.removePrefix("~")}" else extra
     if (dark) { Panel { VideoSizeChoice(s) }; return }        // (on its own surface over the black live view)
-    Choice("Picture size", listOf(
+    val fast = fps && com.kotobalens.ota.Updater.newer(AppState.clipFirmware.collectAsState().value, "2.0.152")
+    Choice("Picture size", listOfNotNull(
         "2" to l("1920×1080", "~17 fps", ", sharpest"),
-        "1" to l("1280×720", "~17 fps"),
+        "1" to l("1280×720", if (fast) "~20 fps" else "~17 fps"),
+        if (fast) "7" to "1280×720, a bit closer, 25 fps" else null,
+        if (fast) "8" to "1280×720, for a wide lens, 30 fps" else null,
         "3" to l("1024×768 (4:3)", "~28 fps"),
         "0" to l("960×540", "~35 fps", ", standard"),
         "6" to l("640×480 (4:3)", "~28 fps"),

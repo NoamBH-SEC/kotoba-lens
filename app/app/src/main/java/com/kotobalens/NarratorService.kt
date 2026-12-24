@@ -306,7 +306,7 @@ class NarratorService : Service(), BleClient.Listener {
     suspend fun sendConfig() {
         val b = ble ?: return
         if (!b.ready) return
-        val js = settings.clipConfigJson()
+        val js = settings.clipConfigJson(AppState.clipFirmware.value, MainsPower.hz(this))
         if (b.commandText(Protocol.CMD_SET_CONFIG, js)) {
             // The clip settings that changed since last time (or all of them, the first time after connecting)
             runCatching {
@@ -606,7 +606,8 @@ class NarratorService : Service(), BleClient.Listener {
     override fun onStatus(json: String) {
         runCatching {
             val o = JSONObject(json)
-            AppState.clipFirmware.value = o.optString("fw", AppState.clipFirmware.value)
+            val fw = o.optString("fw", AppState.clipFirmware.value)
+            if (fw != AppState.clipFirmware.value) { AppState.clipFirmware.value = fw; pushClipConfig() }     // (some settings only go to newer clips)
             if (o.optBoolean("divider")) {
                 AppState.battery.value = o.optInt("bat", -1)
                 AppState.batteryMv.value = o.optInt("mv", 0)
