@@ -411,16 +411,25 @@ static void recHeader(uint8_t *h, bool final, uint32_t entries, uint32_t moviByt
   aviBuildHeader(h, a);
 }
 
-static void vidWriterTask(void *) {
-  uint8_t *wbuf = (uint8_t *)heap_caps_malloc(WRITE_PIECE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (!wbuf) wbuf = (uint8_t *)ps_malloc(WRITE_PIECE);
+static TaskHandle_t recWriterH = nullptr;        // set only when its stack is in PSRAM (then recWriterFree deletes it)
+
+static void vidWriterTask(void *own) {
+  // Ordinary memory is several times faster here than PSRAM, but Bluetooth and Wi-Fi drop messages without some of it
+  uint32_t piece = WRITE_PIECE;
+  while (piece > 8192 && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < piece + 26000) piece /= 2;
+  uint8_t *wbuf = nullptr;
+  for (; !wbuf && piece >= 4096; piece /= 2) {
+    wbuf = (uint8_t *)heap_caps_malloc(piece, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (wbuf) break;
+  }
+  if (!wbuf) { piece = WRITE_PIECE; wbuf = (uint8_t *)ps_malloc(piece); }
   uint32_t lastHeader = millis(), safeEntries = 0, safeSlots = 0;
   while (wbuf) {
     uint32_t avail = rHead - rTail;
     // Closed (no producer adds any more) and asked to finish: write out what's left, then the index
     bool finishing = recWriterQuit && !vidRecOpen;
-    if (avail >= WRITE_PIECE || (finishing && avail > 0)) {
-      uint32_t n = avail < WRITE_PIECE ? avail : WRITE_PIECE;
+    if (avail >= piece || (finishing && avail > 0)) {
+      uint32_t n = avail < piece ? avail : piece;
       uint32_t off = rTail % RING_SIZE, first = n < RING_SIZE - off ? n : RING_SIZE - off;
       memcpy(wbuf, ring + off, first);
       if (n > first) memcpy(wbuf + first, ring, n - first);
@@ -458,8 +467,8 @@ static void vidWriterTask(void *) {
     memcpy(tag, "idx1", 4);
     aviPut32(tag + 4, idxCount * 16);
     bool ok = recFile.write(tag, 8) == 8;
-    for (uint32_t i = 0; ok && i < idxCount * 16; i += WRITE_PIECE) {
-      uint32_t n = idxCount * 16 - i < WRITE_PIECE ? idxCount * 16 - i : WRITE_PIECE;
+    for (uint32_t i = 0; ok && i < idxCount * 16; i += piece) {
+      uint32_t n = idxCount * 16 - i < piece ? idxCount * 16 - i : piece;
       memcpy(wbuf, recIdx + i, n);
       ok = recFile.write(wbuf, n) == n;
     }
@@ -471,6 +480,7 @@ static void vidWriterTask(void *) {
   recFile.close();
   if (wbuf) free(wbuf); else recWriteError = true;
   xEventGroupSetBits(vidEvents, RW_WRITER);        // last: the buffers may be freed from here on
+  if (own) vTaskSuspend(nullptr);                  // recWriterFree deletes it
   vTaskDelete(nullptr);
 }
 
@@ -537,9 +547,18 @@ static void recReleaseMicIfDone() {
   recLc.micReleased();
 }
 
+// The writer has said it's finished: its stack is given back (a task can't free the stack it stands on).
+static void recWriterFree() {
+  if (!recWriterH || (recLc.alive & RW_WRITER)) return;
+  for (int i = 0; i < 100 && eTaskGetState(recWriterH) != eSuspended; i++) delay(1);
+  vTaskDeleteWithCaps(recWriterH);
+  recWriterH = nullptr;
+}
+
 // Frees what no task can reach any more and returns to IDLE if everything has stopped.
 static bool recFinishCleanup(bool keepBuffers) {
   recReleaseMicIfDone();
+  recWriterFree();
   if (!keepBuffers && recLc.mayFreeBuffers()) {   // memory back (voice commands use it)
     free(ring); ring = nullptr; free(recIdx); recIdx = nullptr;
     recLc.buffersFreed();
@@ -617,6 +636,7 @@ void videoStartRecording(bool fromButton) {
   }
   if (!vidSyncObjects()) { sendLog("Not enough memory for video"); sendEvent(EV_VIDEO, 3); beepKind(3); return; }
   recLc.begin();                                 // ALLOCATING
+  fastFilesMakeRoom();
   recPath[0] = 0;
   if (!ring) RING_SIZE = voiceOn() ? 1280 * 1024 : 2560 * 1024;
   if (!ring) ring = (uint8_t *)ps_malloc(RING_SIZE);
@@ -654,7 +674,9 @@ void videoStartRecording(bool fromButton) {
   vidRecOpen = true;
   xSemaphoreGive(ringMux);
   recLc.openRing();
-  if (xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1) != pdPASS) {
+  // Its stack in PSRAM: a free piece of 8 KB of ordinary memory isn't always there
+  if (xTaskCreatePinnedToCoreWithCaps(vidWriterTask, "vidwrite", 8192, (void *)1, 2, &recWriterH, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) recWriterH = nullptr;
+  if (!recWriterH && xTaskCreatePinnedToCore(vidWriterTask, "vidwrite", 8192, nullptr, 2, nullptr, 1) != pdPASS) {
     recRollBack("Video: couldn't start the card writer (memory)", 3);
     return;
   }

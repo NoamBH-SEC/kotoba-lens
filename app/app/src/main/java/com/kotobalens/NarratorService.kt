@@ -595,7 +595,7 @@ class NarratorService : Service(), BleClient.Listener {
                 }
                 when (arg) {
                     2 -> AppState.log("Video stopped: the clip's microSD card is full")
-                    3 -> AppState.log("Video couldn't start (is there a microSD card in the clip?)")
+                    3 -> AppState.log("Video couldn't start; the clip's message above says why")
                     4 -> AppState.log("Video stopped: the microSD card had an error")
                 }
                 scope.launch { ble?.command(Protocol.CMD_GET_STATUS) }

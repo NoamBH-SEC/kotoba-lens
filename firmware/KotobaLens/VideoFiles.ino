@@ -40,7 +40,7 @@ static FastMark *fastMarks = nullptr;        // where the last pieces that were 
 static int fastMarkNext = 0;
 static FastConn *fast = nullptr;             // FAST_CONNS of them, in PSRAM
 static uint8_t *fastDma = nullptr;           // the card reads straight into this (it can't into PSRAM without crawling)
-static size_t fastDmaLen = 0;
+static volatile size_t fastDmaLen = 0;       // 0: not held
 static TaskHandle_t fastTask = nullptr;
 static volatile bool fastQuit = false, fastDone = true, fastLetGo = false;
 static volatile uint32_t fastBusyAt = 0;
@@ -48,6 +48,29 @@ static SemaphoreHandle_t fastMux = nullptr;  // held while a file is opened, or 
 
 // Files on the card open right now. The card is only let go of when there are none (fastFilesRelease).
 static std::atomic<int> fastOpen{0};
+
+// The ordinary memory the server needs is only held while files are being sent, and little of it during a recording:
+// there is not much of it, and the camera, the recording, Bluetooth and Wi-Fi all need some. (Server's task only.)
+static void fastDmaFree() {
+  if (fastDma) heap_caps_free(fastDma);
+  fastDma = nullptr; fastDmaLen = 0;
+}
+static bool fastDmaGet() {
+  bool small = recFileBusy();
+  if (fastDma && !(small && fastDmaLen > 4096)) return true;
+  fastDmaFree();
+  size_t free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  size_t len = small || free < 36000 ? 4096 : free < 52000 ? 8192 : FAST_READ;
+  for (; !fastDma && len >= 2048; len /= 2) {
+    fastDma = (uint8_t *)heap_caps_aligned_alloc(64, len, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (fastDma) { fastDmaLen = len; break; }
+  }
+  return fastDma != nullptr;
+}
+// Main loop, when a recording is starting (recFileBusy() is true by now): waits until the big piece is given back.
+void fastFilesMakeRoom() {
+  for (int i = 0; fastTask && !fastDone && i < 200 && fastDmaLen > 4096; i++) delay(5);
+}
 
 bool fastFilesBusy() { return fastBusyAt && millis() - fastBusyAt < 3000; }
 
@@ -237,6 +260,12 @@ static void fastLoop(void *) {
   if (ls < 0 || bind(ls, (sockaddr *)&a, sizeof a) || listen(ls, FAST_CONNS)) { sendLog("The fast file server didn't start; downloads use the slow one"); fastQuit = true; }
   while (!fastQuit) {
     if (fastLetGo) for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
+    bool sending = false;
+    for (int i = 0; i < FAST_CONNS; i++) if (fast[i].fd >= 0) sending = true;
+    if (!sending) fastDmaFree();
+    else if (!fastDmaGet()) {                                 // no memory for it at the moment: the phone tries again
+      for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
+    }
     fd_set rd, wr;
     FD_ZERO(&rd); FD_ZERO(&wr);
     int top = ls, spare = -1;
@@ -255,6 +284,7 @@ static void fastLoop(void *) {
       if (fd >= 0) {
         FastConn &c = fast[spare];
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        if (!fastDmaGet()) { close(fd); continue; }
         c.fd = fd; c.askLen = 0; c.asked = false; c.have = c.sent = 0; c.lastAt = millis();
       }
     }
@@ -275,6 +305,7 @@ static void fastLoop(void *) {
   }
   for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
   if (ls >= 0) close(ls);
+  fastDmaFree();
   fastDone = true;
   vTaskSuspend(nullptr);                                      // fastFilesStop deletes it (its stack is in PSRAM)
 }
@@ -287,7 +318,6 @@ void fastFilesStop() {
   delay(5);
   vTaskDeleteWithCaps(fastTask);
   fastTask = nullptr;
-  heap_caps_free(fastDma); fastDma = nullptr;
   fastBusyAt = 0;
 }
 
@@ -305,13 +335,9 @@ void fastFilesStart() {
   if (!fastMarks) fastMarks = (FastMark *)heap_caps_calloc(FAST_MARKS, sizeof(FastMark), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   bool ok = fastMux && fast && fastMarks;
   for (int i = 0; ok && i < FAST_CONNS; i++) ok = fast[i].buf != nullptr;
-  // Ordinary memory: only as much as leaves enough for Bluetooth, Wi-Fi, voice and the camera
-  fastDmaLen = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > 60000 ? FAST_READ : 4096;
-  if (ok) fastDma = (uint8_t *)heap_caps_aligned_alloc(64, fastDmaLen, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (!ok || !fastDma) { sendLog("The fast file server didn't start (memory); downloads use the slow one"); return; }
+  if (!ok) { sendLog("The fast file server didn't start (memory); downloads use the slow one"); return; }
   fastQuit = false; fastDone = false; fastLetGo = false;
   if (xTaskCreatePinnedToCoreWithCaps(fastLoop, "files", 8192, nullptr, 2, &fastTask, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     fastTask = nullptr; fastDone = true;
-    heap_caps_free(fastDma); fastDma = nullptr;
   }
 }
