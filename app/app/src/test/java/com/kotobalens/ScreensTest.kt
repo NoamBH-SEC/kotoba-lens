@@ -131,7 +131,7 @@ class ScreensTest {
         while (true) {
             if (rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()) return
             if (System.currentTimeMillis() > end) break
-            rule.mainClock.advanceTimeBy(100); Thread.sleep(50)
+            rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(50)
         }
         val all = rule.onAllNodes(androidx.compose.ui.test.hasText("", substring = true)).fetchSemanticsNodes()
             .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
