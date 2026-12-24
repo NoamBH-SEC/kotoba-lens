@@ -33,8 +33,14 @@ static uint16_t vidSegMin = 10;        // start a new file every this many minut
 // Picture size: 0 fast 960x540 (~35 fps, binned), 1 1280x720 (~17 fps), 2 1920x1080 (~17 fps),
 // 3 1024x768 4:3 (~28 fps, taller view), 4 640x360 and 5 480x270 (binned like 0: same view and
 // frame rate, much smaller files), 6 640x480 4:3. Frame rates for the OV3660.
+// 7 and 8 are 1280x720 read from the middle of the sensor, which is faster: 7 from 5/6 of the width (~25 fps),
+// 8 from 2/3 (~30 fps, pixel for pixel: for a wide-angle lens). OV3660 only; others use 1.
 static uint8_t vidRes = 0;
-#define VID_RES_MAX 6
+#define VID_RES_MAX 8
+static uint8_t vidMains = 50;          // 50 or 60: how fast lamps flicker where you are
+static uint8_t vidLight = LIGHT_NORMAL;
+static bool vidGentle = false;         // little noise removal and sharpening in the camera: the phone does it better
+static uint8_t vidQNow = 12;           // the quality in use: worse than vidQuality while the card is behind
 static char pageKey[17] = "";          // password for the clip's video page
 static uint16_t vidW = 960, vidH = 540;
 static char vidSensor[8] = "";
@@ -125,19 +131,29 @@ void videoLoadPrefs() {
   vidSegMin = prefs.getUShort("vseg", vidSegMin);
   vidRes = prefs.getUChar("vres", vidRes);
   if (vidRes > VID_RES_MAX) vidRes = 0;
+  vidMains = prefs.getUChar("vhz", vidMains) == 60 ? 60 : 50;
+  vidLight = prefs.getUChar("vexp", vidLight);
+  if (vidLight > LIGHT_MAX) vidLight = LIGHT_NORMAL;
+  vidGentle = prefs.getBool("vpic", vidGentle);
   String k = prefs.getString("pkey", "");
   if (k.length() == 16) strcpy(pageKey, k.c_str()); else videoNewPageKey();
 }
 
-// Values are already checked by cfgValidate (config_parse.h): vq 6-30, vseg 1-20, vres 0-VID_RES_MAX.
+// Values are already checked by cfgValidate (config_parse.h): vq 6-30, vseg 1-20, vres 0-VID_RES_MAX, vhz 50-60,
+// vexp 0-LIGHT_MAX. New picture settings show from the next time the camera starts for video.
 void videoApplyConfig(const CfgDoc &doc) {
   uint8_t q = cfgU8(doc, "vq", vidQuality);
   bool dim = cfgB(doc, "vdim", vidDim);
   uint16_t seg = cfgU16(doc, "vseg", vidSegMin);
   uint8_t res = cfgU8(doc, "vres", vidRes);
   if (res <= VID_RES_MAX && res != vidRes) { vidRes = res; prefs.putUChar("vres", res); videoCameraChanged(); }
-  if (q != vidQuality) { vidQuality = q; prefs.putUChar("vq", q); if (vidRun) { sensor_t *s = esp_camera_sensor_get(); if (s) s->set_quality(s, q); } }
+  if (q != vidQuality) { vidQuality = vidQNow = q; prefs.putUChar("vq", q); if (vidRun) { sensor_t *s = esp_camera_sensor_get(); if (s) s->set_quality(s, q); } }
   if (dim != vidDim) { vidDim = dim; prefs.putBool("vdim", dim); }
+  uint8_t hz = cfgU8(doc, "vhz", vidMains) >= 55 ? 60 : 50, light = cfgU8(doc, "vexp", vidLight);
+  bool gentle = cfgB(doc, "vpic", vidGentle);
+  if (hz != vidMains) { vidMains = hz; prefs.putUChar("vhz", hz); videoCameraChanged(); }
+  if (light <= LIGHT_MAX && light != vidLight) { vidLight = light; prefs.putUChar("vexp", light); videoCameraChanged(); }
+  if (gentle != vidGentle) { vidGentle = gentle; prefs.putBool("vpic", gentle); videoCameraChanged(); }
   if (seg != vidSegMin) { vidSegMin = seg; prefs.putUShort("vseg", seg); }
 }
 
@@ -154,6 +170,22 @@ void videoStatusJson(char *out, size_t n) {
 // ---------------------------------------------------------------------
 //  Camera in video mode
 // ---------------------------------------------------------------------
+// Exposure, lamp flicker and picture processing for the OV3660 ([hts], [vts]: the size's timing).
+static void camOv3660Light(sensor_t *s, uint16_t hts, uint16_t vts) {
+  CamExposure e = camExposure(hts, vts, vidMains, vidLight, vidDim);
+  auto put16 = [&](int reg, uint16_t v) { s->set_reg(s, reg, 0xff, v >> 8); s->set_reg(s, reg + 1, 0xff, v & 0xff); };
+  put16(0x380e, e.vts);
+  put16(0x3a02, e.maxRows); put16(0x3a14, e.maxRows);                 // longest exposure at 60 and at 50 Hz
+  put16(0x3a08, e.step50); put16(0x3a0a, e.step60);
+  s->set_reg(s, 0x3a0e, 0xff, e.bands50); s->set_reg(s, 0x3a0d, 0xff, e.bands60);
+  s->set_reg(s, 0x3c00, 0xff, vidMains == 60 ? 0x00 : 0x04);
+  if (vidGentle) {
+    // Near the chip's own defaults. The driver's stronger values smear fine texture and draw lines around edges.
+    s->set_reg(s, 0x5306, 0xff, 0x09); s->set_reg(s, 0x5307, 0xff, 0x16);     // noise removal
+    s->set_reg(s, 0x5302, 0xff, 0x18); s->set_reg(s, 0x5303, 0xff, 0x0e);     // sharpening
+  }
+}
+
 static bool vidCameraInit() {
   camera_config_t c = {};
   c.ledc_channel = LEDC_CHANNEL_0;
@@ -165,11 +197,14 @@ static bool vidCameraInit() {
   c.pin_pwdn = -1; c.pin_reset = -1;
   c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
   c.pixel_format = PIXFORMAT_JPEG;
-  // Also sizes the frame buffers (width x height / 5 bytes each)
+  // Also sizes the frame buffers (width x height / 5 bytes each, unless given below)
   static const framesize_t sizes[VID_RES_MAX + 1] = { FRAMESIZE_HD, FRAMESIZE_HD, FRAMESIZE_FHD, FRAMESIZE_XGA,
-                                                      FRAMESIZE_VGA, FRAMESIZE_HVGA, FRAMESIZE_VGA };
+                                                      FRAMESIZE_VGA, FRAMESIZE_HVGA, FRAMESIZE_VGA,
+                                                      FRAMESIZE_HD, FRAMESIZE_HD };
   c.frame_size = sizes[vidRes];
-  c.jpeg_quality = vidQuality;
+  if (vidRes == 1 || vidRes >= 7) c.jpeg_buffer_size = 300 * 1024;    // a busy picture at the best quality is bigger
+  else if (vidRes == 3) c.jpeg_buffer_size = 230 * 1024;
+  c.jpeg_quality = vidQNow = vidQuality;
   c.fb_count = 3;                      // a little slack while a frame is being copied
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_WHEN_EMPTY; // every frame, in order
@@ -188,15 +223,33 @@ static bool vidCameraInit() {
     vidH = vidRes == 4 ? 360 : (vidRes == 5 ? 270 : 540);
     // (the scaler on for the smaller sizes: without it they'd be cut from the middle instead of shrunk)
     s->set_res_raw(s, 64, 242, 2015, 1333, 8, 2, 2172, 662, vidW, vidH, vidRes != 0, true);
-    if (vidDim) {
-      // Exposure may not run past one frame (656 lines), so dim light makes the picture
-      // darker and grainier instead of halving the frame rate. Banding steps to match.
-      s->set_reg(s, 0x3a02, 0xff, 0x02); s->set_reg(s, 0x3a03, 0xff, 0x90);
-      s->set_reg(s, 0x3a14, 0xff, 0x02); s->set_reg(s, 0x3a15, 0xff, 0x90);
-      s->set_reg(s, 0x3a0d, 0xff, 0x08); s->set_reg(s, 0x3a0e, 0xff, 0x06);
-    }
+    camOv3660Light(s, 2172, 662);
   } else if (s->id.PID == OV3660_PID) {
-    strcpy(vidSensor, "OV3660");     // the driver's own sizes: sharper, slower
+    strcpy(vidSensor, "OV3660");
+    if (vidRes == 7) {
+      s->set_res_raw(s, 224, 318, 1855, 1229, 16, 6, 2172, 932, 1280, 720, true, false);
+      camOv3660Light(s, 2172, 932);
+    } else if (vidRes == 8) {
+      s->set_res_raw(s, 384, 408, 1695, 1139, 16, 6, 1604, 1039, 1280, 720, false, false);
+      camOv3660Light(s, 1604, 1039);
+    } else if (vidRes == 1) {
+      camOv3660Light(s, 2172, 1129);                 // fewer idle rows than the driver's: ~20 fps instead of ~17
+    } else camOv3660Light(s, vidRes == 2 ? 2172 : 2300, vidRes == 2 ? 1322 : 783);     // the driver's own timing
+    if (vidRes >= 7) {
+      // These come from the datasheet, not the driver: if no pictures arrive, use the driver's 1280x720.
+      // (The first few may still be from before the change.)
+      bool good = true;
+      for (int i = 0; i < 5 && good; i++) {
+        camera_fb_t *fb = esp_camera_fb_get();
+        good = fb && fb->len > 2000;
+        if (fb) esp_camera_fb_return(fb);
+      }
+      if (!good) {
+        sendLog("Video: this camera gives no picture at the fast 1280x720; using the standard one");
+        s->set_framesize(s, FRAMESIZE_HD);
+        camOv3660Light(s, 2172, 1322);
+      }
+    }
   } else if (s->id.PID == OV5640_PID) {
     strcpy(vidSensor, "OV5640");     // its 1280x720 mode is already binned: about 25 fps
   } else {
@@ -684,6 +737,19 @@ void videoLoop() {
     wasLive = live;
   }
   if (!vidRec) return;
+  // The card is behind: smaller pictures for a while, rather than skipping some
+  static uint32_t qAt = 0;
+  static uint8_t qCalm = 0;
+  if (millis() - qAt > 500) {
+    qAt = millis();
+    uint8_t q = camQuality(vidQNow, vidQuality, (int)((uint64_t)(rHead - rTail) * 100 / RING_SIZE), &qCalm);
+    if (q != vidQNow) {
+      if (vidQNow == vidQuality) sendLog("Video: the card is behind; smaller pictures for a while");
+      vidQNow = q;
+      sensor_t *s = esp_camera_sensor_get();
+      if (s) s->set_quality(s, q);
+    }
+  }
   if (recWriteError || (sdMounted && cardType() == CARD_NONE)) {
     videoStopRecording("stopped: microSD card error");
     sdUnmount();

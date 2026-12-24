@@ -210,7 +210,8 @@ static const CfgRule CFG_RULES[] = {
   {"sdQueue", CK_BOOL, 0, 0},          {"awayMin", CK_INT, 0, 1440},       {"vq", CK_INT, 6, 30},
   {"vdim", CK_BOOL, 0, 0},             {"vseg", CK_INT, 1, 20},            {"voice", CK_BOOL, 0, 0},
   {"nvad", CK_BOOL, 0, 0},             {"ww", CK_INT, 0, 6},
-  {"vres", CK_INT, 0, 6},              {"vflip", CK_BOOL, 0, 0},           {"hmirror", CK_BOOL, 0, 0},
+  {"vres", CK_INT, 0, 8},              {"vflip", CK_BOOL, 0, 0},           {"hmirror", CK_BOOL, 0, 0},
+  {"vhz", CK_INT, 50, 60},             {"vexp", CK_INT, 0, 2},             {"vpic", CK_BOOL, 0, 0},
   {"flip", CK_BOOL, 0, 0},             {"epoch", CK_INT, 0, 4294967295.0},
 };
 

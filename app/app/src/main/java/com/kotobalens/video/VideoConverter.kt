@@ -11,6 +11,12 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.kotobalens.AppState
+import com.kotobalens.video.enhance.Analysis
+import com.kotobalens.video.enhance.GlEnhancer
+import com.kotobalens.video.enhance.Plan
+import com.kotobalens.video.enhance.VoiceCleaner
+import com.kotobalens.video.enhance.Wish
 
 /**
  * Turns a clip video (AVI: 960x540 JPEG frames + sound) into a 1280x720 H.264 MP4 the phone and any
@@ -20,9 +26,14 @@ import kotlin.math.roundToInt
  * Smoothing is careful about what it can't do well: across a cut or a very fast head turn the two
  * frames have little in common, and made-up frames there would smear, so it shows the nearest real
  * frame instead.
+ *
+ * Before that, the pictures are made better if asked ([Wish]): a first look through the video finds how the camera
+ * moved (Analysis), and then each picture is cleaned, steadied and sharpened (GlEnhancer). Should any of that fail on
+ * a phone, the video is made the plain way instead.
  */
-class VideoConverter(private val frameGen: FrameGen?) {
-    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double, val height: Int)
+class VideoConverter(private val frameGen: FrameGen?, private val wish: Wish = Wish(0, false, false, false)) {
+    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double, val height: Int,
+                 val improved: Boolean)
 
     @Volatile var cancelled = false
 
@@ -40,6 +51,22 @@ class VideoConverter(private val frameGen: FrameGen?) {
         val smooth = smoothFps > 0 && frameGen != null
         val outFps = if (smooth) smoothFps.toDouble() else avi.fps
         val hasSound = avi.sound.isNotEmpty()
+        // The real frames and when each one was taken
+        val real = avi.slots.withIndex().filter { it.value.second > 0 }
+            .map { Triple(it.index / avi.fps, it.value.first, it.value.second) }
+        // The first look through the video
+        val t0 = System.currentTimeMillis()
+        var shrunk = 1f
+        val plan = if (!wish.picture) null else try {
+            val a = Analysis.run(input, real.map { it.second to it.third }, avi.width, { cancelled }) { f -> progress(f * LOOK, "Finding the movement: ${(f * 100).toInt()}%") }
+            shrunk = a.shrunk
+            val readout = AppState.clipCamera.value.let { if (it.isEmpty() || it == "OV3660") Plan.readout(avi.width, avi.height, avi.fps) else 0.0 }
+            Plan(DoubleArray(real.size) { real[it].first }, a.motions, a.stats, avi.width.toFloat() / avi.height.coerceAtLeast(1), wish, readout).also {
+                AppState.log("Video: looked at ${real.size} frames in ${(System.currentTimeMillis() - t0) / 1000.0} s, " +
+                    "${a.motions.count { m -> m.ok }} follow the one before, grain ${"%.1f".format(it.noise(real.size / 2.0, shrunk) * 255)}")
+            }
+        } catch (e: InterruptedException) { throw e } catch (e: Throwable) { AppState.log("Video: the improvements don't work here ($e); made without them"); null }
+        val head = if (plan != null) LOOK else 0f
         val info = MediaCodec.BufferInfo()
         var framesOut = 0
         var madeUp = 0
@@ -53,13 +80,14 @@ class VideoConverter(private val frameGen: FrameGen?) {
         var egl: EglCore? = null
         var eglSurface: android.opengl.EGLSurface? = null
         var gl: GlUpscaler? = null
+        var better: GlEnhancer? = null
         var ok = false
         try {
             raf = RandomAccessFile(input, "r")
             // ---- Video encoder, drawn into by OpenGL
             val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, (outW * outH * outFps * 0.16).toInt().coerceIn(3_000_000, 12_000_000))
+                setInteger(MediaFormat.KEY_BIT_RATE, (outW * outH * outFps * 0.22).toInt().coerceIn(4_000_000, 20_000_000))
                 setInteger(MediaFormat.KEY_FRAME_RATE, outFps.roundToInt().coerceAtLeast(1))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             }
@@ -88,14 +116,13 @@ class VideoConverter(private val frameGen: FrameGen?) {
 
             // Sound is encoded alongside the video, a little ahead of it, so only a moment of it is ever held
             // in memory (it used to be encoded whole first and kept until the video caught up)
+            better = if (plan == null) null else try { GlEnhancer(avi.width, avi.height, wish.denoise) }
+                catch (e: Throwable) { AppState.log("Video: the graphics chip can't do the improvements ($e); made without them"); null }
             // (non-null from here on; the vars above are only for the cleanup in finally)
-            val raf = raf; val venc = venc; val mux = mux; val egl = egl; val gl = gl; val eglSurface = eglSurface
+            val raf = raf; val venc = venc; val mux = mux; val egl = egl; val gl = gl; val eglSurface = eglSurface; val better = better
             val sound = aenc?.let { Sound(raf, avi, it, mux) }
             sound?.prime()
 
-            // The real frames and when each one was taken
-            val real = avi.slots.withIndex().filter { it.value.second > 0 }
-                .map { Triple(it.index / avi.fps, it.value.first, it.value.second) }
             val endTime = avi.slots.size / avi.fps
             val opts = BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 }
             val jpeg = ByteArray(real.maxOf { it.third })
@@ -108,9 +135,17 @@ class VideoConverter(private val frameGen: FrameGen?) {
                     ?: reuse ?: Bitmap.createBitmap(avi.width.coerceAtLeast(16), avi.height.coerceAtLeast(16), Bitmap.Config.ARGB_8888)
             }
 
-            fun emit(bmp: Bitmap, tSec: Double) {
-                gl.upload(bmp)
-                gl.draw(outW, outH)
+            var shownAt = -1.0
+            /** [at]: which real frame, or between which two (12.4). */
+            fun emit(bmp: Bitmap, tSec: Double, at: Double) {
+                if (better != null && plan != null && bmp.width == avi.width && bmp.height == avi.height) {
+                    if (at != shownAt) better.add(bmp, plan.step(shownAt, at, shrunk))       // (the same one again needs no new blending)
+                    shownAt = at
+                    better.draw(outW, outH, plan.finish(at, shrunk), framesOut)
+                } else {
+                    gl.upload(bmp)
+                    gl.draw(outW, outH)
+                }
                 egl.swap(eglSurface, (tSec * 1e9).toLong())
                 framesOut++
                 drainVideo(venc, mux, info, false)
@@ -122,8 +157,8 @@ class VideoConverter(private val frameGen: FrameGen?) {
                 for (i in real.indices) {
                     if (cancelled) throw InterruptedException()
                     bmp = decode(i, bmp)
-                    emit(bmp, real[i].first)
-                    if (i % 15 == 0) progress(i.toFloat() / real.size, "Frame ${i + 1} of ${real.size}")
+                    emit(bmp, real[i].first, i.toDouble())
+                    if (i % 15 == 0) progress(head + (1 - head) * i / real.size, "Frame ${i + 1} of ${real.size}")
                 }
             } else {
                 val fg = frameGen!!
@@ -149,21 +184,21 @@ class VideoConverter(private val frameGen: FrameGen?) {
                     val gap = tb - ta
                     val frac = if (gap > 0) ((t - ta) / gap).toFloat() else 0f
                     when {
-                        frac < 0.02f || gap <= 0 -> emit(a, t)
-                        frac > 0.98f -> emit(b, t)
+                        frac < 0.02f || gap <= 0 -> emit(a, t, ia.toDouble())
+                        frac > 0.98f -> emit(b, t, ia + 1.0)
                         // Too far apart (a long skip) or a cut: no good in-between exists, show the nearest
-                        cut || gap > 0.25 -> emit(if (frac < 0.5f) a else b, t)
+                        cut || gap > 0.25 -> emit(if (frac < 0.5f) a else b, t, if (frac < 0.5f) ia.toDouble() else ia + 1.0)
                         else -> {
                             if (out == null || out.width != a.width || out.height != a.height || b.width != a.width || b.height != a.height)
                                 out = Bitmap.createBitmap(a.width, a.height, Bitmap.Config.ARGB_8888)
                             if (b.width == a.width && b.height == a.height && fg.interpolate(a, b, frac, out!!)) {
-                                emit(out!!, t); madeUp++
-                            } else emit(if (frac < 0.5f) a else b, t)
+                                emit(out!!, t, ia + frac.toDouble()); madeUp++
+                            } else emit(if (frac < 0.5f) a else b, t, if (frac < 0.5f) ia.toDouble() else ia + 1.0)
                         }
                     }
                     j++
                     t = j * step
-                    if (j % 20 == 0) progress((t / endTime).toFloat().coerceAtMost(1f),
+                    if (j % 20 == 0) progress(head + (1 - head) * (t / endTime).toFloat().coerceAtMost(1f),
                         "Smoothing: ${"%.0f".format(t)} of ${"%.0f".format(endTime)} s")
                 }
             }
@@ -174,8 +209,9 @@ class VideoConverter(private val frameGen: FrameGen?) {
             mux.finish()
             mux.stop()
             ok = true
-            return Result(endTime, real.size, framesOut, madeUp, outFps, outH)
+            return Result(endTime, real.size, framesOut, madeUp, outFps, outH, better != null)
         } finally {
+            runCatching { better?.release() }
             runCatching { gl?.release() }
             eglSurface?.let { e -> runCatching { egl?.releaseSurface(e) } }
             runCatching { egl?.release() }
@@ -212,14 +248,35 @@ class VideoConverter(private val frameGen: FrameGen?) {
         private val raf: RandomAccessFile, private val avi: AviFile, private val aenc: MediaCodec, private val mux: Muxer,
     ) {
         private val info = MediaCodec.BufferInfo()
-        private val pcm = ByteArray(avi.sound.maxOf { it.second })
+        private val cleaner = if (wish.speech) VoiceCleaner(avi.soundRate) else null
+        private var skip = if (cleaner != null) VoiceCleaner.DELAY else 0      // its first samples are only the delay
+        private var pcm = ByteArray(0)
         private var samples = 0L
         private var ci = 0
-        private var pos = 0          // position inside the current chunk
+        private var pos = 0          // position inside pcm
         private var inputDone = false
         private var outputDone = false
 
         private fun inputUs() = samples * 1_000_000L / avi.soundRate
+
+        /** Reads the next piece of sound into pcm. False: there is no more. */
+        private fun load(): Boolean {
+            while (true) {
+                val last = ci >= avi.sound.size
+                if (last && (cleaner == null || ci > avi.sound.size)) return false
+                val raw = if (last) ByteArray(0) else { val (off, len) = avi.sound[ci]; ByteArray(len and 1.inv()).also { raf.seek(off); raf.readFully(it) } }
+                ci++
+                pos = 0
+                if (cleaner == null) pcm = raw
+                else {
+                    val s = ShortArray(raw.size / 2) { (raw[2 * it].toInt() and 255 or (raw[2 * it + 1].toInt() shl 8)).toShort() }
+                    val c = if (last) cleaner.finish() else cleaner.add(s, s.size)
+                    val from = minOf(skip, c.size); skip -= from
+                    pcm = ByteArray((c.size - from) * 2) { val v = c[from + it / 2].toInt(); (if (it % 2 == 0) v else v shr 8).toByte() }
+                }
+                if (pcm.isNotEmpty()) return true
+            }
+        }
 
         /** Queues one input buffer if the encoder has one free within [timeoutUs]. */
         private fun feedOne(timeoutUs: Long): Boolean {
@@ -227,20 +284,16 @@ class VideoConverter(private val frameGen: FrameGen?) {
             if (idx < 0) return false
             val buf = aenc.getInputBuffer(idx)!!
             buf.clear()
-            if (ci >= avi.sound.size) {
+            if (pos >= pcm.size && !load()) {
                 aenc.queueInputBuffer(idx, 0, 0, inputUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 inputDone = true
                 return true
             }
-            val (off, len) = avi.sound[ci]
-            if (len < 2) { aenc.queueInputBuffer(idx, 0, 0, inputUs(), 0); ci++; pos = 0; return true }
-            if (pos == 0) { raf.seek(off); raf.readFully(pcm, 0, len) }
-            val n = minOf(buf.remaining(), len - pos) and 1.inv()
+            val n = minOf(buf.remaining(), pcm.size - pos) and 1.inv()
             buf.put(pcm, pos, n)
             aenc.queueInputBuffer(idx, 0, n, inputUs(), 0)
             samples += n / 2
             pos += n
-            if (pos >= len - 1) { ci++; pos = 0 }
             return true
         }
 
@@ -375,6 +428,8 @@ class VideoConverter(private val frameGen: FrameGen?) {
     private companion object {
         /** How far the sound is encoded ahead of the video. */
         const val SOUND_LEAD_US = 500_000L
+        /** The part of the progress bar that the first look through the video takes. */
+        const val LOOK = 0.25f
         /** 10 ms waits on a codec before it counts as stuck (about 10 s). */
         const val MAX_WAITS = 1000
         /** Samples held before the muxer starts. */

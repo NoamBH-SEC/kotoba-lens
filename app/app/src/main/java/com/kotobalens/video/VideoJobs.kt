@@ -379,12 +379,17 @@ class VideoService : Service() {
             update(t, "Loading frame generation\u2026", base)
             FrameGen.open(this) ?: throw IllegalStateException("Frame generation isn't available on this phone")
         } else null
-        val conv = VideoConverter(fg)
-        t.converter = conv
-        if (t.cancelled) conv.cancelled = true
+        val s = Settings.get(this)
+        val wish = com.kotobalens.video.enhance.Wish(s.videoSteady, s.videoDenoise, s.videoColours, s.videoSpeech)
+        fun converter(w: com.kotobalens.video.enhance.Wish) = VideoConverter(fg, w).also { t.converter = it; if (t.cancelled) it.cancelled = true }
         val tmp = File(cacheDir, "convert.mp4")
         try {
-            val r = conv.convert(input, tmp, smoothFps) { f, text -> update(t, text, base + f * (1 - base)) }
+            val show = { f: Float, text: String -> update(t, text, base + f * (1 - base)) }
+            val r = try { converter(wish).convert(input, tmp, smoothFps, show) } catch (e: Exception) {
+                if (t.cancelled || e is InterruptedException || !wish.picture) throw e
+                AppState.log("Video: making it with the improvements failed ($e); again without them")
+                converter(wish.copy(steady = 0, denoise = false, colours = false)).convert(input, tmp, smoothFps, show)
+            }
             update(t, "Saving to Movies/Kotoba Lens\u2026", 1f)
             val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(if (takenAt > 0) takenAt else input.lastModified()))
             val name = "KotobaLens_${stamp}_${r.height}p" + (if (fg != null) "_60fps" else "") + ".mp4"

@@ -3,7 +3,7 @@
 #include <string>
 #include "../KotobaLens/config_parse.h"
 
-static bool read(const char *js, CfgDoc &d, char *err = nullptr, size_t maxLen = 399) {
+static bool read(const char *js, CfgDoc &d, char *err = nullptr, size_t maxLen = 639) {
   static char e[160];
   return cfgReadSettings((const uint8_t *)js, strlen(js), maxLen, &d, err ? err : e, sizeof e);
 }
@@ -12,13 +12,14 @@ static bool read(const char *js, CfgDoc &d, char *err = nullptr, size_t maxLen =
 static const char *APP_JSON =
   "{\"checkSec\":4,\"minGapSec\":20,\"maxQuietSec\":180,\"threshold\":14,\"auto\":true,\"camSleep\":true,"
   "\"restMin\":5,\"restCheckMin\":10,\"volume\":0.30000001192092896,\"speaker\":false,\"divider\":false,"
-  "\"burst\":false,\"sdQueue\":true,\"awayMin\":30,\"vq\":12,\"vdim\":true,\"vseg\":10,\"voice\":false,"
-  "\"vres\":0,\"vflip\":false,\"hmirror\":false,\"epoch\":1765900000}";
+  "\"burst\":false,\"sdQueue\":true,\"awayMin\":30,\"vq\":10,\"vdim\":true,\"vseg\":10,\"voice\":false,\"nvad\":false,\"ww\":0,"
+  "\"vres\":7,\"vhz\":50,\"vexp\":1,\"vpic\":true,\"vflip\":false,\"hmirror\":false,\"epoch\":1765900000}";
 
 TEST(config_valid_app_document) {
   static CfgDoc d;
   CHECK(read(APP_JSON, d));
-  CHECK(strlen(APP_JSON) < 399);
+  CHECK(strlen(APP_JSON) < 480);            // (it also has to fit one Bluetooth message)
+  CHECK_EQ(cfgU8(d, "vexp", 0), 1); CHECK_EQ(cfgU8(d, "vhz", 0), 50); CHECK(cfgB(d, "vpic", false));
   CHECK_EQ(cfgU16(d, "checkSec", 0), 4);
   CHECK_EQ(cfgU8(d, "threshold", 0), 14);
   CHECK(cfgB(d, "auto", false));
@@ -84,7 +85,7 @@ TEST(config_uint8_and_uint16_limits) {
   CHECK(!read("{\"checkSec\":0}", d));            // below the minimum
   CHECK(!read("{\"vq\":5}", d));
   CHECK(!read("{\"vq\":31}", d));
-  CHECK(!read("{\"vres\":7}", d));
+  CHECK(!read("{\"vres\":9}", d));
   CHECK(!read("{\"vseg\":0}", d));
   CHECK(!read("{\"volume\":1.5}", d));
   CHECK(read("{\"epoch\":4294967295}", d));

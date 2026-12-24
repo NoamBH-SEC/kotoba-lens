@@ -448,8 +448,8 @@ internal fun MakeDialog(onClose: () -> Unit, go: (Int) -> Unit) {
     AlertDialog(shape = K.floating, containerColor = K.Panel,
         onDismissRequest = onClose,
         title = { Text("Make a 720p video") },
-        text = { Text(if (canSmooth) "As filmed keeps the clip's frame rate (about 35 fps) and is quick. Smooth 60 fps adds " +
-            "AI frames in between: smoother, but a few minutes per minute of video." else "Makes a 720p MP4 at the clip's frame rate.") },
+        text = { Text((if (canSmooth) "As filmed keeps the clip's frame rate (about 35 fps) and is quick. Smooth 60 fps adds " +
+            "AI frames in between: smoother, but a few minutes per minute of video." else "Makes a 720p MP4 at the clip's frame rate.") + "\n\nSteadying, less grain, colours and clearer speech are set in Clip, Video, Better video.") },
         confirmButton = { Button(onClick = { onClose(); go(0) }) { Text("As filmed") } },
         dismissButton = { if (canSmooth) OutlinedButton(onClick = { onClose(); go(60) }) { Text("Smooth 60 fps") } },
     )

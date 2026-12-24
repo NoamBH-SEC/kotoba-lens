@@ -323,16 +323,17 @@ fun KSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = tr
 
 /** Side by side when the options are few and short; otherwise a row that shows the choice and opens the list. */
 @Composable
-fun Choice(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+fun Choice(label: String, options: List<Pair<String, String>>, selected: String, sub: String = "", onSelect: (String) -> Unit) {
     if (options.size <= 4 && options.sumOf { it.second.length } <= 34 && options.maxOf { it.second.length } * options.size <= 44) {
         Column(rowPadding(if (label.isEmpty()) 8.dp else 12.dp)) {
             if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = K.s8))
             Segments(options, selected, onSelect)
+            if (sub.isNotEmpty()) Hint(sub, Modifier.padding(top = K.s8))
         }
         return
     }
     var open by remember { mutableStateOf(false) }
-    ListRow(label.ifEmpty { "Choose" }, value = options.firstOrNull { it.first == selected }?.second ?: "",
+    ListRow(label.ifEmpty { "Choose" }, sub = sub, value = options.firstOrNull { it.first == selected }?.second ?: "",
         trailing = { Spacer(Modifier.width(K.s4)); Icon(KIcons.ChevronDown, null, Modifier.size(18.dp), tint = K.BorderStrong) }) { open = true }
     if (open) PickDialog(label, options, selected, { open = false }) { open = false; onSelect(it) }
 }
