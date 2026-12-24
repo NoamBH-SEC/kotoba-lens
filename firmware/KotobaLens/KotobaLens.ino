@@ -70,6 +70,8 @@
 #include "talk_recorder.h"
 #include "voice_life.h"
 #include "card_path.h"
+#include "clip_stream.h"
+struct FastConn;             // VideoFiles.ino (named here because the Arduino tools list its functions first)
 #include "ota_guard.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"

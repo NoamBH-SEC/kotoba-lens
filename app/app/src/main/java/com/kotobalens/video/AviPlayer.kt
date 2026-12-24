@@ -23,6 +23,10 @@ class AviTail(private val raf: RandomAccessFile) {
     var ended = false; private set
     private var pos = -1L
     val seconds get() = slots.size / fps
+    /** What the header says: pictures in the whole video (0 if it was cut short), and the frame rate as a fraction. */
+    var stated = 0; private set
+    var rate = 30L; private set
+    var scale = 1L; private set
 
     private fun tag(b: ByteArray, p: Int) = String(b, p, 4, Charsets.ISO_8859_1)
     private fun u32(b: ByteArray, p: Int) = (0..3).fold(0L) { s, i -> s or ((b[p + i].toLong() and 0xFF) shl (8 * i)) }
@@ -63,8 +67,9 @@ class AviTail(private val raf: RandomAccessFile) {
             }
             if (id == "strh" && p + 36 <= b.size) {
                 kind = tag(b, p + 8)
-                val scale = u32(b, p + 28); val rate = u32(b, p + 32)
-                if (kind == "vids" && scale > 0) (rate.toDouble() / scale).takeIf { it in 0.1..240.0 }?.let { fps = it }
+                val sc = u32(b, p + 28); val rt = u32(b, p + 32)
+                if (kind == "vids" && sc > 0) (rt.toDouble() / sc).takeIf { it in 0.1..240.0 }?.let { fps = it; rate = rt; scale = sc }
+                if (kind == "vids" && p + 44 <= b.size) stated = u32(b, p + 40).coerceAtMost(MAX_ENTRIES.toLong()).toInt()
             }
             if (id == "strf" && kind == "auds" && p + 16 <= b.size) u32(b, p + 12).toInt().takeIf { it in 4000..48000 }?.let { soundRate = it }
             val next = p + 8 + size + (size and 1)
@@ -82,51 +87,130 @@ class AviTail(private val raf: RandomAccessFile) {
 }
 
 /**
- * Plays a clip video (AVI: JPEG pictures and plain sound), which Android's own player can't. The file may still be
- * downloading: it plays what is there and waits for more. [find] gives the file as it is now (the finished one or
- * the part so far, null if there is nothing yet) and whether it is complete.
+ * What a video is played from. Pictures and sound are asked for by number and may not be here yet; [poll] is called
+ * now and then to look for more. Used only from the player's thread, apart from [note].
  */
-class AviPlayer(private val find: () -> Pair<File, Boolean>?) {
+interface WatchSource {
+    /** Finds the start. False: nothing here yet, ask again. Throws if it can't be played. */
+    fun open(): Boolean
+    val fps: Double
+    val soundRate: Int
+    /** Picture slots in the video, as far as known. */
+    val slots: Int
+    /** No more slots will be found. */
+    val whole: Boolean
+    fun poll(at: Int) {}
+    /** The first slot from [at] on that isn't here yet ([slots] if everything is). */
+    fun hereUntil(at: Int): Int = slots
+    /** Puts a slot's JPEG at the start of [into] (a bigger array if needed): the array and the size. Size 0: no new picture, -1: not here. */
+    fun picture(slot: Int, into: ByteArray): Pair<ByteArray, Int>
+    /** Sound bytes from [sample] on, into [out]: how many, 0 if not here yet, -1 if there is no more. */
+    fun sound(sample: Long, out: ByteArray): Int
+    /** Something to say about the picture quality, or empty. */
+    val note: MutableStateFlow<String>
+    fun close()
+}
+
+/** A whole file on the phone, or one that a download is still adding to at its end. */
+class FileSource(private val find: () -> Pair<File, Boolean>?) : WatchSource {
+    private var raf: RandomAccessFile? = null
+    private var avi: AviTail? = null
+    private var starts = LongArray(0)              // where each sound chunk begins, in bytes of sound
+    private var counted = 0
+    private var soundBytes = 0L
+    override var whole = false; private set
+    override val fps get() = avi?.fps ?: 30.0
+    override val soundRate get() = avi?.soundRate ?: 16000
+    override val slots get() = avi?.slots?.size ?: 0
+    override val note = MutableStateFlow("")
+
+    override fun open(): Boolean {
+        val r = raf ?: find()?.let { runCatching { RandomAccessFile(it.first, "r") }.getOrNull() }?.also { raf = it } ?: return false
+        val a = avi ?: AviTail(r).also { avi = it }
+        if (!a.extend()) return false
+        poll(0)
+        return true
+    }
+
+    override fun poll(at: Int) {
+        val a = avi ?: return
+        if (whole) return
+        val all = find()?.second == true
+        a.extend()
+        if (all || a.ended) whole = true
+        if (starts.size < a.sound.size) starts = starts.copyOf(a.sound.size + 1000)
+        while (counted < a.sound.size) { starts[counted] = soundBytes; soundBytes += a.sound[counted].second; counted++ }
+    }
+
+    override fun picture(slot: Int, into: ByteArray): Pair<ByteArray, Int> {
+        val a = avi ?: return into to -1
+        var s = slot
+        while (s > 0 && a.slots[s].second == 0) s--        // "same picture again"
+        val (off, n) = a.slots[s]
+        val b = if (into.size < n) ByteArray(n + n / 4) else into
+        raf!!.seek(off); raf!!.readFully(b, 0, n)
+        return b to n
+    }
+
+    override fun sound(sample: Long, out: ByteArray): Int {
+        val a = avi ?: return 0
+        val at = sample * 2
+        if (at >= soundBytes) return if (whole) -1 else 0
+        var i = java.util.Arrays.binarySearch(starts, 0, counted, at)
+        if (i < 0) i = -i - 2
+        val (off, n) = a.sound[i]
+        val skip = (at - starts[i]).toInt()
+        val k = minOf(n - skip, out.size and 1.inv())
+        raf!!.seek(off + skip); raf!!.readFully(out, 0, k)
+        return k
+    }
+
+    override fun close() { runCatching { raf?.close() } }
+}
+
+/**
+ * Plays a clip video (AVI: JPEG pictures and plain sound), which Android's own player can't. It plays what is here and
+ * waits for more when it runs out ([WatchSource]).
+ */
+class AviPlayer(private val source: WatchSource) {
     val picture = MutableStateFlow<Bitmap?>(null)
     /** Changes with every picture shown ([picture] may be the same bitmap again with new contents). */
     val shown = MutableStateFlow(0)
     val playing = MutableStateFlow(true)
     val position = MutableStateFlow(0.0)
-    /** Seconds that can be played now, and whether that is the whole video. */
-    val available = MutableStateFlow(0.0)
+    /** Seconds in the video as far as known, and whether that is all of it. */
+    val length = MutableStateFlow(0.0)
     val complete = MutableStateFlow(false)
+    /** From the position on, everything is here up to this second. */
+    val loaded = MutableStateFlow(0.0)
     val waiting = MutableStateFlow(true)
     val error = MutableStateFlow("")
+    /** The clip can't send parts of this one: it has to be fetched whole. */
+    val cutShort = MutableStateFlow(false)
+    val note get() = source.note
     @Volatile private var closed = false
     @Volatile private var seekTo = -1.0
-    private val thread = Thread({ runCatching { run() }.onFailure { if (!closed) error.value = it.message ?: "This video can't be played" } }, "avi-player")
+    private val thread = Thread({
+        try { run() } catch (e: Throwable) { if (e is ClipSource.NoIndex) cutShort.value = true else if (!closed) error.value = e.message ?: "This video can't be played" }
+        finally { source.close() }
+    }, "avi-player")
 
     fun start() { thread.start() }
     fun seek(sec: Double) { seekTo = sec.coerceAtLeast(0.0) }
     fun toggle() {
         // At the end, Play starts again
-        if (!playing.value && complete.value && position.value >= available.value - 0.2) seekTo = 0.0
+        if (!playing.value && complete.value && position.value >= length.value - 0.2) seekTo = 0.0
         playing.value = !playing.value
     }
     fun close() { closed = true; thread.interrupt() }
 
     private fun run() {
-        var raf: RandomAccessFile? = null
         var track: AudioTrack? = null
         try {
-            while (raf == null) {
-                if (closed) return
-                raf = find()?.let { runCatching { RandomAccessFile(it.first, "r") }.getOrNull() }
-                if (raf == null) nap(200)
-            }
-            val avi = AviTail(raf)
-            while (!avi.extend()) { if (closed) return; nap(200) }
-            track = if (avi.sound.isNotEmpty() || !complete.value) sound(avi.soundRate) else null
-            play(raf, avi, track)
-        } finally {
-            runCatching { track?.pause(); track?.flush(); track?.release() }
-            runCatching { raf?.close() }
-        }
+            while (!source.open()) { if (closed) return; nap(100) }
+            track = sound(source.soundRate)
+            play(track)
+        } finally { runCatching { track?.pause(); track?.flush(); track?.release() } }
     }
 
     private fun nap(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) { closed = true } }
@@ -139,15 +223,17 @@ class AviPlayer(private val find: () -> Pair<File, Boolean>?) {
             .setBufferSizeInBytes(maxOf(min, rate)).setTransferMode(AudioTrack.MODE_STREAM).build()
     }.getOrNull()
 
-    private fun play(raf: RandomAccessFile, avi: AviTail, track: AudioTrack?) {
+    private fun play(track: AudioTrack?) {
         // The clock runs by itself and is nudged to the sound, so a video without sound (or whose sound ends early) plays too
+        val fps = source.fps
+        val rate = source.soundRate
         var clock = 0.0
         var last = System.nanoTime()
         var running = false            // clock and sound are going
-        var soundBase = 0.0            // the time in the video of the first sample since the last flush
-        var chunk = 0                  // next sound chunk, and how far into it
-        var inChunk = 0
-        var pcm = ByteArray(16384)
+        var base = 0L                  // the sample the sound started from, and the next one to hand over
+        var next = 0L
+        var soundOver = false
+        val pcm = ByteArray(8192)
         var drawn = -1
         var checked = 0L
         val frames = arrayOfNulls<Bitmap>(3)       // reused in turn: the screen may still be drawing the last one
@@ -155,24 +241,15 @@ class AviPlayer(private val find: () -> Pair<File, Boolean>?) {
         var jpeg = ByteArray(0)
 
         fun stopSound() { if (track != null) runCatching { track.pause(); track.flush() } }
-        fun soundAt(sec: Double) {                 // find the chunk that holds this moment
-            var left = (sec * avi.soundRate).toLong() * 2
-            chunk = 0
-            while (chunk < avi.sound.size && left >= avi.sound[chunk].second) { left -= avi.sound[chunk].second; chunk++ }
-            inChunk = if (chunk < avi.sound.size) left.toInt() else 0
-            soundBase = if (chunk < avi.sound.size) sec else Double.MAX_VALUE
-        }
         fun show(slot: Int) {
-            var s = slot
-            while (s > 0 && avi.slots[s].second == 0) s--        // "same picture again"
-            val (off, n) = avi.slots[s]
+            val (b, n) = source.picture(slot, jpeg)
+            jpeg = b
+            if (n < 0) return                                    // not here yet: ask again
             drawn = slot
             if (n == 0) return
-            if (jpeg.size < n) jpeg = ByteArray(n + n / 4)
-            raf.seek(off); raf.readFully(jpeg, 0, n)
-            val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = frames[turn] }
-            val bmp = runCatching { BitmapFactory.decodeByteArray(jpeg, 0, n, o) }.getOrNull()
-                ?: BitmapFactory.decodeByteArray(jpeg, 0, n) ?: return     // a damaged picture: keep the last one
+            fun opts(re: Bitmap?) = BitmapFactory.Options().apply { inMutable = true; inBitmap = re }
+            val bmp = runCatching { BitmapFactory.decodeByteArray(jpeg, 0, n, opts(frames[turn])) }.getOrNull()
+                ?: BitmapFactory.decodeByteArray(jpeg, 0, n, opts(null)) ?: return     // a damaged picture: keep the last one
             frames[turn] = bmp
             turn = (turn + 1) % frames.size
             picture.value = bmp
@@ -181,27 +258,32 @@ class AviPlayer(private val find: () -> Pair<File, Boolean>?) {
 
         while (!closed) {
             val now = System.nanoTime()
-            if (now - checked > 250_000_000 && !complete.value) {
-                checked = now
-                val whole = find()?.second == true
-                avi.extend()
-                available.value = avi.seconds
-                if (whole || avi.ended) complete.value = true
-            }
+            val total = source.slots / fps
+            fun slotAt(sec: Double) = (sec * fps).toInt().coerceIn(0, (source.slots - 1).coerceAtLeast(0))
             val target = seekTo
             if (target >= 0) {
                 seekTo = -1.0
-                clock = target.coerceAtMost((avi.seconds - 1 / avi.fps).coerceAtLeast(0.0))
+                clock = target.coerceAtMost((total - 1 / fps).coerceAtLeast(0.0))
                 stopSound(); running = false
                 drawn = -1
+                checked = 0
             }
-            // Enough ahead to go on? (2 s after a wait, so it doesn't stop and start all the time)
-            val ahead = avi.seconds - clock
-            val enough = complete.value || ahead > (if (running) 0.15 else 2.0)
+            if (now - checked > 200_000_000) {
+                checked = now
+                source.poll(slotAt(clock))
+                length.value = source.slots / fps
+                complete.value = source.whole
+            }
+            // Enough ahead to go on? (more after a wait, so it doesn't stop and start all the time)
+            val here = source.hereUntil(slotAt(clock)) / fps
+            loaded.value = here
+            val toEnd = source.whole && here >= total - 0.001
+            val enough = toEnd || here - clock > (if (running) 0.15 else 1.5)
             waiting.value = !enough
-            val want = playing.value && enough && avi.slots.isNotEmpty()
+            val want = playing.value && enough && source.slots > 0
             if (want && !running) {
-                stopSound(); soundAt(clock)
+                stopSound()
+                base = (clock * rate).toLong(); next = base; soundOver = false
                 runCatching { track?.play() }
                 last = System.nanoTime(); running = true
             } else if (!want && running) { stopSound(); running = false }
@@ -209,34 +291,30 @@ class AviPlayer(private val find: () -> Pair<File, Boolean>?) {
             if (running) {
                 clock += (now - last).coerceAtLeast(0) / 1e9
                 if (now > last) last = now
-                if (track != null && soundBase != Double.MAX_VALUE) {
-                    // Keep the sound buffer full, never waiting for it
-                    while (chunk < avi.sound.size) {
-                        val (off, n) = avi.sound[chunk]
-                        if (pcm.size < n) pcm = ByteArray(n)
-                        val k = n - inChunk
-                        if (k > 0) {
-                            raf.seek(off + inChunk); raf.readFully(pcm, 0, k)
-                            val w = track.write(pcm, 0, k, AudioTrack.WRITE_NON_BLOCKING)
-                            if (w <= 0) break
-                            inChunk += w
-                        }
-                        if (inChunk >= n) { chunk++; inChunk = 0 } else break
+                if (track != null && !soundOver) {
+                    while (true) {                               // keep the sound buffer full, never waiting for it
+                        val n = source.sound(next, pcm)
+                        if (n < 0) { soundOver = true; break }
+                        if (n == 0) break
+                        val w = track.write(pcm, 0, n, AudioTrack.WRITE_NON_BLOCKING)
+                        if (w <= 0) break
+                        next += w / 2
+                        if (w < n) break
                     }
                     val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-                    if (head > 0 && chunk < avi.sound.size) {
-                        val off = soundBase + head.toDouble() / avi.soundRate - clock
+                    if (head > 0 && head < next - base) {
+                        val off = (base + head).toDouble() / rate - clock
                         clock += if (kotlin.math.abs(off) > 0.3) off else off * 0.1
                     }
                 }
-                if (clock >= avi.seconds) {
-                    clock = avi.seconds
-                    if (complete.value) { playing.value = false; stopSound(); running = false }
+                if (clock >= total) {
+                    clock = total
+                    if (source.whole) { playing.value = false; stopSound(); running = false }
                 }
             }
             position.value = clock
-            if (avi.slots.isNotEmpty()) {
-                val slot = (clock * avi.fps).toInt().coerceIn(0, avi.slots.size - 1)
+            if (source.slots > 0) {
+                val slot = slotAt(clock)
                 if (slot != drawn) show(slot)
             }
             nap(if (running) 5 else 40)

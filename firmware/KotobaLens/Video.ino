@@ -677,8 +677,8 @@ void videoLoop() {
     if (vidRec || vidStreamers > 0) vidIdleAt = millis();
     else if (millis() - vidIdleAt > 3000) vidEngineStop();
   }
-  // Give Wi-Fi more of the radio while someone watches live (Bluetooth checks in less often)
-  bool live = vidStreamers > 0;
+  // Give Wi-Fi more of the radio while someone watches live or fetches files (Bluetooth checks in less often)
+  bool live = vidStreamers > 0 || fastFilesBusy();
   if (live != wasLive && secured && server && connHandle != 0xFFFF) {
     server->updateConnParams(connHandle, live ? 80 : 24, live ? 160 : 40, 0, 400);
     wasLive = live;
@@ -714,6 +714,7 @@ void videoLoop() {
 //  Over Wi-Fi, for the app only (no browser page)
 //    port 81: the file list, downloads, delete
 //    port 82: live video (MJPEG) and single snapshots
+//    port 83: fast downloads and watching recordings (VideoFiles.ino)
 //  Every request needs ?k=<key>, a password the clip sends the app over encrypted Bluetooth.
 // ---------------------------------------------------------------------
 static httpd_handle_t httpFiles = nullptr, httpLive = nullptr;
@@ -942,7 +943,9 @@ static esp_err_t hFileDelete(httpd_req_t *r) {
   bool file = f && !f.isDirectory();
   uint32_t size = file ? (uint32_t)f.size() : 0;
   if (f) f.close();
-  if (!file || !card().remove(path)) { httpd_resp_send_404(r); return ESP_OK; }
+  int gone = file ? fastFilesDelete(path) : 0;
+  if (gone < 0) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "in use"); }
+  if (!gone) { httpd_resp_send_404(r); return ESP_OK; }
   if (cardFreeMb >= 0) cardFreeMb += (int32_t)(size / 1048576UL);
   return httpd_resp_sendstr(r, "deleted");
 }
@@ -1008,7 +1011,9 @@ static esp_err_t hDelete(httpd_req_t *r) {
   File f = card().open(path);
   uint32_t size = f ? (uint32_t)f.size() : 0;
   if (f) f.close();
-  bool ok = card().remove(path);
+  int gone = fastFilesDelete(path.c_str());
+  if (gone < 0) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "in use"); }
+  bool ok = gone > 0;
   if (ok && cardFreeMb >= 0) cardFreeMb += (int32_t)(size / 1048576UL);   // kept up to date, not counted again
   return httpd_resp_sendstr(r, ok ? "deleted" : "not found");
 }
@@ -1133,6 +1138,7 @@ static esp_err_t hSnap(httpd_req_t *r) {
 }
 
 void videoServersStart() {
+  fastFilesStart();
   if (!httpFiles) {
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.server_port = 81;
@@ -1169,6 +1175,7 @@ void videoServersStart() {
 }
 
 void videoServersStop() {
+  fastFilesStop();
   if (httpLive) { httpd_stop(httpLive); httpLive = nullptr; }
   if (httpFiles) { httpd_stop(httpFiles); httpFiles = nullptr; }
   vidStreamers = 0;

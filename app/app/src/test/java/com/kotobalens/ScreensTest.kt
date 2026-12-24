@@ -115,14 +115,28 @@ class ScreensTest {
         com.kotobalens.video.ClipVideos.port = srv.localPort
         Settings.get(ctx).clipWifi = true
         AppState.clipWifi.value = "ready"; AppState.clipIp.value = "127.0.0.1"; AppState.clipPageKey.value = "k"
-        try { shoot(name, wait = 3000) { com.kotobalens.video.ClipCardScreen("Storage") {} } }
-        finally {
-            srv.close(); t.interrupt()
-            com.kotobalens.video.ClipVideos.port = 81
-            AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
-        }
+        after = { srv.close(); t.interrupt() }
+        shoot(name, wait = 3000) { com.kotobalens.video.ClipCardScreen("Storage") {} }
     }
-    private fun says(text: String) = rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().let { assertTrue("\"$text\" isn't shown", it.isNotEmpty()) }
+    /** Ends the stand-in only after the test has looked at the screen: it changes when the clip goes away. */
+    private var after = {}
+    @org.junit.After fun clipAway() {
+        after()
+        com.kotobalens.video.ClipVideos.port = 81
+        AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
+    }
+    /** Waits a little for it, and says what is on the screen if it doesn't come. */
+    private fun says(text: String) {
+        val end = System.currentTimeMillis() + 6000
+        while (true) {
+            if (rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()) return
+            if (System.currentTimeMillis() > end) break
+            rule.mainClock.advanceTimeBy(100); Thread.sleep(50)
+        }
+        val all = rule.onAllNodes(androidx.compose.ui.test.hasText("", substring = true)).fetchSemanticsNodes()
+            .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
+        throw AssertionError("\"$text\" isn't shown, but: $all")
+    }
 
     @Test fun cardFiles() {
         val avi = File.createTempFile("kotoba", ".avi")
@@ -132,6 +146,18 @@ class ScreensTest {
             {"n":"V_1766510000.avi","b":9000000,"t":1766510040,"s":0.0,"f":0.0,"w":960,"h":540,"busy":true},
             {"n":"notes.txt","b":120,"t":315532800}]}""", avi.readBytes())
         says("notes.txt"); says("0:42"); says("Recording now"); says("20.0 GB free")
+    }
+    /** Three in the queue: one coming over, one waiting, one that failed. */
+    @Test fun cardQueue() {
+        val jobs = com.kotobalens.video.VideoJobs
+        fun v(n: Int) = com.kotobalens.video.ClipVideos.Item("V_17665${n}0000.avi", 84_000_000, 42.0, 34.8, 960, 540, false)
+        jobs.add(ctx, com.kotobalens.video.VideoJobs.Job.Download(v(0)), com.kotobalens.video.VideoJobs.Job.Download(v(1)), com.kotobalens.video.VideoJobs.Job.FromClip(v(2), 0))
+        jobs.failed(jobs.take(true)!!, "The clip isn't on Wi-Fi")
+        jobs.show(jobs.take(true)!!, "38 of 84 MB, 2.1 MB/s, 22 s left", 0.45f)
+        try {
+            card("card_queue", """{"card":true,"rec":false,"free":20480,"files":[${(0..3).joinToString { """{"n":"V_17665${it}0000.avi","b":84000000,"s":42.0,"f":34.8,"w":960,"h":540}""" }}]}""")
+            says("Downloading: 1 of 2"); says("22 s left"); says("Downloading 45%"); says("In the queue"); says("Try again"); says("Stop all")
+        } finally { jobs.cancelAll(); jobs.rows.value.toList().forEach { r -> jobs.cancel(r.id) }; jobs.rows.value = emptyList(); jobs.lastMessage.value = "" }
     }
     @Test fun cardMissing() { card("card_missing", """{"card":false,"files":[]}"""); says("No memory card in the clip") }
     @Test fun cardFolderGone() { card("card_gone", """{"card":true,"gone":true,"files":[]}"""); says("This folder isn't there") }
