@@ -198,7 +198,7 @@ class ClipSource(private val ctx: Context, private val path: String, private val
         var i = (sample * rate / (scale * soundRate) / PIECE).toInt()
         while (firstSample((i + 1L) * PIECE) <= sample) i++
         while (i > 0 && firstSample(i.toLong() * PIECE) > sample) i--
-        if (i.toLong() * PIECE >= stated) return -1
+        if (sample >= firstSample(stated.toLong())) return -1
         val a = tail(i) ?: return 0
         val r = synchronized(pieces) { pieces[i]?.raf } ?: return 0
         var at = (sample - firstSample(i.toLong() * PIECE)) * 2

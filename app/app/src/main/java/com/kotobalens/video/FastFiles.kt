@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 object FastFiles {
     /** (Changed only by tests, which stand in for the clip.) */
     @Volatile internal var port = 83
-    const val UNIT = 4 * 1024 * 1024
+    const val UNIT = 2 * 1024 * 1024
     const val LANES = 4
     private const val KEEP_FREE = 50_000_000L       // don't fill the phone to the last byte
 
