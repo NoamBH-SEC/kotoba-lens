@@ -279,7 +279,18 @@ static void fastLoop(void *) {
   vTaskSuspend(nullptr);                                      // fastFilesStop deletes it (its stack is in PSRAM)
 }
 
-void fastFilesStop();
+void fastFilesStop() {
+  if (!fastTask) return;
+  fastQuit = true;
+  for (int i = 0; i < 500 && !fastDone; i++) delay(10);
+  if (!fastDone) return;                                      // (still inside a card read: it ends by itself, tried again next time)
+  delay(5);
+  vTaskDeleteWithCaps(fastTask);
+  fastTask = nullptr;
+  heap_caps_free(fastDma); fastDma = nullptr;
+  fastBusyAt = 0;
+}
+
 void fastFilesStart() {
   if (fastTask && fastQuit) fastFilesStop();                  // the last one was still ending
   if (fastTask) return;
@@ -303,16 +314,4 @@ void fastFilesStart() {
     fastTask = nullptr; fastDone = true;
     heap_caps_free(fastDma); fastDma = nullptr;
   }
-}
-
-void fastFilesStop() {
-  if (!fastTask) return;
-  fastQuit = true;
-  for (int i = 0; i < 500 && !fastDone; i++) delay(10);
-  if (!fastDone) return;                                      // (still inside a card read: it ends by itself, tried again next time)
-  delay(5);
-  vTaskDeleteWithCaps(fastTask);
-  fastTask = nullptr;
-  heap_caps_free(fastDma); fastDma = nullptr;
-  fastBusyAt = 0;
 }
