@@ -279,7 +279,9 @@ static void fastLoop(void *) {
   vTaskSuspend(nullptr);                                      // fastFilesStop deletes it (its stack is in PSRAM)
 }
 
+void fastFilesStop();
 void fastFilesStart() {
+  if (fastTask && fastQuit) fastFilesStop();                  // the last one was still ending
   if (fastTask) return;
   if (!fastMux) fastMux = xSemaphoreCreateMutex();
   if (!fast) {
