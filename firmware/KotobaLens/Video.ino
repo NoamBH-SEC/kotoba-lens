@@ -808,11 +808,21 @@ static bool sendAll(httpd_req_t *r, const uint8_t *d, size_t n) {
   return true;
 }
 
-// The path in ?p=, decoded and checked. (Buffers are static: this server handles one request at a time.)
-static bool reqPath(httpd_req_t *r, char *out, size_t n) {
-  static char q[513], enc[513];
-  if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK || httpd_query_key_value(q, "p", enc, sizeof enc) != ESP_OK) return false;
-  return cardPath(enc, out, n);
+// Work space for the card explorer: one, because this server handles one request at a time, and in PSRAM, because
+// ordinary memory gets tight with video, voice and Wi-Fi together. Made at the first request and kept.
+struct ExplorerBuf {
+  char q[513], enc[513], path[CARD_PATH_MAX + 1], name[300], e[480], head[110];
+  uint8_t h[AVI_HDR_LEN];
+};
+static ExplorerBuf *xb = nullptr;
+
+// The path in ?p=, decoded and checked, into xb->path.
+static bool reqPath(httpd_req_t *r) {
+  if (!xb) xb = (ExplorerBuf *)ps_malloc(sizeof(ExplorerBuf));
+  if (!xb) return false;
+  if (httpd_req_get_url_query_str(r, xb->q, sizeof xb->q) != ESP_OK ||
+      httpd_query_key_value(xb->q, "p", xb->enc, sizeof xb->enc) != ESP_OK) return false;
+  return cardPath(xb->enc, xb->path, sizeof xb->path);
 }
 
 // The card explorer: what's in one folder (?p=/video). Sub-folders have "d":1; the clip's own videos also have their
@@ -821,8 +831,10 @@ static esp_err_t hDir(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   httpd_resp_set_type(r, "application/json");
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-  static char path[CARD_PATH_MAX + 1];
-  if (!reqPath(r, path, sizeof path)) { httpd_resp_set_status(r, "400 Bad Request"); return httpd_resp_sendstr(r, "{}"); }
+  if (!reqPath(r)) { httpd_resp_set_status(r, "400 Bad Request"); return httpd_resp_sendstr(r, "{}"); }
+  const char *path = xb->path;
+  char *name = xb->name, *e = xb->e, *head = xb->head;
+  const size_t eSize = sizeof xb->e;
   int state = cardForList();
   if (state == 0) return httpd_resp_sendstr(r, "{\"card\":false,\"files\":[]}");
   if (state == 1) return httpd_resp_sendstr(r, "{\"card\":true,\"busy\":true,\"files\":[]}");
@@ -836,27 +848,25 @@ static esp_err_t hDir(httpd_req_t *r) {
   int count = 0;
   String js;
   js.reserve(8192);
-  static uint8_t h[AVI_HDR_LEN];
-  static char name[300], e[480];
   for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
     if (count >= 300) { more = true; f.close(); break; }
-    if (jsonName(f.name(), name, sizeof name)) {
+    if (jsonName(f.name(), name, sizeof xb->name)) {
       int k;
-      if (f.isDirectory()) k = snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"d\":1}", count ? "," : "", name);
+      if (f.isDirectory()) k = snprintf(e, eSize, "%s{\"n\":\"%s\",\"d\":1}", count ? "," : "", name);
       else {
-        k = snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"b\":%lu,\"t\":%ld", count ? "," : "", name, (unsigned long)f.size(), (long)f.getLastWrite());
+        k = snprintf(e, eSize, "%s{\"n\":\"%s\",\"b\":%lu,\"t\":%ld", count ? "," : "", name, (unsigned long)f.size(), (long)f.getLastWrite());
         if (videos && goodName(f.name())) {
           uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
-          size_t got = f.read(h, sizeof h);
-          aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
+          size_t got = f.read(xb->h, sizeof xb->h);
+          aviReadHeader(xb->h, got, &w, &hh, &slots, &rate, &scale);
           float fps = scale ? (float)rate / scale : 0;
           bool busy = recFileBusy() && strcmp(recPath + 7, f.name()) == 0;
-          k += snprintf(e + k, sizeof e - k, ",\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s", fps > 0 ? slots / fps : 0.0f, fps, w, hh,
+          k += snprintf(e + k, eSize - k, ",\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s", fps > 0 ? slots / fps : 0.0f, fps, w, hh,
                         busy ? "true" : "false");
         }
-        k += snprintf(e + k, sizeof e - k, "}");
+        k += snprintf(e + k, eSize - k, "}");
       }
-      if (k > 0 && k < (int)sizeof e) { js += e; count++; }
+      if (k > 0 && k < (int)eSize) { js += e; count++; }
     }
     f.close();
   }
@@ -866,8 +876,7 @@ static esp_err_t hDir(httpd_req_t *r) {
     snprintf(m, sizeof m, "Card folder list took %lu s (%d entries)", (unsigned long)((millis() - t0) / 1000), count);
     sendLog(m);
   }
-  static char head[110];
-  snprintf(head, sizeof head, "{\"card\":true,\"rec\":%s,\"free\":%ld,\"more\":%s,\"files\":[", vidRec ? "true" : "false", cardFreeNowMb(),
+  snprintf(head, sizeof xb->head, "{\"card\":true,\"rec\":%s,\"free\":%ld,\"more\":%s,\"files\":[", vidRec ? "true" : "false", cardFreeNowMb(),
            more ? "true" : "false");
   if (httpd_resp_send_chunk(r, head, strlen(head)) != ESP_OK) return ESP_FAIL;
   if (js.length() && httpd_resp_send_chunk(r, js.c_str(), js.length()) != ESP_OK) return ESP_FAIL;
@@ -911,17 +920,16 @@ static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type
 
 static esp_err_t hFile(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
-  static char path[CARD_PATH_MAX + 1];
-  if (!reqPath(r, path, sizeof path) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
-  return sendCardFile(r, path, "application/octet-stream");
+  if (!reqPath(r) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  return sendCardFile(r, xb->path, "application/octet-stream");
 }
 
 // Deletes one file. Never a folder, the video being recorded, or a photo waiting to be sent: the main loop may be
 // reading that one, and it goes by itself once the phone has it.
 static esp_err_t hFileDelete(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
-  static char path[CARD_PATH_MAX + 1];
-  if (!reqPath(r, path, sizeof path) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  if (!reqPath(r) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  const char *path = xb->path;
   if ((recFileBusy() && strcasecmp(path, recPath) == 0) || strncasecmp(path, "/kotoba/", 8) == 0) {
     httpd_resp_set_status(r, "409 Conflict");
     return httpd_resp_sendstr(r, "in use");

@@ -78,6 +78,13 @@ class Gemini(ctx: Context) {
             JSONObject(body).getJSONArray("candidates").getJSONObject(0).optString("finishReason") == "MAX_TOKENS"
         }.getOrDefault(false)
 
+        /**
+         * How long to wait for an answer. Short ones normally take 1 to 4 s; now and then one never comes, and every
+         * later question waits behind it, so those are given up sooner. Looking things up takes longer.
+         */
+        fun patienceMs(sound: Boolean, search: Boolean, maxTokens: Int): Int =
+            if (maxTokens > MAX_TOKENS) 60_000 else if (search) 30_000 else if (sound) 15_000 else 20_000
+
         const val MAX_TOKENS = 1500        // a sentence with its word list and card, or a spoken answer
         const val MAX_TOKENS_LONG = 6000   // the recap with its cards, the journal, a day's summary
     }
@@ -186,9 +193,9 @@ class Gemini(ctx: Context) {
     // ---------------------------------------------------------------- HTTP
     private class Http(val code: Int, val body: String)
 
-    private suspend fun post(model: String, body: String): Http {
+    private suspend fun post(model: String, body: String, readMs: Int = 60_000): Http {
         val t0 = System.currentTimeMillis()
-        val h = postInner(model, body)
+        val h = postInner(model, body, readMs)
         val secs = (System.currentTimeMillis() - t0) / 1000.0
         // Failures and slow answers go in the log (the reason Gemini gave, shortened)
         if (h.code != 200) AppState.log("AI: $model answered ${if (h.code < 0) "nothing (${h.body.take(80)})" else
@@ -197,12 +204,12 @@ class Gemini(ctx: Context) {
         return h
     }
 
-    private suspend fun postInner(model: String, body: String): Http = withContext(Dispatchers.IO) {
+    private suspend fun postInner(model: String, body: String, readMs: Int): Http = withContext(Dispatchers.IO) {
         val c = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 15000
-            c.readTimeout = 60000
+            c.readTimeout = readMs
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("x-goog-api-key", settings.apiKey)
@@ -329,10 +336,11 @@ class Gemini(ctx: Context) {
             triedAny = true
             var useSearch = search && System.currentTimeMillis() >= searchOffUntil
             var searchRefused = false
+            var askedAgain = false
             for (attempt in 0 until 6) {
                 val body = buildRequest(system, parts, json, useSearch, temperature, dropped[model] ?: 0, maxTokens)
                 val t0 = System.currentTimeMillis()
-                val h = post(model, body)
+                val h = post(model, body, patienceMs(hasAudio, useSearch, maxTokens))
                 if (countsAsCall(h.code)) countCall(model)
                 if (h.code == 200) AppState.log("$model: answered in ${System.currentTimeMillis() - t0} ms")   // failures: post()
                 if (h.code == 200) {
@@ -361,6 +369,8 @@ class Gemini(ctx: Context) {
                 val msg = errorMessage(h)
                 lastError = "$model: $msg"
                 when {
+                    // Something you said: ask once more (without looking things up) before saying it failed
+                    h.code == TIMED_OUT && hasAudio && !askedAgain -> { askedAgain = true; useSearch = false }
                     h.code == TIMED_OUT -> return AiResult(false, "", model, "Gemini took too long to answer")
                     h.code < 0 -> return AiResult(false, "", model, "No internet connection", noConnection = true)
                     // Search has its own allowance (none on some free models): try the same model without it before

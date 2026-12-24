@@ -140,7 +140,6 @@ class ScreensTest {
     @Test fun cardOldClip() { card("card_old", null); says("Couldn't load the files") }     // (this stand-in has no video list either)
     @Test fun cardNoWifi() { tab(Nav.HISTORY); Settings.get(ctx).clipWifi = true; AppState.clipWifi.value = "off"; shoot("card_no_wifi") { com.kotobalens.video.ClipCardScreen("Storage") {} }; says("Waiting for the clip's Wi-Fi") }
     @Test fun cardNotConnected() { tab(Nav.HISTORY); AppState.conn.value = AppState.Conn.OFF; shoot("card_not_connected") { com.kotobalens.video.ClipCardScreen("Storage") {} }; says("The clip isn't connected") }
-    @Test fun storage() { tab(Nav.HISTORY); Nav.historyView.value = "photos"; shoot("storage") { HistoryScreen() }; says("Files on the clip"); Nav.historyView.value = "days" }
     @Test fun homeLight() { tab(Nav.HOME); shoot("home_light", "light") { HomeScreen() } }
     @Test @Config(qualifiers = "w400dp-h1700dp-xhdpi") fun homeAsking() {
         tab(Nav.HOME)
@@ -183,5 +182,5 @@ class ScreensTest {
     @Test fun settingsWifi() = page("wifi")
     @Test fun settingsPrivacy() = page("privacy")
     @Test @Config(qualifiers = "w400dp-h2200dp-xhdpi") fun video() { tab(Nav.CLIP); shoot("video") { com.kotobalens.video.VideoScreen({}) } }
-    @Test @Config(qualifiers = "w400dp-h1800dp-xhdpi") fun storage() { tab(Nav.HISTORY); shoot("storage") { StorageScreen({}) } }
+    @Test @Config(qualifiers = "w400dp-h1800dp-xhdpi") fun storage() { tab(Nav.HISTORY); shoot("storage") { StorageScreen({}) }; says("Files on the clip") }
 }

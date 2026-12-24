@@ -2,6 +2,17 @@
 // Part of the KotobaLens sketch: the Arduino tools join every .ino here into one file, KotobaLens.ino
 // first and then the rest in name order, so shared state and types live in KotobaLens.ino.
 
+// The main loop does nothing else while a photo is taken and offered: says so in the log when that was long.
+static void photoTook(uint32_t since) {
+  static uint32_t told = 0;
+  uint32_t ms = millis() - since;
+  if (ms < 1500 || (told && millis() - told < 60000)) return;
+  told = millis();
+  char m[70];
+  snprintf(m, sizeof m, "Taking a photo held the clip up for %.1f s", ms / 1000.0f);
+  sendLog(m);
+}
+
 void captureNow(uint8_t reason) {
   if (vidRun) {                                // video is running: send its newest frame
     uint8_t *buf; size_t len;
@@ -12,6 +23,7 @@ void captureNow(uint8_t reason) {
     free(buf);
     return;
   }
+  uint32_t t0 = millis();
   if (!cameraStart()) { sendLog("Camera failed to start"); return; }
   camera_fb_t *fb = esp_camera_fb_get();       // drop one frame so the photo is fresh
   if (fb) esp_camera_fb_return(fb);
@@ -30,6 +42,7 @@ void captureNow(uint8_t reason) {
     }
     cameraFull(false);
   }
+  photoTook(t0);
   if (cfg.camSleep && !voiceOn()) cameraStop();   // with voice commands on, a stopped camera may not get its memory back
 }
 
@@ -77,6 +90,7 @@ void autoCheck() {
         else sendPhoto(fb, REASON_AUTO, diff > 255 ? 255 : diff);
       }
       if (full) { if (fb) esp_camera_fb_return(fb); fb = nullptr; cameraFull(false); }
+      photoTook(lastCheckMs);
     }
     if (fb) esp_camera_fb_return(fb);
   }

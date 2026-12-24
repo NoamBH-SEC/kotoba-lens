@@ -17,4 +17,10 @@ class GeminiJsonTest {
         assertNull(Gemini.parseJson("Sorry, I can't help with that."))
         assertNull(Gemini.parseJson("{\"sentence\": \"unfinished"))
     }
+
+    @Test fun shortAnswersAreGivenUpBeforeTheyHoldUpTheNextQuestion() {
+        assertEquals(15_000, Gemini.patienceMs(sound = true, search = false, maxTokens = Gemini.MAX_TOKENS))
+        assertEquals(30_000, Gemini.patienceMs(sound = true, search = true, maxTokens = Gemini.MAX_TOKENS))
+        assertEquals(60_000, Gemini.patienceMs(sound = false, search = false, maxTokens = Gemini.MAX_TOKENS_LONG))
+    }
 }

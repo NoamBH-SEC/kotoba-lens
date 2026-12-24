@@ -57,6 +57,7 @@ RTC_NOINIT_ATTR static uint32_t voiceStep, voiceChunks, voiceFreeInt, voiceFreeP
 static uint32_t lastStep = 0, lastChunks = 0, lastFreeInt = 0, lastFreePs = 0;
 static inline void vstep(uint32_t s) { voiceStep = s; }
 static uint32_t voiceStartedAt = 0;
+static volatile bool voiceWakeTold = false;   // ...and the phone has been told already
 static volatile bool voiceWake = false;   // the wake word was heard: a note for the main loop
 static volatile float voiceThreshold = 0; // the model's own detection threshold (logged once)
 static StreamBufferHandle_t voiceStream = nullptr;
@@ -218,7 +219,16 @@ static void voiceTask(void *) {
     }
     if (st > 0) {                                   // WAKENET_DETECTED: the wake word
       if ((int32_t)(millis() - voiceCooldownUntil) >= 0 && !talking()) {
-        if (secured) wakeRecordingBegin();         // record from the very next sound, no gap
+        // Record from the very next sound, no gap, and tell the phone right here: the main loop can be busy for
+        // seconds with a full-size photo, and "listening" then showed only after you had finished speaking. One
+        // try, never a wait (this task has to keep up with the microphone); if it fails, voiceLoop tells it.
+        bool told = false;
+        if (secured && wakeRecordingBegin()) {
+          uint8_t m[3] = {MSG_EVENT, EV_TALK_START, PURPOSE_WAKE};
+          told = txChar && txChar->notify(m, sizeof m, connHandle);
+          led(true);
+        }
+        voiceWakeTold = told;
         voiceWake = true;
         voiceCooldownUntil = millis() + 2500;      // one at a time
       }
@@ -499,7 +509,7 @@ void voiceLoop() {
   snprintf(m, sizeof m, "Heard \"%s\": listening", voiceWordName());
   sendLog(m);
   led(true);
-  sendEvent(EV_TALK_START, PURPOSE_WAKE);
+  if (!voiceWakeTold) sendEvent(EV_TALK_START, PURPOSE_WAKE);
   beepKind(9);                                      // (if a speaker is fitted; recorded too, which is harmless)
 }
 
