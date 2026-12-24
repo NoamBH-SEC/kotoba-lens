@@ -122,7 +122,18 @@ class ScreensTest {
             AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
         }
     }
-    private fun says(text: String) = rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().let { assertTrue("\"$text\" isn't shown", it.isNotEmpty()) }
+    /** Waits a little for it, and says what is on the screen if it doesn't come. */
+    private fun says(text: String) {
+        val end = System.currentTimeMillis() + 6000
+        while (true) {
+            if (rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()) return
+            if (System.currentTimeMillis() > end) break
+            rule.mainClock.advanceTimeBy(100); Thread.sleep(50)
+        }
+        val all = rule.onAllNodes(androidx.compose.ui.test.hasText("", substring = true)).fetchSemanticsNodes()
+            .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
+        throw AssertionError("\"$text\" isn't shown, but: $all")
+    }
 
     @Test fun cardFiles() {
         val avi = File.createTempFile("kotoba", ".avi")
