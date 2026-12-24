@@ -101,6 +101,11 @@ void cardFreeRefresh() {
   cardFreeBusy = true;
   if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 3, nullptr, 0) != pdPASS) cardFreeBusy = false;
 }
+// The card was taken out while it was in use: let go of it, so the next look for a card starts afresh. Main loop only.
+void sdDropGone() {
+  if (sdMounted && !recFileBusy() && !cardFreeBusy) sdUnmount();
+}
+
 static bool wasLive = false;
 static bool vidRolling = false;        // starting the next file of the same recording (no beep)
 
@@ -733,23 +738,37 @@ static bool goodName(const char *n) {
   return n[0] != '.';
 }
 
-static esp_err_t hList(httpd_req_t *r) {
-  if (!keyOk(r)) return deny(r);
-  httpd_resp_set_type(r, "application/json");
-  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+// Looks after the card before a list: 0 no card, 1 busy (its free space is being counted), 2 ready.
+// The web server never mounts or unmounts it: it asks the main loop and waits a moment.
+static int cardForList() {
+  if (sdMounted && !recFileBusy() && !cardFreeBusy && !sdAnswers()) {   // taken out
+    sdGoneRequest = true;
+    for (int i = 0; i < 40 && sdGoneRequest; i++) delay(50);
+  }
   if (!sdMounted && !vidRec) {                 // look for the card now (the main loop mounts it), not in 3 hours
     sdMountRequest = true;
     for (int i = 0; i < 80 && sdMountRequest; i++) delay(50);
   }
-  if (!sdMounted) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
+  if (!sdMounted) return 0;
   // The card's free space is being counted (once, after the card is mounted): it holds the card, so answer
   // at once instead of waiting behind it; the app asks again in a few seconds
-  if (cardFreeBusy) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
-  if (!vidRec && cardFreeMb < 0) cardFreeRefresh();   // unknown (the count failed): count again, list next time
-  if (cardFreeBusy) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
+  if (!cardFreeBusy && !vidRec && cardFreeMb < 0) cardFreeRefresh();   // unknown (the count failed): count again
+  return cardFreeBusy ? 1 : 2;
+}
+static long cardFreeNowMb() {
+  return vidRec && !recFreeGuess ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1L : (long)cardFreeMb);
+}
+
+static esp_err_t hList(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  httpd_resp_set_type(r, "application/json");
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  int state = cardForList();
+  if (state == 0) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
+  if (state == 1) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
   uint32_t t0 = millis();
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +
-              (vidRec && !recFreeGuess ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1L : (long)cardFreeMb)) + ",\"files\":[";
+              cardFreeNowMb() + ",\"files\":[";
   File dir = card().open("/video");
   int count = 0;
   uint8_t h[AVI_HDR_LEN];
@@ -787,6 +806,134 @@ static bool sendAll(httpd_req_t *r, const uint8_t *d, size_t n) {
     d += s; n -= s;
   }
   return true;
+}
+
+// The path in ?p=, decoded and checked. (Buffers are static: this server handles one request at a time.)
+static bool reqPath(httpd_req_t *r, char *out, size_t n) {
+  static char q[513], enc[513];
+  if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK || httpd_query_key_value(q, "p", enc, sizeof enc) != ESP_OK) return false;
+  return cardPath(enc, out, n);
+}
+
+// The card explorer: what's in one folder (?p=/video). Sub-folders have "d":1; the clip's own videos also have their
+// length, frame rate and size. At most 300 entries ("more" says there are others).
+static esp_err_t hDir(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  httpd_resp_set_type(r, "application/json");
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  static char path[CARD_PATH_MAX + 1];
+  if (!reqPath(r, path, sizeof path)) { httpd_resp_set_status(r, "400 Bad Request"); return httpd_resp_sendstr(r, "{}"); }
+  int state = cardForList();
+  if (state == 0) return httpd_resp_sendstr(r, "{\"card\":false,\"files\":[]}");
+  if (state == 1) return httpd_resp_sendstr(r, "{\"card\":true,\"busy\":true,\"files\":[]}");
+  File dir = card().open(path);
+  if (!dir || !dir.isDirectory()) {
+    if (dir) dir.close();
+    return httpd_resp_sendstr(r, "{\"card\":true,\"gone\":true,\"files\":[]}");
+  }
+  uint32_t t0 = millis();
+  bool videos = strcmp(path, "/video") == 0, more = false;
+  int count = 0;
+  String js;
+  js.reserve(8192);
+  static uint8_t h[AVI_HDR_LEN];
+  static char name[300], e[480];
+  for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+    if (count >= 300) { more = true; f.close(); break; }
+    if (jsonName(f.name(), name, sizeof name)) {
+      int k;
+      if (f.isDirectory()) k = snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"d\":1}", count ? "," : "", name);
+      else {
+        k = snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"b\":%lu,\"t\":%ld", count ? "," : "", name, (unsigned long)f.size(), (long)f.getLastWrite());
+        if (videos && goodName(f.name())) {
+          uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
+          size_t got = f.read(h, sizeof h);
+          aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
+          float fps = scale ? (float)rate / scale : 0;
+          bool busy = recFileBusy() && strcmp(recPath + 7, f.name()) == 0;
+          k += snprintf(e + k, sizeof e - k, ",\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s", fps > 0 ? slots / fps : 0.0f, fps, w, hh,
+                        busy ? "true" : "false");
+        }
+        k += snprintf(e + k, sizeof e - k, "}");
+      }
+      if (k > 0 && k < (int)sizeof e) { js += e; count++; }
+    }
+    f.close();
+  }
+  dir.close();
+  if (millis() - t0 > 3000) {
+    char m[90];
+    snprintf(m, sizeof m, "Card folder list took %lu s (%d entries)", (unsigned long)((millis() - t0) / 1000), count);
+    sendLog(m);
+  }
+  static char head[110];
+  snprintf(head, sizeof head, "{\"card\":true,\"rec\":%s,\"free\":%ld,\"more\":%s,\"files\":[", vidRec ? "true" : "false", cardFreeNowMb(),
+           more ? "true" : "false");
+  if (httpd_resp_send_chunk(r, head, strlen(head)) != ESP_OK) return ESP_FAIL;
+  if (js.length() && httpd_resp_send_chunk(r, js.c_str(), js.length()) != ESP_OK) return ESP_FAIL;
+  if (httpd_resp_send_chunk(r, "]}", 2) != ESP_OK) return ESP_FAIL;
+  return httpd_resp_send_chunk(r, nullptr, 0);
+}
+
+// Sends one file from the card, or the part of it asked for (Range).
+static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type) {
+  if (recFileBusy() && strcasecmp(path, recPath) == 0) {
+    httpd_resp_set_status(r, "409 Conflict");
+    return httpd_resp_sendstr(r, "Still recording: stop the video first");
+  }
+  if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  File f = card().open(path);
+  if (!f || f.isDirectory()) { if (f) f.close(); httpd_resp_send_404(r); return ESP_OK; }
+  uint32_t size = f.size(), start = 0, end = size ? size - 1 : 0;
+  char range[48];
+  bool partial = httpd_req_get_hdr_value_str(r, "Range", range, sizeof range) == ESP_OK && byteRange(range, size, &start, &end);
+  uint32_t left = size ? end - start + 1 : 0;
+  char hdr[260];
+  int hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
+                    partial ? "206 Partial Content" : "200 OK", type, (unsigned long)left);
+  if (partial) hl += snprintf(hdr + hl, sizeof hdr - hl, "Content-Range: bytes %lu-%lu/%lu\r\n", (unsigned long)start, (unsigned long)end, (unsigned long)size);
+  hl += snprintf(hdr + hl, sizeof hdr - hl, "\r\n");
+  const size_t B = 16384;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(B, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!buf) buf = (uint8_t *)ps_malloc(B);
+  bool ok = buf && sendAll(r, (const uint8_t *)hdr, hl) && f.seek(start);
+  while (ok && left) {
+    size_t n = f.read(buf, left < B ? left : B);
+    if (n == 0) break;                         // (the card was taken out: the phone sees the file end early)
+    ok = sendAll(r, buf, n);
+    left -= n;
+  }
+  free(buf);
+  f.close();
+  httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
+  return ESP_OK;
+}
+
+static esp_err_t hFile(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  static char path[CARD_PATH_MAX + 1];
+  if (!reqPath(r, path, sizeof path) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  return sendCardFile(r, path, "application/octet-stream");
+}
+
+// Deletes one file. Never a folder, the video being recorded, or a photo waiting to be sent: the main loop may be
+// reading that one, and it goes by itself once the phone has it.
+static esp_err_t hFileDelete(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  static char path[CARD_PATH_MAX + 1];
+  if (!reqPath(r, path, sizeof path) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
+  if ((recFileBusy() && strcasecmp(path, recPath) == 0) || strncasecmp(path, "/kotoba/", 8) == 0) {
+    httpd_resp_set_status(r, "409 Conflict");
+    return httpd_resp_sendstr(r, "in use");
+  }
+  if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  File f = card().open(path);
+  bool file = f && !f.isDirectory();
+  uint32_t size = file ? (uint32_t)f.size() : 0;
+  if (f) f.close();
+  if (!file || !card().remove(path)) { httpd_resp_send_404(r); return ESP_OK; }
+  if (cardFreeMb >= 0) cardFreeMb += (int32_t)(size / 1048576UL);
+  return httpd_resp_sendstr(r, "deleted");
 }
 
 static esp_err_t hDownload(httpd_req_t *r) {
@@ -989,6 +1136,8 @@ void videoServersStart() {
         {"/api/list", HTTP_GET, hList, nullptr},
         {"/v/*", HTTP_GET, hDownload, nullptr}, {"/del", HTTP_POST, hDelete, nullptr},
         {"/model", HTTP_POST, hModel, nullptr},
+        {"/api/dir", HTTP_GET, hDir, nullptr}, {"/api/file", HTTP_GET, hFile, nullptr},
+        {"/api/remove", HTTP_POST, hFileDelete, nullptr},
       };
       for (auto &x : u) httpd_register_uri_handler(httpFiles, &x);
     } else httpFiles = nullptr;

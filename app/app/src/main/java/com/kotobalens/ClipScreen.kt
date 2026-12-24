@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun ClipScreen() {
+    if (Nav.clipView.value == "files") { com.kotobalens.video.ClipCardScreen("Video", onBack = { Nav.clipView.value = "video" }); return }
     if (Nav.clipView.value == "video") { com.kotobalens.video.VideoScreen(onBack = { Nav.clipView.value = "main" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)

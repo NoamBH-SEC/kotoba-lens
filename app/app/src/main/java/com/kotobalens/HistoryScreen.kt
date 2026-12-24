@@ -95,6 +95,7 @@ fun HistoryScreen() {
         androidx.activity.compose.BackHandler { view = "days" }
         StorageScreen(onBack = { view = "days" }); return
     }
+    if (view == "files") { com.kotobalens.video.ClipCardScreen("Storage", onBack = { view = "photos" }); return }
     val ctx = LocalContext.current
     val s = Settings.get(ctx)
     s.changes.collectAsState().value

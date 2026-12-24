@@ -69,6 +69,7 @@
 #include "mic_level.h"
 #include "talk_recorder.h"
 #include "voice_life.h"
+#include "card_path.h"
 #include "ota_guard.h"
 #include "esp_wn_iface.h"
 #include "esp_wn_models.h"
@@ -168,6 +169,7 @@ uint64_t cardFreeBytes() {
 }
 uint32_t sdRetryAt = 0;
 volatile bool sdMountRequest = false;   // the web server asks; only the main loop mounts the card
+volatile bool sdGoneRequest = false;    // the web server found that the card doesn't answer any more
 uint16_t sdQueued = 0;
 const uint32_t SD_RETRY_MS = 3UL * 60 * 60 * 1000;   // look for a card every 3 hours (or when asked)
 
@@ -407,6 +409,7 @@ void loop() {
     sendLog(m);
   }
 
+  if (sdGoneRequest) { sdDropGone(); sdGoneRequest = false; }
   if (sdMountRequest) { sdRetryAt = millis(); sdReady(); sdMountRequest = false; }   // asked by the video list
   wifiStep();
   if (!secured && wifiState != WS_OFF) { wifiOff(WS_OFF); wifiWanted = false; }

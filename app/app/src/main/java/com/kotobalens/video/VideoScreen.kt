@@ -96,7 +96,6 @@ fun VideoScreen(onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf<ClipVideos.Item?>(null) }
     var making by remember { mutableStateOf<((Int) -> Unit)?>(null) }      // asks: as filmed, or smooth 60 fps
     var tick by remember { mutableStateOf(0) }
-    val canSmooth = remember { FrameGen.available(ctx) }
 
     BackHandler { if (live) live = false else onBack() }
 
@@ -192,6 +191,7 @@ fun VideoScreen(onBack: () -> Unit) {
         if (lastMsg.isNotEmpty() && current == null) Hint(lastMsg, Modifier.padding(start = K.s16, top = K.s8))
 
         // ---- On the clip's card
+        Group { ListRow("Files on the clip", sub = "Watch videos and look through the memory card", icon = KIcons.Folder) { com.kotobalens.Nav.clipView.value = "files" } }
         Title("On the clip's card")
         val l = listing
         when {
@@ -297,16 +297,7 @@ fun VideoScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(K.s32))
     }
 
-    making?.let { go ->
-        AlertDialog(shape = K.floating, containerColor = K.Panel,
-            onDismissRequest = { making = null },
-            title = { Text("Make a 720p video") },
-            text = { Text(if (canSmooth) "As filmed keeps the clip's frame rate (about 35 fps) and is quick. Smooth 60 fps adds " +
-                "AI frames in between: smoother, but a few minutes per minute of video." else "Makes a 720p MP4 at the clip's frame rate.") },
-            confirmButton = { Button(onClick = { making = null; go(0) }) { Text("As filmed") } },
-            dismissButton = { if (canSmooth) OutlinedButton(onClick = { making = null; go(60) }) { Text("Smooth 60 fps") } },
-        )
-    }
+    making?.let { go -> MakeDialog(onClose = { making = null }) { go(it) } }
 
     confirmDelete?.let { v ->
         AlertDialog(shape = K.floating, containerColor = K.Panel,
@@ -429,12 +420,12 @@ fun VideoSizeChoice(s: Settings, dark: Boolean = false) {
 
 private val dateFmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
 
-private fun clock(sec: Int): String = if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
+internal fun clock(sec: Int): String = if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
     else "%d:%02d".format(sec / 60, sec % 60)
 
-private fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
+internal fun mb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.2f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 
-private fun wifiLine(state: String, ip: String, s: Settings, network: String = ""): String = when (state) {
+internal fun wifiLine(state: String, ip: String, s: Settings, network: String = ""): String = when (state) {
     "ready" -> "On \"$network\""
     "connecting" -> "The clip is joining \"$network\"…"
     "failed" -> "The clip couldn't join \"$network\" yet. Check the password, and that it's on 2.4 GHz."

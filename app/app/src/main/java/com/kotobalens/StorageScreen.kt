@@ -138,6 +138,8 @@ fun StorageScreen(onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             SubHeader("Photos and storage", "History", onBack = onBack)
+            Group { ListRow("Files on the clip", sub = "Videos and photos on its memory card", icon = KIcons.Folder) { Nav.historyView.value = "files" } }
+            Title("On this phone")
             Hint(usage, Modifier.padding(start = K.s16))
             TimeRangePicker(range, "Which time")
             val sel = inRange

@@ -19,24 +19,33 @@ object ClipVideos {
     data class Listing(val recording: Boolean, val freeMb: Long, val files: List<Item>, val card: Boolean,
                        val busy: Boolean = false)
 
+    /** The clip's file page. (Changed only by tests, which stand in for the clip.) */
+    @Volatile internal var port = 81
     fun ip() = AppState.clipIp.value
     fun key() = AppState.clipPageKey.value
     fun ready() = AppState.clipWifi.value == "ready" && ip().isNotEmpty() && key().isNotEmpty()
 
     fun streamPath() = "/stream?k=${key()}"
 
+    private class NoRoom(message: String) : IOException(message)
+    private const val KEEP_FREE = 50_000_000L       // don't fill the phone to the last byte
+
     /** One list request at a time: the clip answers one at a time, so extra ones only queue up and time out. */
     private val listLock = java.util.concurrent.locks.ReentrantLock()
 
     fun list(ctx: Context): Listing {
         if (!ready()) throw IOException("The clip isn't on Wi-Fi")
+        return oneAtATime { listNow(ctx) }
+    }
+
+    internal fun <T> oneAtATime(ask: () -> T): T {
         if (!listLock.tryLock(45, java.util.concurrent.TimeUnit.SECONDS)) throw IOException("Still waiting for the last list")
-        try { return listNow(ctx) } finally { listLock.unlock() }
+        try { return ask() } finally { listLock.unlock() }
     }
 
     private fun listNow(ctx: Context): Listing {
         // The clip answers one request at a time on this port, so a download in progress delays the list
-        val (code, body) = ClipHttp.get(ctx, ip(), 81, "/api/list?k=${key()}", readMs = 40_000, max = HttpLimits.MAX_LIST)
+        val (code, body) = ClipHttp.get(ctx, ip(), port, "/api/list?k=${key()}", readMs = 40_000, max = HttpLimits.MAX_LIST)
         if (code != 200) throw IOException("The clip answered $code")
         val o = JSONObject(String(body))
         val arr = o.optJSONArray("files")
@@ -49,16 +58,17 @@ object ClipVideos {
     }
 
     fun delete(ctx: Context, name: String): Boolean = runCatching {
-        ClipHttp.request(ctx, ip(), 81, "POST", "/del?k=${key()}&n=$name").use { it.code == 200 }
+        ClipHttp.request(ctx, ip(), port, "POST", "/del?k=${key()}&n=$name").use { it.code == 200 }
     }.getOrDefault(false)
 
     /**
      * Downloads a video into `dest`, carrying on from where an earlier try stopped (dest + ".part").
      * progress(bytes so far, total). A resumed answer must continue exactly where the part file ends
      * (HttpLimits.resumePlan), and the finished file must be exactly the size the clip stated and start like an
-     * AVI file; otherwise it isn't kept.
+     * AVI file; otherwise it isn't kept. [address] and [avi] are for other files on the card (ClipFiles).
      */
-    fun download(ctx: Context, name: String, dest: File, cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
+    fun download(ctx: Context, name: String, dest: File, cancelled: () -> Boolean, address: () -> String = { "/v/$name?k=${key()}" },
+                 avi: Boolean = true, progress: (Long, Long) -> Unit) {
         val part = File(dest.path + ".part")
         var have = if (part.exists()) part.length() else 0L
         var tries = 0
@@ -66,10 +76,12 @@ object ClipVideos {
         while (true) {
             try {
                 val headers = if (have > 0) mapOf("Range" to "bytes=$have-") else emptyMap()
-                ClipHttp.request(ctx, ip(), 81, "GET", "/v/$name?k=${key()}", headers, readMs = 20_000).use { r ->
+                ClipHttp.request(ctx, ip(), port, "GET", address(), headers, readMs = 20_000).use { r ->
                     if (r.code == 409) throw IOException("The clip is still recording this video")
                     val (from, total) = HttpLimits.resumePlan(r.code, have, r.length, r.header("content-range"), HttpLimits.MAX_VIDEO)
                     have = from
+                    val room = part.absoluteFile.parentFile?.usableSpace ?: Long.MAX_VALUE
+                    if (room < total - have + KEEP_FREE) throw NoRoom("Not enough space on the phone: this needs ${(total - have) / 1_000_000} MB")
                     RandomAccessFile(part, "rw").use { out ->
                         out.setLength(have); out.seek(have)
                         copy(r.body, out, total - have, cancelled) { have += it; progress(have, total) }
@@ -80,16 +92,16 @@ object ClipVideos {
                 break
             } catch (e: IOException) {
                 if (e is HttpLimits.TooBig) { part.delete(); throw e }
-                if (cancelled() || ++tries > 5 || e.message?.contains("still recording") == true) throw e
+                if (e is NoRoom || cancelled() || ++tries > 5 || e.message?.contains("still recording") == true) throw e
                 Thread.sleep(2000)            // Wi-Fi hiccup: try again from where it stopped
             }
         }
         // Exactly the size the clip stated, and an AVI file: anything else is not kept as a video
         val head = ByteArray(12)
         val headOk = runCatching { RandomAccessFile(part, "r").use { it.readFully(head) }; true }.getOrDefault(false)
-        if (part.length() != completeTotal || !headOk || !HttpLimits.looksLikeAvi(head)) {
+        if (part.length() != completeTotal || avi && (!headOk || !HttpLimits.looksLikeAvi(head))) {
             part.delete()
-            throw IOException("The downloaded video is incomplete or damaged; download it again")
+            throw IOException("The downloaded file is incomplete or damaged; download it again")
         }
         if (dest.exists()) dest.delete()
         if (!part.renameTo(dest)) throw IOException("Couldn't save the file")

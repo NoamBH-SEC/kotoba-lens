@@ -102,6 +102,45 @@ class ScreensTest {
 
     @Test fun home() { tab(Nav.HOME); shoot("home") { HomeScreen() } }
     @Test @Config(qualifiers = "w400dp-h2000dp-xhdpi") fun homeAll() { tab(Nav.HOME); shoot("home_all") { HomeScreen() } }
+    /** The clip's card explorer, with a stand-in for the clip that gives [answer] to every list. */
+    private fun card(name: String, answer: String?, frame: ByteArray? = null) {
+        tab(Nav.HISTORY)
+        val srv = java.net.ServerSocket(0)
+        val t = Thread { runCatching { while (true) srv.accept().use { so ->
+            val req = so.getInputStream().bufferedReader().readLine() ?: ""
+            val body = if ("/api/dir" in req) answer?.toByteArray() else if ("/api/file" in req) frame else null
+            val head = if (body == null) "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n" else "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n"
+            so.getOutputStream().apply { write(head.toByteArray()); body?.let { write(it) }; flush() }
+        } } }.apply { isDaemon = true; start() }
+        com.kotobalens.video.ClipVideos.port = srv.localPort
+        Settings.get(ctx).clipWifi = true
+        AppState.clipWifi.value = "ready"; AppState.clipIp.value = "127.0.0.1"; AppState.clipPageKey.value = "k"
+        try { shoot(name, wait = 3000) { com.kotobalens.video.ClipCardScreen("Storage") {} } }
+        finally {
+            srv.close(); t.interrupt()
+            com.kotobalens.video.ClipVideos.port = 81
+            AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
+        }
+    }
+    private fun says(text: String) = rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().let { assertTrue("\"$text\" isn't shown", it.isNotEmpty()) }
+
+    @Test fun cardFiles() {
+        val avi = File.createTempFile("kotoba", ".avi")
+        com.kotobalens.video.AviWriter(avi, 640, 480).use { w -> val p = photo(0xFF5B9BD5.toInt(), 0xFFCFE3F2.toInt()); repeat(3) { w.addFrame(p, p.size, it * 30_000L) } }
+        card("card_files", """{"card":true,"rec":false,"free":20480,"more":false,"files":[{"n":"old","d":1},
+            {"n":"V_1766500000.avi","b":84000000,"t":1766500040,"s":42.0,"f":34.8,"w":960,"h":540,"busy":false},
+            {"n":"V_1766510000.avi","b":9000000,"t":1766510040,"s":0.0,"f":0.0,"w":960,"h":540,"busy":true},
+            {"n":"notes.txt","b":120,"t":315532800}]}""", avi.readBytes())
+        says("notes.txt"); says("0:42"); says("Recording now"); says("20.0 GB free")
+    }
+    @Test fun cardMissing() { card("card_missing", """{"card":false,"files":[]}"""); says("No memory card in the clip") }
+    @Test fun cardFolderGone() { card("card_gone", """{"card":true,"gone":true,"files":[]}"""); says("This folder isn't there") }
+    @Test fun cardEmpty() { card("card_empty", """{"card":true,"rec":false,"free":100,"files":[]}"""); says("No videos yet") }
+    @Test fun cardGarbage() { card("card_garbage", "<html>not a list"); says("Couldn't load the files") }
+    @Test fun cardOldClip() { card("card_old", null); says("Couldn't load the files") }     // (this stand-in has no video list either)
+    @Test fun cardNoWifi() { tab(Nav.HISTORY); Settings.get(ctx).clipWifi = true; AppState.clipWifi.value = "off"; shoot("card_no_wifi") { com.kotobalens.video.ClipCardScreen("Storage") {} }; says("Waiting for the clip's Wi-Fi") }
+    @Test fun cardNotConnected() { tab(Nav.HISTORY); AppState.conn.value = AppState.Conn.OFF; shoot("card_not_connected") { com.kotobalens.video.ClipCardScreen("Storage") {} }; says("The clip isn't connected") }
+    @Test fun storage() { tab(Nav.HISTORY); Nav.historyView.value = "photos"; shoot("storage") { HistoryScreen() }; says("Files on the clip"); Nav.historyView.value = "days" }
     @Test fun homeLight() { tab(Nav.HOME); shoot("home_light", "light") { HomeScreen() } }
     @Test @Config(qualifiers = "w400dp-h1700dp-xhdpi") fun homeAsking() {
         tab(Nav.HOME)

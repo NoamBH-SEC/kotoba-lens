@@ -126,6 +126,17 @@ void sdSendOne() {
 }
 
 
+// Is the card really still there? Reads one block from the card itself: cardType() and FAT can answer from memory
+// long after it was taken out.
+bool sdAnswers() {
+  static uint8_t block[512] __attribute__((aligned(4)));   // (only the web server's task calls this)
+  for (int i = 0; sdMounted && i < 2; i++) {               // (twice: one bad read isn't a missing card)
+    if (sdIsMmc ? SD_MMC.readRAW(block, 0) : SD.readRAW(block, 0)) return true;
+    delay(20);
+  }
+  return false;
+}
+
 // "Check microSD card now" in the app.
 void sdCheckNow() {
   sdRetryAt = millis();
