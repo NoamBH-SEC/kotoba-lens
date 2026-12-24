@@ -129,15 +129,16 @@ class ScreensTest {
     /** Waits a little for it, and says what is on the screen if it doesn't come. */
     private fun says(text: String) {
         val end = System.currentTimeMillis() + 6000
+        var turns = 0
         while (true) {
             if (rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()) return
             if (System.currentTimeMillis() > end) break
-            rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(50)
+            rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(50); turns++
         }
         val all = rule.onAllNodes(androidx.compose.ui.test.hasText("", substring = true)).fetchSemanticsNodes()
             .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
-        with(rule) { println("TREE " + onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).printToString(100).replace("\n", "\nTREE ")) }
-        throw AssertionError("\"$text\" isn't shown, but: $all")
+        val tree = rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).printToString(100).replace("\n", "\nTREE ")
+        throw AssertionError("\"$text\" isn't shown after $turns turns, but: $all\nTREE $tree")
     }
 
     @Test fun cardFiles() {
