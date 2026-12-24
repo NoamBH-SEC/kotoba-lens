@@ -122,7 +122,7 @@ class Plan(private val times: DoubleArray, private val motions: List<Motion>, st
             return 0.9 * when {
                 !wide -> 0.0335
                 width >= 1900 -> 0.047
-                width >= 1200 -> if (fps > 27) 0.023 else if (fps > 20) 0.031 else 0.047
+                width >= 1200 -> if (fps > 27) 0.023 else if (fps > 22.5) 0.031 else 0.047   // (0.031: between the two sizes that run at 25)
                 else -> 0.0235
             }
         }
