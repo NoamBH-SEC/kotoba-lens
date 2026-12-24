@@ -133,6 +133,18 @@ class ScreensTest {
             {"n":"notes.txt","b":120,"t":315532800}]}""", avi.readBytes())
         says("notes.txt"); says("0:42"); says("Recording now"); says("20.0 GB free")
     }
+    /** Three in the queue: one coming over, one waiting, one that failed. */
+    @Test fun cardQueue() {
+        val jobs = com.kotobalens.video.VideoJobs
+        fun v(n: Int) = com.kotobalens.video.ClipVideos.Item("V_17665${n}0000.avi", 84_000_000, 42.0, 34.8, 960, 540, false)
+        jobs.add(ctx, jobs.Job.Download(v(0)), jobs.Job.Download(v(1)), jobs.Job.FromClip(v(2), 0))
+        jobs.failed(jobs.take(true)!!, "The clip isn't on Wi-Fi")
+        jobs.show(jobs.take(true)!!, "38 of 84 MB, 2.1 MB/s, 22 s left", 0.45f)
+        try {
+            card("card_queue", """{"card":true,"rec":false,"free":20480,"files":[${(0..3).joinToString { """{"n":"V_17665${it}0000.avi","b":84000000,"s":42.0,"f":34.8,"w":960,"h":540}""" }}]}""")
+            says("Downloading: 1 of 2"); says("22 s left"); says("Downloading 45%"); says("In the queue"); says("Try again"); says("Stop all")
+        } finally { jobs.cancelAll(); jobs.rows.value.toList().forEach { r -> jobs.cancel(r.id) }; jobs.rows.value = emptyList() }
+    }
     @Test fun cardMissing() { card("card_missing", """{"card":false,"files":[]}"""); says("No memory card in the clip") }
     @Test fun cardFolderGone() { card("card_gone", """{"card":true,"gone":true,"files":[]}"""); says("This folder isn't there") }
     @Test fun cardEmpty() { card("card_empty", """{"card":true,"rec":false,"free":100,"files":[]}"""); says("No videos yet") }

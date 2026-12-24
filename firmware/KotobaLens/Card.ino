@@ -9,9 +9,11 @@
 //  so a card can be added or removed at any time.
 // ---------------------------------------------------------------------
 void sdUnmount() {
+  fastFilesRelease();                // nothing may still be reading from it
   if (sdIsMmc) SD_MMC.end(); else SD.end();
   sdIsMmc = false;
   sdMounted = false;
+  fastFilesResume();
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, HIGH);       // LED off
 }
@@ -31,13 +33,13 @@ bool sdReady() {
   bool ok = false;
   SD_MMC.setPins(PIN_SD_SCK, PIN_SD_MOSI, PIN_SD_MISO);    // CLK, CMD, D0
   for (int freq : {SDMMC_FREQ_HIGHSPEED, SDMMC_FREQ_DEFAULT}) {
-    if (SD_MMC.begin("/sdcard", true, false, freq) && SD_MMC.cardType() != CARD_NONE) { ok = true; sdIsMmc = true; break; }
+    if (SD_MMC.begin("/sdcard", true, false, freq, 10) && SD_MMC.cardType() != CARD_NONE) { ok = true; sdIsMmc = true; break; }
     SD_MMC.end();
   }
   if (!ok) {                         // some cards only work in SPI mode
     SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
-    ok = SD.begin(PIN_SD_CS, SPI, 20000000) && SD.cardType() != CARD_NONE;
-    if (!ok) { SD.end(); ok = SD.begin(PIN_SD_CS, SPI, 10000000) && SD.cardType() != CARD_NONE; }
+    ok = SD.begin(PIN_SD_CS, SPI, 20000000, "/sd", 10) && SD.cardType() != CARD_NONE;
+    if (!ok) { SD.end(); ok = SD.begin(PIN_SD_CS, SPI, 10000000, "/sd", 10) && SD.cardType() != CARD_NONE; }
     sdIsMmc = false;
   }
   if (ok) {

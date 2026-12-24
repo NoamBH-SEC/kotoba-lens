@@ -16,11 +16,15 @@ import com.kotobalens.AppState
 import com.kotobalens.MainActivity
 import com.kotobalens.R
 import com.kotobalens.Settings
+import com.kotobalens.ui.counted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,53 +32,131 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * Video work that takes minutes: downloading recordings from the clip and turning them into 720p MP4s
- * (with optional AI smoothing). Runs one job at a time in a foreground service, so it keeps going with
- * the screen off; progress shows in the notification and on the Video screen.
+ * The queue of video work: getting files from the clip, and turning recordings into 720p MP4s (with optional AI
+ * smoothing). Files come over one after another, each as fast as it can; at the same time one video is being made, so
+ * a download never waits for that. Runs in a foreground service, so it keeps going with the screen off. The Video
+ * screen, the clip's files and the notification show it ([rows]).
  */
 object VideoJobs {
     sealed class Job(val label: String) {
         /** Download from the clip, then make the MP4. */
-        class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job("Video from ${item.name}")
+        class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job(whenMade(item))
         /** Only download from the clip (kept on the phone to convert later). */
-        class Download(val item: ClipVideos.Item) : Job("Downloading ${item.name}")
-        /** Download to watch it in the app: the clip keeps its copy, whatever "Delete after downloading" says. */
-        class Watch(val item: ClipVideos.Item) : Job("Getting ${item.name}")
+        class Download(val item: ClipVideos.Item) : Job(whenMade(item))
+        /** A recording that was cut short, watched while it comes over from its start: the clip keeps its copy, whatever "Delete after downloading" says. */
+        class Watch(val item: ClipVideos.Item) : Job(whenMade(item))
         /** Any other file on the clip's card, into Downloads (photos: the Gallery). */
-        class SaveFile(val entry: ClipFiles.Entry) : Job("Saving ${entry.name}")
+        class SaveFile(val entry: ClipFiles.Entry) : Job(entry.name)
         /** Make the MP4 from a video already on the phone. */
-        class Convert(val file: File, val smoothFps: Int, val takenAt: Long) : Job("Video from ${file.name}")
+        class Convert(val file: File, val smoothFps: Int, val takenAt: Long) : Job(file.name)
+
+        /** The clip's file it is about, if any. */
+        val clipName: String? get() = when (this) {
+            is FromClip -> item.name; is Download -> item.name; is Watch -> item.name; is SaveFile -> entry.name; is Convert -> null
+        }
+    }
+
+    enum class State { WAITING, DOWNLOADING, READY, MAKING, FAILED }      // READY: downloaded, waiting for its turn to be made
+
+    /** One line of the queue, as the screens show it. [part] is 0 to 1. */
+    data class Row(val id: Int, val job: Job, val state: State = State.WAITING, val text: String = "", val part: Float = 0f)
+
+    internal class Task(val id: Int, val job: Job) {
+        @Volatile var cancelled = false
+        @Volatile var converter: VideoConverter? = null
+        @Volatile var file: File? = null
     }
 
     data class Made(val name: String, val uri: String, val made: Long, val seconds: Double, val fps: Double, val smoothed: Boolean)
 
-    val queue = ConcurrentLinkedQueue<Job>()
-    val current = MutableStateFlow<Job?>(null)
-    val progress = MutableStateFlow("")
-    val fraction = MutableStateFlow(0f)
+    private val tasks = LinkedHashMap<Int, Task>()       // guarded by the object, like everything about the queue
+    private var ids = 0
+    /** Finished since the queue was last empty (for "2 of 5"). */
+    var finished = 0; private set
+    val rows = MutableStateFlow<List<Row>>(emptyList())
     val lastMessage = MutableStateFlow("")
     val changed = MutableStateFlow(0)     // the lists below changed
-    /** The clip is sending a file: it answers nothing else on that page until it's done. */
+    /** The clip is sending a file the slow way (older firmware): it answers nothing else on that page until it's done. */
     val downloading = MutableStateFlow(false)
-    @Volatile var cancel = false
-    @Volatile var converter: VideoConverter? = null
 
-    fun add(ctx: Context, job: Job) {
-        queue.add(job)
+    private val dateFmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
+    private fun whenMade(i: ClipVideos.Item) = if (i.takenAt > 0) synchronized(dateFmt) { dateFmt.format(Date(i.takenAt)) } else i.name
+
+    private fun same(a: Job, b: Job) = a::class == b::class && a.clipName == b.clipName &&
+        (a !is Job.Convert || a.file == (b as Job.Convert).file) && (a !is Job.SaveFile || a.entry.path == (b as Job.SaveFile).entry.path)
+
+    /** Adds to the queue, unless the same thing is in it already. */
+    fun add(ctx: Context, vararg jobs: Job) {
+        synchronized(this) {
+            for (job in jobs) {
+                val twin = rows.value.firstOrNull { same(it.job, job) }
+                if (twin != null && twin.state != State.FAILED && tasks[twin.id]?.cancelled == false) continue
+                if (twin?.state == State.FAILED) drop(twin.id)
+                if (rows.value.none { it.state != State.FAILED }) finished = 0
+                val t = Task(++ids, job)
+                tasks[t.id] = t
+                rows.value = rows.value + Row(t.id, job)
+            }
+        }
         changed.value++
+        start(ctx)
+    }
+
+    private fun start(ctx: Context) {
         val i = Intent(ctx, VideoService::class.java)
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
     }
 
-    fun cancelCurrent() {
-        cancel = true
-        converter?.cancelled = true
+    @Synchronized private fun drop(id: Int) { tasks.remove(id); rows.value = rows.value.filter { it.id != id } }
+
+    @Synchronized private fun set(id: Int, change: (Row) -> Row) { rows.value = rows.value.map { if (it.id == id) change(it) else it } }
+
+    /** Takes it out of the queue, or stops it if it's being worked on. What was downloaded is kept, to go on from later. */
+    fun cancel(id: Int) {
+        synchronized(this) {
+            val r = rows.value.firstOrNull { it.id == id } ?: return
+            val t = tasks[id]
+            if (t != null && (r.state == State.DOWNLOADING || r.state == State.MAKING)) {
+                t.cancelled = true
+                t.converter?.cancelled = true
+                set(id) { it.copy(text = "Stopping\u2026") }
+            } else drop(id)
+        }
+        changed.value++
     }
 
-    fun cancelAll() { queue.clear(); cancelCurrent(); changed.value++ }
+    fun cancelAll() { rows.value.forEach { cancel(it.id) } }
+
+    fun retry(ctx: Context, id: Int) { rows.value.firstOrNull { it.id == id && it.state == State.FAILED }?.let { add(ctx, it.job) } }
+
+    /** What the queue is doing with a file on the clip, or null. */
+    fun rowFor(rows: List<Row>, name: String) = rows.firstOrNull { it.job.clipName == name && it.job !is Job.Watch }
+
+    /** Something still has to come over from the clip, so it must stay on Wi-Fi. */
+    fun needsClip() = rows.value.any { it.state == State.DOWNLOADING || it.state == State.WAITING && it.job !is Job.Convert }
+
+    // ---- For the service
+    internal val live get() = rows.value.filter { it.state != State.FAILED }
+    /** The next one that needs the clip ([net]) or that is ready to be made. */
+    @Synchronized internal fun take(net: Boolean): Task? {
+        val r = rows.value.firstOrNull {
+            if (net) it.state == State.WAITING && it.job !is Job.Convert
+            else it.state == State.READY || it.state == State.WAITING && it.job is Job.Convert
+        } ?: return null
+        set(r.id) { it.copy(state = if (net) State.DOWNLOADING else State.MAKING, text = "") }
+        return tasks[r.id]
+    }
+    internal fun show(t: Task, text: String, part: Float) { if (!t.cancelled) set(t.id) { it.copy(text = text, part = part) } }
+    /** Downloaded: now it waits for its turn to be made. */
+    internal fun ready(t: Task) { set(t.id) { it.copy(state = State.READY, text = "") }; changed.value++ }
+    @Synchronized internal fun done(t: Task, message: String) { finished++; drop(t.id); lastMessage.value = message; changed.value++ }
+    @Synchronized internal fun failed(t: Task, why: String) {
+        if (t.cancelled) drop(t.id) else { set(t.id) { it.copy(state = State.FAILED, text = why, part = 0f) }; tasks.remove(t.id) }
+        lastMessage.value = if (t.cancelled) "Stopped: ${t.job.label}" else "${t.job.label}: $why"
+        changed.value++
+    }
 
     /** Videos kept on the phone (downloaded from the clip, or recorded from the live view). */
     fun folder(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "videos").apply { mkdirs() }
@@ -87,12 +169,11 @@ object VideoJobs {
         return if (part.length() > 0) part to false else null
     }
 
+    /** What an unfinished download left on the phone goes too. */
+    fun forgetPart(ctx: Context, name: String) { for (end in listOf(".part", ".parts", ".have")) File(folder(ctx), name + end).delete() }
+
     /** Stops getting a video that was only being watched (what's here is kept; it carries on from there next time). */
-    fun stopWatching(item: ClipVideos.Item) {
-        queue.removeAll { it is Job.Watch && it.item.name == item.name }
-        (current.value as? Job.Watch)?.let { if (it.item.name == item.name) cancelCurrent() }
-        changed.value++
-    }
+    fun stopWatching(item: ClipVideos.Item) { rows.value.filter { it.job is Job.Watch && it.job.clipName == item.name }.forEach { cancel(it.id) } }
 
     fun phoneVideos(ctx: Context): List<File> =
         folder(ctx).listFiles { f -> f.name.endsWith(".avi") }?.sortedByDescending { it.lastModified() } ?: emptyList()
@@ -127,48 +208,50 @@ object VideoJobs {
 }
 
 class VideoService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var running = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var running = false                 // guarded by VideoJobs
+    private var latest = 0
     private var wake: PowerManager.WakeLock? = null
     private var lastNotify = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startInForeground("Getting ready…", 0f)
-        if (!running) {
-            running = true
-            scope.launch { work() }
+        startInForeground()
+        synchronized(VideoJobs) {
+            latest = startId
+            if (!running) { running = true; scope.launch { work() } }
         }
         return START_NOT_STICKY
     }
 
-    private fun startInForeground(text: String, frac: Float) {
-        val n = notification(text, frac)
+    private fun startInForeground() {
+        val n = notification()
         if (Build.VERSION.SDK_INT >= 35) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
         else if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(NOTE, n)
     }
 
-    private fun notification(text: String, frac: Float): Notification {
+    private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Video", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setSmallIcon(R.drawable.ic_notification).setContentTitle("Kotoba Lens video").setContentText(text)
+        val rows = VideoJobs.live
+        val now = rows.firstOrNull { it.state == VideoJobs.State.DOWNLOADING } ?: rows.firstOrNull { it.state == VideoJobs.State.MAKING }
+        return b.setSmallIcon(R.drawable.ic_notification).setContentTitle(headline(rows)).setContentText(now?.let { "${it.job.label}: ${it.text}" } ?: "Getting ready\u2026")
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
-            .setProgress(1000, (frac * 1000).toInt(), frac <= 0f).build()
+            .setProgress(1000, ((now?.part ?: 0f) * 1000).toInt(), (now?.part ?: 0f) <= 0f).build()
     }
 
-    private fun update(text: String, frac: Float) {
-        VideoJobs.progress.value = text
-        VideoJobs.fraction.value = frac
+    private fun update(t: VideoJobs.Task, text: String, part: Float) {
+        VideoJobs.show(t, text, part)
         val now = System.currentTimeMillis()
         if (now - lastNotify > 1000) {
             lastNotify = now
-            getSystemService(NotificationManager::class.java).notify(NOTE, notification(text, frac))
+            getSystemService(NotificationManager::class.java).notify(NOTE, notification())
         }
     }
 
@@ -176,84 +259,107 @@ class VideoService : Service() {
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:video")
             .apply { acquire(6 * 60 * 60_000L) }
         try {
-            while (true) {
-                val job = VideoJobs.queue.poll() ?: break
-                VideoJobs.cancel = false
-                VideoJobs.current.value = job
-                VideoJobs.changed.value++
-                val t0 = System.currentTimeMillis()
-                val msg = runCatching { run(job) }.getOrElse {
-                    if (VideoJobs.cancel || it is InterruptedException) "Stopped." else {
-                        // Where it went wrong, for the log
-                        AppState.log("Video: ${job::class.simpleName} failed: $it at " +
-                            it.stackTrace.take(3).joinToString(" < ") { f -> "${f.fileName}:${f.lineNumber}" })
-                        it.message ?: "Something went wrong"
-                    }
-                } + " (${(System.currentTimeMillis() - t0) / 1000} s)"
-                VideoJobs.lastMessage.value = msg
-                AppState.log(msg)
-                VideoJobs.current.value = null
-                VideoJobs.changed.value++
-            }
+            coroutineScope { launch { lane(net = true) }; launch { lane(net = false) } }
         } finally {
-            VideoJobs.progress.value = ""
-            VideoJobs.fraction.value = 0f
             runCatching { wake?.release() }
-            running = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // (checked together with adding: something added just now gets its own start, and that one isn't stopped)
+            synchronized(VideoJobs) {
+                running = false
+                if (VideoJobs.live.isEmpty()) {
+                    if (stopSelfResult(latest)) stopForeground(STOP_FOREGROUND_REMOVE)
+                } else if (scope.isActive) { running = true; scope.launch { work() } }
+            }
         }
     }
 
-    private fun run(job: VideoJobs.Job): String = when (job) {
-        is VideoJobs.Job.Download -> {
-            val f = download(job.item)
-            "Downloaded ${job.item.name} (${f.length() / 1_048_576} MB). It's under Video → On this phone."
-        }
-        is VideoJobs.Job.Watch -> { download(job.item, watch = true); "Got ${job.item.name}. It's also under Video, On this phone." }
-        is VideoJobs.Job.SaveFile -> saveFile(job.entry)
-        is VideoJobs.Job.FromClip -> {
-            val f = download(job.item)
-            val r = convert(f, job.smoothFps, job.item.takenAt)
-            // The AVI goes only if the clip still has its own copy, or you chose not to keep it
-            if (!Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
-            r
-        }
-        is VideoJobs.Job.Convert -> convert(job.file, job.smoothFps, job.takenAt)
-    }
-
-    private fun saveFile(e: ClipFiles.Entry): String {
-        val tmp = File(File(cacheDir, "clipfiles").apply { mkdirs() }, "file")
-        File(tmp.path + ".part").delete()              // (always from the start: the last one may have been another file)
-        try {
-            VideoJobs.downloading.value = true
+    /** One of the two things done side by side: getting files from the clip, and making videos. */
+    private suspend fun lane(net: Boolean) {
+        while (true) {
+            val t = VideoJobs.take(net)
+            if (t == null) { if (VideoJobs.live.isEmpty()) return; delay(200); continue }
+            VideoJobs.changed.value++
+            val t0 = System.currentTimeMillis()
             try {
-                ClipVideos.download(this, e.name, tmp, { VideoJobs.cancel }, { ClipFiles.address(e) }, avi = false) { got, total ->
-                    update("Saving ${e.name}: ${got / 1_000_000} of ${total / 1_000_000} MB", if (total > 0) got.toFloat() / total else 0f)
+                val job = t.job
+                val msg = if (net) get(t) else {
+                    val f = if (job is VideoJobs.Job.Convert) job.file else t.file!!
+                    when (job) {
+                        is VideoJobs.Job.Convert -> convert(t, f, job.smoothFps, job.takenAt)
+                        is VideoJobs.Job.FromClip -> convert(t, f, job.smoothFps, job.item.takenAt).also {
+                            // The AVI goes only if the clip still has its own copy, or you chose not to keep it
+                            if (!Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
+                        }
+                        else -> null
+                    }
                 }
-            } finally { VideoJobs.downloading.value = false }
+                if (msg == null) VideoJobs.ready(t)
+                else { AppState.log("$msg (${(System.currentTimeMillis() - t0) / 1000} s)"); VideoJobs.done(t, msg) }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) { VideoJobs.failed(t, "It was stopped"); throw e }
+                // Where it went wrong, for the log
+                if (!t.cancelled) AppState.log("Video: ${t.job::class.simpleName} failed: $e at " +
+                    e.stackTrace.take(3).joinToString(" < ") { f -> "${f.fileName}:${f.lineNumber}" })
+                VideoJobs.failed(t, e.message ?: "Something went wrong")
+            }
+        }
+    }
+
+    /** Gets a file from the clip. Null: it still has to be made into a video. */
+    private fun get(t: VideoJobs.Task): String? = when (val job = t.job) {
+        is VideoJobs.Job.Download -> {
+            val f = download(t, job.item)
+            "Downloaded ${job.label} (${f.length() / 1_000_000} MB). It's under Video, On this phone."
+        }
+        is VideoJobs.Job.Watch -> { download(t, job.item, watch = true); "Got ${job.label}. It's also under Video, On this phone." }
+        is VideoJobs.Job.SaveFile -> saveFile(t, job.entry)
+        is VideoJobs.Job.FromClip -> { t.file = download(t, job.item); null }
+        is VideoJobs.Job.Convert -> null
+    }
+
+    /** From the clip into [dest]: the fast way if the clip can, else the way every firmware knows. */
+    private fun fetch(t: VideoJobs.Task, path: String, name: String, bytes: Long, dest: File, avi: Boolean, inOrder: Boolean, address: () -> String, scale: Float) {
+        val until = System.currentTimeMillis() + 90_000
+        while (!ClipVideos.ready()) {
+            if (t.cancelled) throw InterruptedException()
+            if (System.currentTimeMillis() > until) throw IllegalStateException("The clip isn't on Wi-Fi")
+            update(t, "Waiting for the clip's Wi-Fi\u2026", 0f)
+            Thread.sleep(500)
+        }
+        val meter = Meter()
+        val show = { got: Long, total: Long -> meter.line(got, total)?.let { update(t, it, if (total > 0) got.toFloat() / total * scale else 0f) }; Unit }
+        FastWifi.hold(this)
+        try {
+            if (FastFiles.available() && !inOrder) try {
+                FastFiles.download(this, path, bytes, dest, { t.cancelled }, avi, show)
+                return
+            } catch (_: FastFiles.NotThere) { }
+            VideoJobs.downloading.value = true
+            try { ClipVideos.download(this, name, dest, { t.cancelled }, address, avi, show) } finally { VideoJobs.downloading.value = false }
+        } finally { FastWifi.release() }
+    }
+
+    private fun saveFile(t: VideoJobs.Task, e: ClipFiles.Entry): String {
+        val tmp = File(File(cacheDir, "clipfiles").apply { mkdirs() }, "file")
+        fun clear() { for (end in listOf("", ".part", ".parts", ".have")) File(tmp.path + end).delete() }
+        clear()                                        // (always from the start: the last one may have been another file)
+        try {
+            fetch(t, e.path, e.name, e.bytes, tmp, avi = false, inOrder = false, address = { ClipFiles.address(e) }, scale = 1f)
             val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
             com.kotobalens.data.Exporter.saveFile(this, if (e.isPhoto) "pictures" else "downloads", tmp, e.name, if (e.isPhoto) "image/jpeg" else mime, e.takenAt)
                 ?: throw IllegalStateException("Couldn't save ${e.name}")
             return "Saved ${e.name} to " + if (e.isPhoto) "the Gallery" else "Downloads"
-        } finally { tmp.delete(); File(tmp.path + ".part").delete() }
+        } finally { clear() }
     }
 
-    private fun download(item: ClipVideos.Item, watch: Boolean = false): File {
+    private fun download(t: VideoJobs.Task, item: ClipVideos.Item, watch: Boolean = false): File {
         val dest = File(VideoJobs.folder(this), item.name)
         if (dest.exists() && dest.length() == item.bytes) return dest
         val start = System.currentTimeMillis()
-        VideoJobs.downloading.value = true
-        try { ClipVideos.download(this, item.name, dest, { VideoJobs.cancel }) { got, total ->
-            val secs = (System.currentTimeMillis() - start) / 1000.0
-            val speed = if (secs > 0) got / secs / 1_048_576 else 0.0
-            val frac = if (total > 0) got.toFloat() / total else 0f
-            update("Downloading ${item.name}: ${got / 1_048_576} of ${if (total > 0) total / 1_048_576 else "?"} MB " +
-                "(${"%.1f".format(speed)} MB/s)", if (watch) frac else frac * 0.5f)
-        } } finally { VideoJobs.downloading.value = false }
+        fetch(t, ClipFiles.join(ClipFiles.VIDEOS, item.name), item.name, item.bytes, dest, avi = true, inOrder = watch,
+            address = { "/v/${item.name}?k=${ClipVideos.key()}" }, scale = if (t.job is VideoJobs.Job.FromClip) 0.5f else 1f)
         val secs = (System.currentTimeMillis() - start) / 1000.0
-        AppState.log("Video: downloaded ${item.name}, ${dest.length() / 1_048_576} MB in ${"%.0f".format(secs)} s " +
-            "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_048_576 else 0.0)} MB/s)")
+        AppState.log("Video: downloaded ${item.name}, ${dest.length() / 1_000_000} MB in ${"%.0f".format(secs)} s " +
+            "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_000_000 else 0.0)} MB/s)")
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
         val s = Settings.get(this)
         s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
@@ -267,18 +373,19 @@ class VideoService : Service() {
         return dest
     }
 
-    private fun convert(input: File, smoothFps: Int, takenAt: Long): String {
+    private fun convert(t: VideoJobs.Task, input: File, smoothFps: Int, takenAt: Long): String {
+        val base = if (t.job is VideoJobs.Job.FromClip) 0.5f else 0f
         val fg = if (smoothFps > 0) {
-            update("Loading frame generation…", 0.5f)
+            update(t, "Loading frame generation\u2026", base)
             FrameGen.open(this) ?: throw IllegalStateException("Frame generation isn't available on this phone")
         } else null
         val conv = VideoConverter(fg)
-        VideoJobs.converter = conv
+        t.converter = conv
+        if (t.cancelled) conv.cancelled = true
         val tmp = File(cacheDir, "convert.mp4")
         try {
-            val base = if (VideoJobs.current.value is VideoJobs.Job.FromClip) 0.5f else 0f
-            val r = conv.convert(input, tmp, smoothFps) { f, text -> update(text, base + f * (1 - base)) }
-            update("Saving to Movies/Kotoba Lens…", 1f)
+            val r = conv.convert(input, tmp, smoothFps) { f, text -> update(t, text, base + f * (1 - base)) }
+            update(t, "Saving to Movies/Kotoba Lens\u2026", 1f)
             val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(if (takenAt > 0) takenAt else input.lastModified()))
             val name = "KotobaLens_${stamp}_${r.height}p" + (if (fg != null) "_60fps" else "") + ".mp4"
             val uri = toMovies(tmp, name, if (takenAt > 0) takenAt else input.lastModified())
@@ -288,7 +395,7 @@ class VideoService : Service() {
             return "Saved $name: ${"%.0f".format(r.seconds)} s at ${"%.0f".format(r.outFps)} fps" +
                 (if (fg != null) ", ${r.madeUp} AI frames$gpu" else "") + "."
         } finally {
-            VideoJobs.converter = null
+            t.converter = null
             fg?.close()
             tmp.delete()
         }
@@ -300,23 +407,54 @@ class VideoService : Service() {
 
     /**
      * Android 15 and later allow these kinds of background work about 6 hours a day; when that runs out the
-     * service must stop within seconds or the app is closed. The job stops cleanly (it can be started again).
+     * service must stop within seconds or the app is closed. The jobs stop cleanly (they can be started again).
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        AppState.log("Video: Android's daily limit for background video work was reached; stopping the job")
-        VideoJobs.cancelCurrent()
+        AppState.log("Video: Android's daily limit for background video work was reached; stopping")
+        VideoJobs.cancelAll()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        if (running) VideoJobs.cancelCurrent()      // only if Android stops the service mid-job
+        if (synchronized(VideoJobs) { running }) VideoJobs.cancelAll()      // only if Android stops the service mid-job
         scope.cancel()
         super.onDestroy()
+    }
+
+    /** Progress in words: "12 of 45 MB, 2.1 MB/s, 16 s left". The speed is that of the last few seconds. */
+    internal class Meter(private val clock: () -> Long = System::currentTimeMillis) {
+        private val seen = ArrayDeque<Pair<Long, Long>>()
+        private var told = 0L
+
+        /** Null: said so a moment ago. */
+        fun line(got: Long, total: Long): String? {
+            val now = clock()
+            if (told != 0L && now - told < 300 && got < total) return null
+            told = now
+            seen.addLast(now to got)
+            while (seen.size > 2 && now - seen.first().first > 5000) seen.removeFirst()
+            val (t0, b0) = seen.first()
+            val speed = if (now - t0 >= 800) (got - b0).coerceAtLeast(0) * 1000.0 / (now - t0) else 0.0
+            return "${got / 1_000_000} of ${if (total > 0) "${(total + 999_999) / 1_000_000}" else "?"} MB" +
+                (if (speed > 0) ", ${"%.1f".format(speed / 1e6)} MB/s" else "") +
+                if (speed > 1000 && total > got) ", ${left((total - got) / speed)} left" else ""
+        }
+
+        private fun left(sec: Double) = if (sec < 60) "${sec.toInt() + 1} s" else "${Math.round(sec / 60)} min"
     }
 
     companion object {
         private const val CHANNEL = "video"
         private const val NOTE = 7
+
+        /** "Downloading 1 of 3", "Making a video", ... */
+        fun headline(rows: List<VideoJobs.Row>): String {
+            val live = rows.filter { it.state != VideoJobs.State.FAILED }
+            if (live.isEmpty()) return if (rows.isEmpty()) "Kotoba Lens video" else counted(rows.size, "file") + " didn't come through"
+            val what = if (live.any { it.state == VideoJobs.State.DOWNLOADING }) "Downloading" else if (live.any { it.state == VideoJobs.State.MAKING }) "Making a video" else "Getting ready"
+            val all = VideoJobs.finished + live.size
+            return if (all > 1) "$what: ${VideoJobs.finished + 1} of $all" else what
+        }
     }
 }

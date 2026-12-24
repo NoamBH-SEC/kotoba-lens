@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,10 +80,7 @@ fun VideoScreen(onBack: () -> Unit) {
     val sd by AppState.clipSdCard.collectAsState()
     val wifi by AppState.clipWifi.collectAsState()
     val ip by AppState.clipIp.collectAsState()
-    val jobText by VideoJobs.progress.collectAsState()
-    val jobFrac by VideoJobs.fraction.collectAsState()
-    val current by VideoJobs.current.collectAsState()
-    val lastMsg by VideoJobs.lastMessage.collectAsState()
+    val queue by VideoJobs.rows.collectAsState()
     val changed by VideoJobs.changed.collectAsState()
     s.changes.collectAsState().value          // redraw when a setting changes
     val ready = conn == AppState.Conn.READY
@@ -178,17 +174,9 @@ fun VideoScreen(onBack: () -> Unit) {
         ListRow("Watch live", sub = if (ClipVideos.ready()) "" else "Needs the clip on Wi-Fi", enabled = ClipVideos.ready()) { live = true }
         }
 
-        // ---- Making MP4s
-        if (current != null || jobText.isNotEmpty()) Panel(Modifier.padding(top = K.s8)) {
-            Text(current?.label ?: "", style = MaterialTheme.typography.titleSmall)
-            Text(jobText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = K.s4))
-            LinearProgressIndicator(progress = { jobFrac }, modifier = Modifier.fillMaxWidth(), color = K.Accent, trackColor = K.ElementBg)
-            Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
-                OutlinedButton(onClick = { VideoJobs.cancelCurrent() }) { Text("Stop this one") }
-                if (VideoJobs.queue.isNotEmpty()) TextButton(onClick = { VideoJobs.cancelAll() }) { Text("Stop all (${VideoJobs.queue.size + 1})") }
-            }
-        }
-        if (lastMsg.isNotEmpty() && current == null) Hint(lastMsg, Modifier.padding(start = K.s16, top = K.s8))
+        // ---- Downloading, and making MP4s
+        if (queue.isNotEmpty() || VideoJobs.lastMessage.collectAsState().value.isNotEmpty()) Spacer(Modifier.height(K.s8))
+        QueuePanel()
 
         // ---- On the clip's card
         Group { ListRow("Files on the clip", sub = "Watch videos and look through the memory card", icon = KIcons.Folder) { com.kotobalens.Nav.clipView.value = "files" } }
@@ -207,18 +195,19 @@ fun VideoScreen(onBack: () -> Unit) {
                     (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s16, bottom = K.s4))
                 for (v in l.files) Panel(Modifier.padding(vertical = K.s4)) {
                     val downloaded = v.name in done
+                    val job = VideoJobs.rowFor(queue, v.name)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
                         Text(if (v.takenAt > 0) dateFmt.format(Date(v.takenAt)) else v.name, style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f))
-                        Text(if (v.busy) "Recording" else if (downloaded) "Downloaded" else "Not downloaded",
+                        Text(if (v.busy) "Recording" else if (job != null) badge(job) else if (downloaded) "Downloaded" else "Not downloaded",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (v.busy) K.Red else if (downloaded) K.Green else K.Amber)
+                            color = if (v.busy || job?.state == VideoJobs.State.FAILED) K.Red else if (job != null) K.Accent else if (downloaded) K.Green else K.Amber)
                     }
                     Text("${clock(v.seconds.toInt())} · ${mb(v.bytes)} · ${"%.0f".format(v.fps)} fps · ${v.width}×${v.height}",
                         style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
                     if (!v.busy) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
                         Button(onClick = { making = { fps -> VideoJobs.add(ctx, VideoJobs.Job.FromClip(v, fps)) } }) { Text("Make 720p") }
-                        OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }) { Text(if (downloaded) "Download again" else "Download") }
+                        OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (downloaded) "Download again" else "Download") }
                         TextButton(onClick = { confirmDelete = v }) { Text("Delete") }
                     }
                 }

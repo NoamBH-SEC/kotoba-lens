@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -89,6 +88,14 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
     var tick by remember { mutableStateOf(0) }
     var open by remember { mutableStateOf<ClipFiles.Entry?>(null) }
     var thumbs by remember { mutableStateOf(0) }
+    // Choosing several: their paths. Null when not choosing.
+    var chosen by remember(folder) { mutableStateOf<Set<String>?>(null) }
+    var confirm by remember { mutableStateOf<List<ClipFiles.Entry>?>(null) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val queue by VideoJobs.rows.collectAsState()
+    val changed by VideoJobs.changed.collectAsState()
+    val finished = remember(queue) { VideoJobs.finished }
 
     // Keep the clip on Wi-Fi while this is open
     DisposableEffect(Unit) {
@@ -100,10 +107,10 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
     open?.let { e -> FileView(e, onClose = { changed -> open = null; if (changed) tick++ }); return }
 
     fun go(path: String) { if (path != folder) { trail = trail + path; listing = null } }
-    fun leave() { if (trail.size > 1) { trail = trail.dropLast(1); listing = null } else onBack() }
+    fun leave() { if (chosen != null) chosen = null else if (trail.size > 1) { trail = trail.dropLast(1); listing = null } else onBack() }
     BackHandler { leave() }
 
-    LaunchedEffect(wifi, ip, folder, tick, sending) {
+    LaunchedEffect(wifi, ip, folder, tick, sending, if (s.videoDeleteAfter) finished else 0) {
         problem = ""
         if (!ClipVideos.ready()) { listing = null; return@LaunchedEffect }
         if (sending) return@LaunchedEffect             // the clip answers when the file is through; this runs again then
@@ -132,10 +139,23 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             SubHeader("Files on the clip", back, trailing = {
-                if (ClipVideos.ready() && !sending) TextButton(onClick = { listing = null; tick++ }) { Text("Refresh") }
+                val some = listing?.entries?.any { canChoose(it) } == true
+                if (chosen != null) TextButton(onClick = { chosen = null }) { Text("Done") }
+                else {
+                    if (some) TextButton(onClick = { chosen = emptySet(); message = "" }) { Text("Select") }
+                    if (ClipVideos.ready() && !sending) TextButton(onClick = { listing = null; message = ""; tick++ }) { Text("Refresh") }
+                }
             }, onBack = { leave() })
         }
-        item { JobPanel() }
+        item { QueuePanel() }
+        chosen?.let { set ->
+            item {
+                ChooseBar(listing?.entries.orEmpty().filter { canChoose(it) }, set, onChange = { chosen = it },
+                    download = { l -> VideoJobs.add(ctx, *l.map { if (it.video != null) VideoJobs.Job.Download(it.video) else VideoJobs.Job.SaveFile(it) }.toTypedArray()); chosen = null },
+                    delete = { l -> confirm = l })
+            }
+        }
+        if (message.isNotEmpty()) item { Hint(message, Modifier.padding(start = K.s16, bottom = K.s8)) }
         val l = listing
         when {
             !ready -> item { EmptyState("The clip isn't connected", "Connect it on the Home tab, and its files appear here. Videos you've already downloaded are in Clip, Video.") }
@@ -168,26 +188,52 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
                     EmptyState(if (folder == ClipFiles.VIDEOS) "No videos yet" else "Empty folder",
                         if (folder == ClipFiles.VIDEOS) "Press the clip 4 times to start or stop recording." else "")
                 }
-                items(l.entries, key = { it.path }) { e -> EntryRow(e, thumbs) { if (e.folder) go(e.path) else open = e } }
+                items(l.entries, key = { it.path }) { e ->
+                    val set = chosen
+                    EntryRow(e, thumbs, changed, VideoJobs.rowFor(queue, e.name), if (set == null || !canChoose(e)) null else e.path in set) {
+                        if (set != null && canChoose(e)) chosen = if (e.path in set) set - e.path else set + e.path
+                        else if (e.folder) go(e.path) else open = e
+                    }
+                }
                 if (l.more) item { Hint("Only the first 300 are shown.", Modifier.padding(K.s16)) }
             }
         }
         item { Spacer(Modifier.height(K.s32)) }
     }
+    confirm?.let { l ->
+        AlertDialog(shape = K.floating, containerColor = K.Panel, onDismissRequest = { confirm = null },
+            title = { Text("Delete ${counted(l.size, "file")} from the clip?") },
+            text = { Text("They are deleted from the clip's card. This can't be undone. Copies on the phone stay.") },
+            confirmButton = { OutlinedButton(danger = true, onClick = {
+                confirm = null; chosen = null
+                message = "Deleting…"
+                scope.launch {
+                    val bad = withContext(Dispatchers.IO) { l.count { ClipFiles.delete(ctx, it) != null } }
+                    message = if (bad == 0) "Deleted ${counted(l.size, "file")}." else "${counted(bad, "file")} couldn't be deleted. The clip may be using them; try again."
+                    tick++
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+    }
 }
 
-/** What the phone is fetching or making now, with a way to stop it. */
+/** Can be picked with "Select". */
+private fun canChoose(e: ClipFiles.Entry) = !e.folder && e.video?.busy != true && e.bytes > 0
+
+/** While choosing: how much is chosen, and what to do with it. */
 @Composable
-private fun JobPanel() {
-    val job by VideoJobs.current.collectAsState()
-    val text by VideoJobs.progress.collectAsState()
-    val part by VideoJobs.fraction.collectAsState()
-    val last by VideoJobs.lastMessage.collectAsState()
-    if (job != null) Panel(Modifier.padding(vertical = K.s8)) {
-        Text(text.ifEmpty { job?.label ?: "" }, style = MaterialTheme.typography.bodySmall)
-        LinearProgressIndicator(progress = { part }, modifier = Modifier.fillMaxWidth().padding(vertical = K.s8), color = K.Accent, trackColor = K.ElementBg)
-        TextButton(onClick = { VideoJobs.cancelCurrent() }) { Text("Stop") }
-    } else if (last.isNotEmpty()) Hint(last, Modifier.padding(start = K.s16, bottom = K.s8))
+private fun ChooseBar(all: List<ClipFiles.Entry>, set: Set<String>, onChange: (Set<String>) -> Unit, download: (List<ClipFiles.Entry>) -> Unit, delete: (List<ClipFiles.Entry>) -> Unit) {
+    val l = all.filter { it.path in set }
+    Panel(Modifier.padding(vertical = K.s8)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (l.isEmpty()) "Tap files to choose them" else "${counted(l.size, "file")}, ${mb(l.sumOf { it.bytes })}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onChange(if (l.size == all.size) emptySet() else all.map { it.path }.toSet()) }) { Text(if (l.size == all.size) "None" else "All") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+            Button(onClick = { download(l) }, enabled = l.isNotEmpty()) { Text("Download") }
+            TextButton(onClick = { delete(l) }, enabled = l.isNotEmpty() && l.all { it.canDelete }) { Text("Delete") }
+        }
+    }
 }
 
 /** Card › video: every part goes there. */
@@ -214,15 +260,16 @@ private fun details(e: ClipFiles.Entry): String = when {
     else -> (if (e.bytes < 1_000_000) "${(e.bytes + 999) / 1000} KB" else mb(e.bytes)) + if (e.takenAt > 0) " · ${dateFmt.format(Date(e.takenAt))}" else ""
 }
 
+/** [chosen]: null when files aren't being chosen. */
 @Composable
-private fun EntryRow(e: ClipFiles.Entry, thumbs: Int, onClick: () -> Unit) {
+private fun EntryRow(e: ClipFiles.Entry, thumbs: Int, changed: Int, job: VideoJobs.Row?, chosen: Boolean?, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val picture by produceState<Bitmap?>(null, e.path, e.bytes, thumbs) {
         if (value == null && e.video != null) value = withContext(Dispatchers.IO) { ClipFiles.cachedThumb(ctx, e)?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() } }
     }
-    val local = remember(e.path, e.bytes) { e.video?.let { VideoJobs.localCopy(ctx, it)?.second } == true }
+    val local = remember(e.path, e.bytes, changed) { e.video?.let { VideoJobs.localCopy(ctx, it)?.second } == true }
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(K.control).background(K.Panel).heightIn(min = 64.dp)
-        .clickable(enabled = e.video?.busy != true, onClickLabel = "Open") { onClick() }.padding(horizontal = K.s12, vertical = K.s8),
+        .clickable(enabled = e.video?.busy != true, onClickLabel = if (chosen != null) "Choose" else "Open") { onClick() }.padding(horizontal = K.s12, vertical = K.s8),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s12)) {
         Box(Modifier.size(width = 80.dp, height = 45.dp).clip(K.control).background(if (e.folder) Color.Transparent else K.ElementBg), contentAlignment = Alignment.Center) {
             val p = picture
@@ -231,10 +278,14 @@ private fun EntryRow(e: ClipFiles.Entry, thumbs: Int, onClick: () -> Unit) {
         }
         Column(Modifier.weight(1f)) {
             Text(title(e), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(details(e) + if (local) " · On this phone" else "", style = MaterialTheme.typography.bodySmall,
+            Text(details(e), style = MaterialTheme.typography.bodySmall,
                 color = if (e.video?.busy == true) K.Red else K.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (job != null) Text(badge(job), style = MaterialTheme.typography.labelMedium, color = if (job.state == VideoJobs.State.FAILED) K.Red else K.Accent, maxLines = 1)
+            else if (local) Text("On this phone", style = MaterialTheme.typography.labelMedium, color = K.Green, maxLines = 1)
         }
-        if (e.video?.busy != true) Icon(KIcons.ChevronRight, null, Modifier.size(18.dp), tint = K.BorderStrong)
+        if (chosen != null) androidx.compose.material3.Checkbox(checked = chosen, onCheckedChange = null,
+            colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = K.Accent, uncheckedColor = K.BorderStrong))
+        else if (e.video?.busy != true) Icon(KIcons.ChevronRight, null, Modifier.size(18.dp), tint = K.BorderStrong)
     }
 }
 
@@ -246,6 +297,10 @@ private fun FileView(e: ClipFiles.Entry, onClose: (changed: Boolean) -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var making by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    val rows by VideoJobs.rows.collectAsState()
+    val changed by VideoJobs.changed.collectAsState()
+    val job = VideoJobs.rowFor(rows, e.name)
+    val local = remember(changed) { e.video != null && VideoJobs.localCopy(ctx, e.video)?.second == true }
     BackHandler { onClose(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SubHeader(title(e), "Files", onBack = { onClose(false) })
@@ -257,18 +312,21 @@ private fun FileView(e: ClipFiles.Entry, onClose: (changed: Boolean) -> Unit) {
             Text(e.name, style = MaterialTheme.typography.titleSmall)
             Text(details(e) + (e.video?.let { " · ${"%.0f".format(it.fps)} fps" } ?: ""), style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s12)) {
-                if (e.video != null) Button(onClick = { making = true }) { Text("Save as 720p") }
-                else Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.SaveFile(e)); message = "Saving…" }) { Text(if (e.isPhoto) "Save to Gallery" else "Save to Downloads") }
+                if (e.video != null) {
+                    if (!local) Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(e.video)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text("Download") }
+                    OutlinedButton(onClick = { making = true }) { Text("Make 720p") }
+                } else Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.SaveFile(e)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (e.isPhoto) "Save to Gallery" else "Save to Downloads") }
                 if (e.canDelete) TextButton(onClick = { confirm = true }) { Text("Delete") }
             }
+            if (local) Hint("It's on this phone: Clip, Video, On this phone.", Modifier.padding(top = K.s8))
         }
         if (message.isNotEmpty()) Hint(message, Modifier.padding(start = K.s16))
-        if (e.video == null) JobPanel()
+        QueuePanel()
         Spacer(Modifier.height(K.s32))
     }
     if (making && e.video != null) MakeDialog(onClose = { making = false }) { fps ->
         VideoJobs.add(ctx, VideoJobs.Job.FromClip(e.video, fps))
-        message = "It's in the queue. The finished video goes to Movies/Kotoba Lens, and to Clip, Video."
+        message = "The finished video goes to Movies/Kotoba Lens, and to Clip, Video."
     }
     if (confirm) AlertDialog(shape = K.floating, containerColor = K.Panel, onDismissRequest = { confirm = false },
         title = { Text("Delete from the clip?") },
@@ -313,27 +371,38 @@ private fun decodeFitting(b: ByteArray): Bitmap? {
     return BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = n })
 }
 
-/** Plays the video while it comes over from the clip (it's kept on the phone, so the next time it plays at once). */
+/**
+ * Plays the video: the phone's own copy if there is one, else straight from the clip. A recording that was cut short
+ * (or a clip with older firmware) has to come over from its start; then it plays as it comes in.
+ */
 @Composable
 private fun VideoView(v: ClipVideos.Item) {
     val ctx = LocalContext.current
-    val player = remember(v.name) { AviPlayer { VideoJobs.localCopy(ctx, v) } }
-    DisposableEffect(v.name) {
-        if (VideoJobs.localCopy(ctx, v)?.second != true) VideoJobs.add(ctx, VideoJobs.Job.Watch(v))
+    var again by remember { mutableStateOf(0) }
+    var inOrder by remember(v.name) { mutableStateOf(!FastFiles.available()) }
+    val player = remember(v.name, inOrder, again) {
+        val here = VideoJobs.localCopy(ctx, v)?.second == true
+        AviPlayer(if (here || inOrder) FileSource { VideoJobs.localCopy(ctx, v) }
+            else ClipSource(ctx, ClipFiles.join(ClipFiles.VIDEOS, v.name), v.bytes, v.seconds, v.fps))
+    }
+    DisposableEffect(player) {
+        if (inOrder && VideoJobs.localCopy(ctx, v)?.second != true) VideoJobs.add(ctx, VideoJobs.Job.Watch(v))
         player.start()
         onDispose { player.close(); VideoJobs.stopWatching(v) }
     }
+    val cut by player.cutShort.collectAsState()
+    if (cut) LaunchedEffect(player) { inOrder = true }
     val shown by player.shown.collectAsState()
     val playing by player.playing.collectAsState()
     val pos by player.position.collectAsState()
-    val have by player.available.collectAsState()
+    val have by player.loaded.collectAsState()
+    val known by player.length.collectAsState()
     val whole by player.complete.collectAsState()
+    val note by player.note.collectAsState()
     val waiting by player.waiting.collectAsState()
     val error by player.error.collectAsState()
-    val job by VideoJobs.current.collectAsState()
-    val text by VideoJobs.progress.collectAsState()
-    val last by VideoJobs.lastMessage.collectAsState()
-    val total = if (whole) have else maxOf(v.seconds, have)
+    val rows by VideoJobs.rows.collectAsState()
+    val total = if (whole) known else maxOf(v.seconds, known)
     val shape = if (v.width > 0 && v.height > 0) (v.width.toFloat() / v.height).coerceIn(0.5f, 3f) else 16f / 9
 
     Box(Modifier.fillMaxWidth().aspectRatio(shape).clip(K.control).background(Color.Black).clickable(onClickLabel = if (playing) "Pause" else "Play") { player.toggle() },
@@ -360,15 +429,15 @@ private fun VideoView(v: ClipVideos.Item) {
             onValueChangeFinished = { drag?.let { player.seek(it * total) }; drag = null }, modifier = Modifier.weight(1f))
         Text("${clock(((drag?.times(total)) ?: pos).toInt())} / ${clock(total.toInt())}", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
     }
-    if (!whole) {
-        val mine = (job as? VideoJobs.Job.Watch)?.item?.name == v.name
-        Hint(when {
-            mine -> "$text. You can watch as it comes in, and skip to ${clock(have.toInt())}."
-            job != null -> "Waiting for: ${job?.label}"
-            else -> last
-        }, Modifier.padding(start = K.s16))
-        if (job == null && last.isNotEmpty()) TextButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Watch(v)) }) { Text("Carry on loading") }
+    val mine = rows.firstOrNull { it.job is VideoJobs.Job.Watch && it.job.clipName == v.name }
+    val line = when {
+        error.isNotEmpty() -> ""
+        inOrder && !whole -> "This one can only play from its start as it comes in" + (mine?.let { ": " + stateLine(it) } ?: "") + "."
+        else -> note
     }
+    if (line.isNotEmpty()) Hint(line, Modifier.padding(start = K.s16))
+    if (error.isNotEmpty() || inOrder && !whole && (mine == null || mine.state == VideoJobs.State.FAILED))
+        TextButton(onClick = { again++ }) { Text("Try again") }
 }
 
 /** Asks: as filmed, or smooth 60 fps (if the phone can). */

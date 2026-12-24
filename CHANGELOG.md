@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.152
+
+**Update both the app and the clip.** With an older clip, downloads and watching work the old, slow way.
+
+- **Watching a clip video starts in a few seconds.** It used to wait for the whole file. Now the phone fetches only the part you are at, so you can jump anywhere without waiting for what's before it. If the Wi-Fi is slower than the video, the preview leaves out some pictures instead of stopping; the sound is complete.
+- **Faster downloads.** The clip has a new file server that sends a file over several connections at once, and the phone keeps its own Wi-Fi awake meanwhile. A download that stops goes on with only the parts that are missing.
+- **A download queue.** Files on the clip and Clip → Video show everything that is downloading, waiting or being made: how far, how fast, the time left, and "2 of 5". Each has its own stop button, a failed one can be tried again, and the notification shows the same.
+- **Select** in the clip's files picks several to download or delete together.
+- Files download while a 720p video is being made, instead of waiting for it. The clip stays on Wi-Fi until the queue is through, also when you leave the screen.
+- The clip's files can be looked through during a download.
+
 ## 2.0.151
 
 **Update both the app and the clip** (with an older clip, only its videos are shown).

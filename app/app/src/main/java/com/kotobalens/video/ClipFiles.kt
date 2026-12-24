@@ -90,18 +90,24 @@ object ClipFiles {
 
     /** Null if it's gone, otherwise why not. */
     fun delete(ctx: Context, e: Entry): String? {
-        if (e.video != null) return if (ClipVideos.delete(ctx, e.name)) null else "Couldn't delete it. The clip may be busy; try again."
+        if (e.video != null) return if (ClipVideos.delete(ctx, e.name)) null.also { VideoJobs.forgetPart(ctx, e.name) } else "Couldn't delete it. The clip may be busy; try again."
         val code = runCatching { ClipHttp.request(ctx, ClipVideos.ip(), ClipVideos.port, "POST", "/api/remove?k=${ClipVideos.key()}&p=${encode(e.path)}").use { it.code } }.getOrDefault(0)
         return when (code) {
-            200 -> null
+            200 -> null.also { VideoJobs.forgetPart(ctx, e.name) }
             404 -> "It isn't on the card any more."
             409 -> "The clip is using this file right now."
             else -> "Couldn't delete it. The clip may be busy; try again."
         }
     }
 
+    /** A file's address and port for reading it right away: the fast server's if the clip has one. */
+    private fun direct(e: Entry) = if (FastFiles.available()) FastFiles.port to FastFiles.address(e.path)
+        else ClipVideos.port to "/api/file?k=${ClipVideos.key()}&p=${encode(e.path)}"
+
     fun photo(ctx: Context, e: Entry): ByteArray {
-        val (code, body) = ClipHttp.get(ctx, ClipVideos.ip(), ClipVideos.port, address(e), max = HttpLimits.MAX_CLIP_PHOTO)
+        val (port, at) = direct(e)
+        val (code, body) = try { ClipHttp.get(ctx, ClipVideos.ip(), port, at, max = HttpLimits.MAX_CLIP_PHOTO) }
+            catch (x: java.net.ConnectException) { if (port == ClipVideos.port) throw x; FastFiles.missing(); return photo(ctx, e) }
         if (code != 200) throw IOException(if (code == 404) "It isn't on the card any more" else "The clip answered $code")
         if (!HttpLimits.looksLikeJpeg(body)) throw IOException("This photo is damaged")
         return body
@@ -116,7 +122,8 @@ object ClipFiles {
     fun fetchThumb(ctx: Context, e: Entry): File? {
         val v = e.video ?: return null
         val want = if (v.width > 1000) 400_000L else 140_000L
-        val head = ClipHttp.request(ctx, ClipVideos.ip(), ClipVideos.port, "GET", "/api/file?k=${ClipVideos.key()}&p=${encode(e.path)}",
+        val (port, at) = direct(e)
+        val head = ClipHttp.request(ctx, ClipVideos.ip(), port, "GET", at,
             mapOf("Range" to "bytes=0-${want - 1}"), readMs = 8000).use { r ->
             val len = r.length ?: return null
             if (r.code != 206 && r.code != 200 || len < 0) return null

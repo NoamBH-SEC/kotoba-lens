@@ -257,11 +257,11 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         // Nothing needs the clip on Wi-Fi: don't look up the network's name at all (Android counts that as
         // using your location)
         val maybe = s.clipWifi && !AppState.clipUpdating.value &&
-            (s.wifiPhotos || videoWanted || System.currentTimeMillis() < videoHoldUntil || manual)
+            (s.wifiPhotos || videoWanted || com.kotobalens.video.VideoJobs.needsClip() || System.currentTimeMillis() < videoHoldUntil || manual)
         val net = if (maybe) network() else null
         AppState.clipWifiNetwork.value = net?.ssid ?: ""
         val photos = s.wifiPhotos && net != null
-        val video = net != null && (videoWanted || System.currentTimeMillis() < videoHoldUntil)
+        val video = net != null && (videoWanted || com.kotobalens.video.VideoJobs.needsClip() || System.currentTimeMillis() < videoHoldUntil)
         val asked = net != null && manual
         val wanted = s.clipWifi && (photos || video || asked) && !AppState.clipUpdating.value
         if (wanted) sendCredentials()
