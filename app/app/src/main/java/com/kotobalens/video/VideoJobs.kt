@@ -67,6 +67,7 @@ object VideoJobs {
         @Volatile var cancelled = false
         @Volatile var converter: VideoConverter? = null
         @Volatile var file: File? = null
+        @Volatile var note = ""                          // what became of the clip's copy, for the message at the end
     }
 
     data class Made(val name: String, val uri: String, val made: Long, val seconds: Double, val fps: Double, val smoothed: Boolean)
@@ -308,7 +309,7 @@ class VideoService : Service() {
     private fun get(t: VideoJobs.Task): String? = when (val job = t.job) {
         is VideoJobs.Job.Download -> {
             val f = download(t, job.item)
-            "Downloaded ${job.label} (${f.length() / 1_000_000} MB). It's under Video, On this phone."
+            "Downloaded ${job.label} (${f.length() / 1_000_000} MB)${t.note}. It's under Video, On this phone."
         }
         is VideoJobs.Job.Watch -> { download(t, job.item, watch = true); "Got ${job.label}. It's also under Video, On this phone." }
         is VideoJobs.Job.SaveFile -> saveFile(t, job.entry)
@@ -344,16 +345,38 @@ class VideoService : Service() {
         clear()                                        // (always from the start: the last one may have been another file)
         try {
             fetch(t, e.path, e.name, e.bytes, tmp, avi = false, inOrder = false, address = { ClipFiles.address(e) }, scale = 1f)
+            val size = tmp.length()
             val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
             com.kotobalens.data.Exporter.saveFile(this, if (e.isPhoto) "pictures" else "downloads", tmp, e.name, if (e.isPhoto) "image/jpeg" else mime, e.takenAt)
                 ?: throw IllegalStateException("Couldn't save ${e.name}")
-            return "Saved ${e.name} to " + if (e.isPhoto) "the Gallery" else "Downloads"
+            return "Saved ${e.name} to " + (if (e.isPhoto) "the Gallery" else "Downloads") + deleteFromClip(e, size)
         } finally { clear() }
+    }
+
+    /**
+     * "Delete from the clip after downloading", if it's on: only once the whole file is saved on the phone ([saved]: its
+     * size there). Returns what to add to the message.
+     */
+    private fun deleteFromClip(e: ClipFiles.Entry, saved: Long): String {
+        if (!Settings.get(this).videoDeleteAfter || !e.canDelete || saved != e.bytes) return ""
+        var why: String? = null
+        for (i in 0 until 5) {
+            why = ClipFiles.delete(this, e) ?: run {
+                AppState.log("Deleted ${e.name} from the clip's card (it's on the phone now)")
+                return ", and deleted it from the clip"
+            }
+            Thread.sleep(600)                              // (the clip needs a moment to close the file it just sent)
+        }
+        AppState.log("Couldn't delete ${e.name} from the clip: $why")
+        return ". It's still on the clip: it couldn't be deleted"
     }
 
     private fun download(t: VideoJobs.Task, item: ClipVideos.Item, watch: Boolean = false): File {
         val dest = File(VideoJobs.folder(this), item.name)
-        if (dest.exists() && dest.length() == item.bytes) return dest
+        if (dest.exists() && dest.length() == item.bytes) {            // downloaded before
+            if (!watch) t.note = deleteFromClip(ClipFiles.Entry.of(item), dest.length())
+            return dest
+        }
         val start = System.currentTimeMillis()
         fetch(t, ClipFiles.join(ClipFiles.VIDEOS, item.name), item.name, item.bytes, dest, avi = true, inOrder = watch,
             address = { "/v/${item.name}?k=${ClipVideos.key()}" }, scale = if (t.job is VideoJobs.Job.FromClip) 0.5f else 1f)
@@ -363,12 +386,7 @@ class VideoService : Service() {
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
         val s = Settings.get(this)
         s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
-        // Only once the whole file is here and its length matches the clip's
-        if (!watch && s.videoDeleteAfter && dest.length() == item.bytes) {
-            val gone = ClipVideos.delete(this, item.name)
-            AppState.log(if (gone) "Deleted ${item.name} from the clip's card (it's on the phone now)"
-                else "Couldn't delete ${item.name} from the clip; delete it in Video later")
-        }
+        if (!watch) t.note = deleteFromClip(ClipFiles.Entry.of(item), dest.length())
         VideoJobs.changed.value++
         return dest
     }
