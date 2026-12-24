@@ -137,7 +137,7 @@ class ScreensTest {
     @Test fun cardQueue() {
         val jobs = com.kotobalens.video.VideoJobs
         fun v(n: Int) = com.kotobalens.video.ClipVideos.Item("V_17665${n}0000.avi", 84_000_000, 42.0, 34.8, 960, 540, false)
-        jobs.add(ctx, jobs.Job.Download(v(0)), jobs.Job.Download(v(1)), jobs.Job.FromClip(v(2), 0))
+        jobs.add(ctx, com.kotobalens.video.VideoJobs.Job.Download(v(0)), com.kotobalens.video.VideoJobs.Job.Download(v(1)), com.kotobalens.video.VideoJobs.Job.FromClip(v(2), 0))
         jobs.failed(jobs.take(true)!!, "The clip isn't on Wi-Fi")
         jobs.show(jobs.take(true)!!, "38 of 84 MB, 2.1 MB/s, 22 s left", 0.45f)
         try {
