@@ -26,6 +26,8 @@ object ClipFiles {
                 ?.takeIf { it > EPOCH_OK }
             ?: (time * 1000).takeIf { it > EPOCH_OK } ?: 0L
         val canDelete get() = !folder && video?.busy != true && !path.startsWith("$WAITING/")
+
+        companion object { fun of(v: ClipVideos.Item) = Entry(v.name, join(VIDEOS, v.name), false, v.bytes, 0, v) }
     }
 
     enum class State { OK, NO_CARD, BUSY, GONE }

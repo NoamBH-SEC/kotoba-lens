@@ -145,7 +145,7 @@ class ScreensTest {
             {"n":"V_1766500000.avi","b":84000000,"t":1766500040,"s":42.0,"f":34.8,"w":960,"h":540,"busy":false},
             {"n":"V_1766510000.avi","b":9000000,"t":1766510040,"s":0.0,"f":0.0,"w":960,"h":540,"busy":true},
             {"n":"notes.txt","b":120,"t":315532800}]}""", avi.readBytes())
-        says("notes.txt"); says("0:42"); says("Recording now"); says("20.0 GB free")
+        says("notes.txt"); says("0:42"); says("Recording now"); says("20.0 GB free"); says("Delete from the clip after downloading")
     }
     /** Three in the queue: one coming over, one waiting, one that failed. */
     @Test fun cardQueue() {

@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.155
+
+Only the app changed.
+
+- **Delete from the clip after downloading** is now also a switch at the top of the clip's files, and works for photos and other files as well as videos. A file is deleted only once all of it is on the phone. If the clip is still busy with it, the app tries a few more times and tells you if it couldn't.
+- A video that was already on the phone is deleted from the clip too when you download it again with the switch on.
+
 ## 2.0.154
 
 **Update the clip.** Fixes a fault that came with 2.0.152.

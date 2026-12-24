@@ -181,6 +181,7 @@ fun ClipCardScreen(back: String, onBack: () -> Unit) {
                         if (l.freeMb >= 0) "${"%.1f".format(l.freeMb / 1024.0)} GB free" else null)
                     if (parts.isNotEmpty()) Hint(parts.joinToString(" · "), Modifier.padding(start = K.s16, bottom = K.s8))
                     if (folder == ClipFiles.WAITING) Hint("Photos taken while the phone was away. The clip sends them to History by itself, then removes them.", Modifier.padding(start = K.s16, bottom = K.s8))
+                    else SwitchRow("Delete from the clip after downloading", "As soon as the whole file is on the phone", s.videoDeleteAfter) { s.videoDeleteAfter = it }
                 }
                 if (l.state == ClipFiles.State.GONE) item { EmptyState("This folder isn't there", "It may have been deleted.") }
                 else if (l.entries.isEmpty()) item {
