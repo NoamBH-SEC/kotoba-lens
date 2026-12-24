@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.151
+
+**Update both the app and the clip** (with an older clip, only its videos are shown).
+
+- **Files on the clip:** a file explorer for the clip's memory card, in History → Photos and storage, Settings → History and photos, and Clip → Video. It opens on the videos, with a small picture of each; the other folders are a tap away.
+- **Watch clip videos in the app,** with sound. They start playing while they come over Wi-Fi, and stay on the phone for the next time.
+- Save any file to the phone, or delete it from the card. (Photos waiting to be sent can't be deleted there: the clip sends them by itself.)
+- **"Listening" shows at once** after the wake word. It could come seconds late, after you had finished speaking, when the clip was busy taking a photo.
+- **A Gemini request that hangs is given up sooner:** 15 to 30 seconds instead of 60, and a spoken one is asked once more. Everything you said after it used to wait behind it.
+- Without a card it says so. The clip now also notices when the card was taken out while in use, instead of showing an empty list.
+
 ## 2.0.150
 
 - Removed the wake word Sophia. If you had chosen it, the clip goes back to Hi ESP. The speech model doesn't need installing again.

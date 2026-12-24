@@ -41,6 +41,10 @@ object VideoJobs {
         class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job("Video from ${item.name}")
         /** Only download from the clip (kept on the phone to convert later). */
         class Download(val item: ClipVideos.Item) : Job("Downloading ${item.name}")
+        /** Download to watch it in the app: the clip keeps its copy, whatever "Delete after downloading" says. */
+        class Watch(val item: ClipVideos.Item) : Job("Getting ${item.name}")
+        /** Any other file on the clip's card, into Downloads (photos: the Gallery). */
+        class SaveFile(val entry: ClipFiles.Entry) : Job("Saving ${entry.name}")
         /** Make the MP4 from a video already on the phone. */
         class Convert(val file: File, val smoothFps: Int, val takenAt: Long) : Job("Video from ${file.name}")
     }
@@ -53,6 +57,8 @@ object VideoJobs {
     val fraction = MutableStateFlow(0f)
     val lastMessage = MutableStateFlow("")
     val changed = MutableStateFlow(0)     // the lists below changed
+    /** The clip is sending a file: it answers nothing else on that page until it's done. */
+    val downloading = MutableStateFlow(false)
     @Volatile var cancel = false
     @Volatile var converter: VideoConverter? = null
 
@@ -72,6 +78,21 @@ object VideoJobs {
 
     /** Videos kept on the phone (downloaded from the clip, or recorded from the live view). */
     fun folder(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "videos").apply { mkdirs() }
+
+    /** The phone's copy of a video on the clip: the file and whether it's all there, or null. */
+    fun localCopy(ctx: Context, item: ClipVideos.Item): Pair<File, Boolean>? {
+        val f = File(folder(ctx), item.name)
+        if (f.length() == item.bytes && item.bytes > 0) return f to true
+        val part = File(f.path + ".part")
+        return if (part.length() > 0) part to false else null
+    }
+
+    /** Stops getting a video that was only being watched (what's here is kept; it carries on from there next time). */
+    fun stopWatching(item: ClipVideos.Item) {
+        queue.removeAll { it is Job.Watch && it.item.name == item.name }
+        (current.value as? Job.Watch)?.let { if (it.item.name == item.name) cancelCurrent() }
+        changed.value++
+    }
 
     fun phoneVideos(ctx: Context): List<File> =
         folder(ctx).listFiles { f -> f.name.endsWith(".avi") }?.sortedByDescending { it.lastModified() } ?: emptyList()
@@ -189,6 +210,8 @@ class VideoService : Service() {
             val f = download(job.item)
             "Downloaded ${job.item.name} (${f.length() / 1_048_576} MB). It's under Video → On this phone."
         }
+        is VideoJobs.Job.Watch -> { download(job.item, watch = true); "Got ${job.item.name}. It's also under Video, On this phone." }
+        is VideoJobs.Job.SaveFile -> saveFile(job.entry)
         is VideoJobs.Job.FromClip -> {
             val f = download(job.item)
             val r = convert(f, job.smoothFps, job.item.takenAt)
@@ -199,17 +222,35 @@ class VideoService : Service() {
         is VideoJobs.Job.Convert -> convert(job.file, job.smoothFps, job.takenAt)
     }
 
-    private fun download(item: ClipVideos.Item): File {
+    private fun saveFile(e: ClipFiles.Entry): String {
+        val tmp = File(File(cacheDir, "clipfiles").apply { mkdirs() }, "file")
+        File(tmp.path + ".part").delete()              // (always from the start: the last one may have been another file)
+        try {
+            VideoJobs.downloading.value = true
+            try {
+                ClipVideos.download(this, e.name, tmp, { VideoJobs.cancel }, { ClipFiles.address(e) }, avi = false) { got, total ->
+                    update("Saving ${e.name}: ${got / 1_000_000} of ${total / 1_000_000} MB", if (total > 0) got.toFloat() / total else 0f)
+                }
+            } finally { VideoJobs.downloading.value = false }
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+            com.kotobalens.data.Exporter.saveFile(this, if (e.isPhoto) "pictures" else "downloads", tmp, e.name, if (e.isPhoto) "image/jpeg" else mime, e.takenAt)
+                ?: throw IllegalStateException("Couldn't save ${e.name}")
+            return "Saved ${e.name} to " + if (e.isPhoto) "the Gallery" else "Downloads"
+        } finally { tmp.delete(); File(tmp.path + ".part").delete() }
+    }
+
+    private fun download(item: ClipVideos.Item, watch: Boolean = false): File {
         val dest = File(VideoJobs.folder(this), item.name)
         if (dest.exists() && dest.length() == item.bytes) return dest
         val start = System.currentTimeMillis()
-        ClipVideos.download(this, item.name, dest, { VideoJobs.cancel }) { got, total ->
+        VideoJobs.downloading.value = true
+        try { ClipVideos.download(this, item.name, dest, { VideoJobs.cancel }) { got, total ->
             val secs = (System.currentTimeMillis() - start) / 1000.0
             val speed = if (secs > 0) got / secs / 1_048_576 else 0.0
             val frac = if (total > 0) got.toFloat() / total else 0f
             update("Downloading ${item.name}: ${got / 1_048_576} of ${if (total > 0) total / 1_048_576 else "?"} MB " +
-                "(${"%.1f".format(speed)} MB/s)", frac * 0.5f)
-        }
+                "(${"%.1f".format(speed)} MB/s)", if (watch) frac else frac * 0.5f)
+        } } finally { VideoJobs.downloading.value = false }
         val secs = (System.currentTimeMillis() - start) / 1000.0
         AppState.log("Video: downloaded ${item.name}, ${dest.length() / 1_048_576} MB in ${"%.0f".format(secs)} s " +
             "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_048_576 else 0.0)} MB/s)")
@@ -217,7 +258,7 @@ class VideoService : Service() {
         val s = Settings.get(this)
         s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
         // Only once the whole file is here and its length matches the clip's
-        if (s.videoDeleteAfter && dest.length() == item.bytes) {
+        if (!watch && s.videoDeleteAfter && dest.length() == item.bytes) {
             val gone = ClipVideos.delete(this, item.name)
             AppState.log(if (gone) "Deleted ${item.name} from the clip's card (it's on the phone now)"
                 else "Couldn't delete ${item.name} from the clip; delete it in Video later")

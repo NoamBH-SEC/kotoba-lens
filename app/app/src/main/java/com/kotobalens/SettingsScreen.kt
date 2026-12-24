@@ -95,7 +95,7 @@ private val GROUPS = listOf(
             val n = com.kotobalens.privacy.PrivacyGuard.places(s).size
             (if (s.blurFaces) "Faces blurred" else "Faces not blurred") + (if (n == 0) "" else if (n == 1) ", 1 private place" else ", $n private places")
         },
-        Page("history", "History and photos", KIcons.History, "photos keep days time-lapse timelapse storage delete compress") { s ->
+        Page("history", "History and photos", KIcons.History, "photos keep days time-lapse timelapse storage delete compress video files sd memory card explorer") { s ->
             if (s.historyDays == 0) "Kept forever" else "Kept ${s.historyDays} days"
         },
         Page("appearance", "Appearance", KIcons.Sun, "theme dark light mode night colours screen on") { s ->
@@ -282,6 +282,7 @@ private fun SettingsPage(id: String, s: Settings) {
             SwitchRow("Save photos", "The photo each sentence was about", s.savePhotos) { s.savePhotos = it }
             SwitchRow("Keep every photo", "For time-lapses. Uses much more space", s.keepAllPhotos) { s.keepAllPhotos = it }
             ListRow("Photos and storage") { Nav.go(Nav.HISTORY, history = "photos") }
+            ListRow("Files on the clip", sub = "Videos and photos on its memory card") { Nav.go(Nav.HISTORY, history = "files") }
         }
         "anki" -> Group(footer = "Each card can use a different picture: open it in Learn, Flashcards.") {
             ValueRow("Deck", s.ankiDeck, hint = "\"::\" makes a sub-deck.") { s.ankiDeck = it }

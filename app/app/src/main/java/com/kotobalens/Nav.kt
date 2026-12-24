@@ -15,11 +15,11 @@ object Nav {
     val tab = mutableStateOf(HOME)
     /** The tab Settings was opened from: Back goes there. */
     private var before = HOME
-    val historyView = mutableStateOf("days")    // "days" or "photos"
+    val historyView = mutableStateOf("days")    // "days", "photos" or "files" (the clip's card)
     val historyPart = mutableStateOf("said")    // said, journal, summary, saved
     val settingsPage = mutableStateOf("")       // "" = the overview
     val learnView = mutableStateOf("main")      // "main" or "cards" (the flashcard manager)
-    val clipView = mutableStateOf("main")       // "main" or "video"
+    val clipView = mutableStateOf("main")       // "main", "video" or "files" (the card, from Video)
     val tipsStep = mutableIntStateOf(0)         // where you are in Settings → How it works
 
     // Scroll positions, kept here so opening a screen and coming Back lands where you were
