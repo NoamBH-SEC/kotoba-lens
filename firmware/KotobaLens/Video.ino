@@ -742,8 +742,11 @@ static bool goodName(const char *n) {
 // The web server never mounts or unmounts it: it asks the main loop and waits a moment.
 static int cardForList() {
   if (sdMounted && !recFileBusy() && !cardFreeBusy && !sdAnswers()) {   // taken out
-    sdGoneRequest = true;
-    for (int i = 0; i < 40 && sdGoneRequest; i++) delay(50);
+    sdGone = 1;
+    for (int i = 0; i < 60 && sdGone; i++) delay(50);
+    uint8_t asked = 1;
+    if (sdGone.compare_exchange_strong(asked, 0)) return 1;   // the main loop was busy all along: take it back, ask again later
+    while (sdGone) delay(20);                                 // (it had just begun)
   }
   if (!sdMounted && !vidRec) {                 // look for the card now (the main loop mounts it), not in 3 hours
     sdMountRequest = true;
