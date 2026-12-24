@@ -9,6 +9,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.dp
 import com.kotobalens.assist.Reminder
 import com.kotobalens.assist.Reminders
@@ -135,6 +136,7 @@ class ScreensTest {
         }
         val all = rule.onAllNodes(androidx.compose.ui.test.hasText("", substring = true)).fetchSemanticsNodes()
             .flatMap { n -> n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }.map { it.text } }
+        with(rule) { println("TREE " + onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).printToString(100).replace("\n", "\nTREE ")) }
         throw AssertionError("\"$text\" isn't shown, but: $all")
     }
 
@@ -159,6 +161,18 @@ class ScreensTest {
             says("Downloading: 1 of 2"); says("22 s left"); says("Downloading 45%"); says("In the queue"); says("Try again"); says("Stop all")
         } finally { jobs.cancelAll(); jobs.rows.value.toList().forEach { r -> jobs.cancel(r.id) }; jobs.rows.value = emptyList(); jobs.lastMessage.value = "" }
     }
+    @Test fun cardFilesAgain0() = cardFiles()
+    @Test fun cardFilesAgain1() = cardFiles()
+    @Test fun cardFilesAgain2() = cardFiles()
+    @Test fun cardFilesAgain3() = cardFiles()
+    @Test fun cardFilesAgain4() = cardFiles()
+    @Test fun cardFilesAgain5() = cardFiles()
+    @Test fun cardFilesAgain6() = cardFiles()
+    @Test fun cardFilesAgain7() = cardFiles()
+    @Test fun cardFilesAgain8() = cardFiles()
+    @Test fun cardFilesAgain9() = cardFiles()
+    @Test fun cardFilesAgain10() = cardFiles()
+    @Test fun cardFilesAgain11() = cardFiles()
     @Test fun cardMissing() { card("card_missing", """{"card":false,"files":[]}"""); says("No memory card in the clip") }
     @Test fun cardFolderGone() { card("card_gone", """{"card":true,"gone":true,"files":[]}"""); says("This folder isn't there") }
     @Test fun cardEmpty() { card("card_empty", """{"card":true,"rec":false,"free":100,"files":[]}"""); says("No videos yet") }
