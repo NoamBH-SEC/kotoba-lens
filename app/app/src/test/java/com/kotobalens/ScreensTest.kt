@@ -115,12 +115,15 @@ class ScreensTest {
         com.kotobalens.video.ClipVideos.port = srv.localPort
         Settings.get(ctx).clipWifi = true
         AppState.clipWifi.value = "ready"; AppState.clipIp.value = "127.0.0.1"; AppState.clipPageKey.value = "k"
-        try { shoot(name, wait = 3000) { com.kotobalens.video.ClipCardScreen("Storage") {} } }
-        finally {
-            srv.close(); t.interrupt()
-            com.kotobalens.video.ClipVideos.port = 81
-            AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
-        }
+        after = { srv.close(); t.interrupt() }
+        shoot(name, wait = 3000) { com.kotobalens.video.ClipCardScreen("Storage") {} }
+    }
+    /** Ends the stand-in only after the test has looked at the screen: it changes when the clip goes away. */
+    private var after = {}
+    @org.junit.After fun clipAway() {
+        after()
+        com.kotobalens.video.ClipVideos.port = 81
+        AppState.clipWifi.value = "off"; AppState.clipIp.value = ""; AppState.clipPageKey.value = ""
     }
     /** Waits a little for it, and says what is on the screen if it doesn't come. */
     private fun says(text: String) {
