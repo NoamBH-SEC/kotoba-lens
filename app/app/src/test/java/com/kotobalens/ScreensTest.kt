@@ -72,7 +72,7 @@ class ScreensTest {
         AppState.last.value = e
         AppState.running.value = true; AppState.conn.value = AppState.Conn.READY; AppState.capturing.value = true; AppState.paused.value = false
         AppState.battery.value = 82; AppState.clipFirmware.value = "2.0.141"; AppState.clipHasMic.value = true; AppState.clipSdCard.value = true
-        AppState.talkClear(); AppState.pending.value = null
+        AppState.talkClear(); AppState.pending.value = null; AppState.clipVideo.value = "off"
         Reminders.load(ctx)
         Reminders.list.value = listOf(Reminder(1, true, "pasta", now + 460_000, seconds = 480),
             Reminder(2, false, "call Dana", at(23, 30), LocalDateTime.now().withHour(23).withMinute(30).withSecond(0).withNano(0).toString()),
@@ -173,6 +173,32 @@ class ScreensTest {
         AppState.talkAdd("Add dentist on Thursday at 3", "Add Dentist, on Thursday at 3 PM, for 1 hour? Say yes or no.")
         AppState.pending.value = com.kotobalens.features.Assistant.Pending.AddEvent("Add Dentist?", com.kotobalens.assist.Spoken.Event("Dentist", LocalDateTime.now(), LocalDateTime.now().plusHours(1)))
         shoot("home_asking") { HomeScreen() }
+    }
+    private fun shown(text: String) = rule.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes()
+    private fun frames() = repeat(5) { rule.mainClock.advanceTimeBy(100); rule.waitForIdle() }
+    /** The newest action is at the top, and its buttons are right under it. */
+    @Test @Config(qualifiers = "w400dp-h1700dp-xhdpi") fun homeNewestFirst() {
+        tab(Nav.HOME)
+        AppState.talkAdd("Start recording video.", "Started recording video")
+        AppState.talkAdd("Stop recording video.", "Stopped recording video")
+        AppState.talkAdd("Add dentist on Thursday", "Add Dentist? Say yes or no.")
+        AppState.pending.value = com.kotobalens.features.Assistant.Pending.AddEvent("Add Dentist?", com.kotobalens.assist.Spoken.Event("Dentist", LocalDateTime.now(), LocalDateTime.now().plusHours(1)))
+        shoot("home_newest_first") { HomeScreen() }
+        val tops = listOf("Add Dentist? Say yes or no.", "Add it", "Stopped recording video", "Started recording video").map { shown(it).single().positionInRoot.y }
+        assertTrue("$tops", tops == tops.sorted() && tops.toSet().size == 4)
+    }
+    /** "Stop recording" is there exactly while the clip says it is recording. */
+    @Test fun homeRecording() {
+        tab(Nav.HOME)
+        AppState.clipVideo.value = "rec"
+        shoot("home_recording") { HomeScreen() }
+        says("Stop recording")
+        for ((video, there) in listOf("off" to false, "rec+live" to true, "live" to false, "rec" to true)) {
+            rule.runOnUiThread { AppState.clipVideo.value = video }; frames()
+            assertTrue(video, shown("Stop recording").isNotEmpty() == there)
+        }
+        rule.runOnUiThread { AppState.conn.value = AppState.Conn.SCANNING }; frames()       // out of range: it couldn't be stopped from here
+        assertTrue(shown("Stop recording").isEmpty())
     }
     @Test fun homeOff() { tab(Nav.HOME); AppState.running.value = false; AppState.conn.value = AppState.Conn.OFF; shoot("home_off") { HomeScreen() } }
     @Test @Config(qualifiers = "w400dp-h1200dp-xhdpi") fun agenda() { tab(Nav.AGENDA); shoot("agenda") { AgendaScreen() } }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.kotobalens.AppState.Conn
 import com.kotobalens.assist.CalendarBook
 import com.kotobalens.assist.Reminders
+import com.kotobalens.ble.Protocol
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
 import com.kotobalens.features.Assistant
@@ -95,6 +97,7 @@ fun HomeScreen() {
     Column(Modifier.verticalScroll(Nav.homeScroll)) {
         ScreenHeader("Kotoba Lens")
         ClipLine(conn, running)
+        if (running) RecordingLine(conn)
         Spacer(Modifier.height(K.s12))
         Segments(listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
         Spacer(Modifier.height(K.s16))
@@ -138,6 +141,27 @@ private fun ClipLine(conn: Conn, running: Boolean) {
             Icon(KIcons.Battery, "Clip battery", Modifier.size(18.dp), tint = if (battery <= 15) K.Red else K.Solid)
             Spacer(Modifier.width(K.s4))
             Text("$battery%", style = MaterialTheme.typography.bodyMedium, color = if (battery <= 15) K.Red else K.TextMuted)
+        }
+    }
+}
+
+/**
+ * While the clip records a video, however it was started: says so, with a button to stop it. It follows what the clip
+ * reports, not what was asked for, so it never shows for a recording that didn't start.
+ */
+@Composable
+private fun RecordingLine(conn: Conn) {
+    val video by AppState.clipVideo.collectAsState()
+    if (conn != Conn.READY || !video.startsWith("rec")) return
+    var stopping by remember { mutableStateOf(false) }
+    LaunchedEffect(stopping) { if (stopping) { delay(6_000); stopping = false } }     // still recording: it can be tapped again
+    Row(Modifier.fillMaxWidth().padding(top = K.s8).clip(K.panel).background(K.Panel).padding(start = K.s16, end = K.s8, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(K.Red)
+        Spacer(Modifier.width(10.dp))
+        Text("Recording video", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { service()?.let { stopping = true; it.videoCommand(Protocol.VIDEO_STOP) } }, enabled = !stopping, danger = true) {
+            Text(if (stopping) "Stopping…" else "Stop recording")
         }
     }
 }
@@ -261,12 +285,15 @@ private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
         ListRow(if (practice == "conversation") "Conversation practice is open" else "Pronunciation practice is open", sub = "Talk goes to it for now",
             trailing = { TextButton(onClick = { service()?.pipeline?.endPractice() }) { Text("End") } })
     }
-    TalkBox(working)
-    pending?.let { p -> if (p is Assistant.Pending.AddEvent) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-        fun answer(yes: Boolean) { service()?.answerTapped(yes) }
-        Button(onClick = { answer(true) }) { Text("Add it") }
-        OutlinedButton(onClick = { answer(false) }) { Text("Don't add") }
-    } }
+    val buttons: @Composable () -> Unit = {
+        pending?.let { p -> if (p is Assistant.Pending.AddEvent) Row(Modifier.padding(top = K.s8), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+            fun answer(yes: Boolean) { service()?.answerTapped(yes) }
+            Button(onClick = { answer(true) }) { Text("Add it") }
+            OutlinedButton(onClick = { answer(false) }) { Text("Don't add") }
+        } }
+    }
+    TalkBox(working, newestFirst = true, underNewest = buttons)
+    if (turns.isEmpty()) buttons()
     if (turns.isEmpty() && !working) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = K.s12), horizontalArrangement = Arrangement.spacedBy(K.s8)) {
         for (t in listOf("Set a timer for 10 minutes", "What's next today?", "Where did I put my keys?")) Box(Modifier.clip(CircleShape)
             .background(K.Panel).clickable(enabled = running) { text = t }.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -292,10 +319,10 @@ private fun AskSection(s: Settings, conn: Conn, running: Boolean) {
 
 /**
  * What you asked and the answers, for this session only: gone when the app is opened again, or 30 minutes after the
- * last one. Also used by Practice.
+ * last one. Also used by Practice. [newestFirst] (Home): the latest is at the top, with [underNewest] right below it.
  */
 @Composable
-fun TalkBox(working: Boolean = false) {
+fun TalkBox(working: Boolean = false, newestFirst: Boolean = false, underNewest: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
     val turns by AppState.talk.collectAsState()
     val step by AppState.talkStep.collectAsState()
@@ -308,8 +335,24 @@ fun TalkBox(working: Boolean = false) {
         LaunchedEffect(AppState.talkAt) { AppState.talkClear() }
         return
     }
+    val line = when (step) {
+        "recording" -> "Listening. Speak, then tap Stop."
+        "wake" -> "Listening…"
+        "answer" -> "Say yes or no…"
+        "understanding" -> "Thinking…"
+        else -> if (working) "Thinking…" else step
+    }
+    @Composable
+    fun Line(modifier: Modifier) {
+        if (line.isNotEmpty()) Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            if (listening || working) { CircularProgressIndicator(Modifier.size(14.dp), color = K.AccentText, strokeWidth = 2.dp); Spacer(Modifier.width(K.s8)) }
+            Text(line, style = MaterialTheme.typography.bodyMedium, color = if (listening || working) K.TextMuted else K.Red)
+        }
+    }
+    val shown = turns.takeLast(4).let { if (newestFirst) it.reversed() else it }
     Panel {
-        for ((i, t) in turns.takeLast(4).withIndex()) {
+        if (newestFirst) Line(Modifier.padding(bottom = if (shown.isEmpty()) 0.dp else K.s12))       // what's happening now is the newest
+        for ((i, t) in shown.withIndex()) key(t) {
             if (i > 0) Spacer(Modifier.height(K.s16))
             if (t.heard.isNotBlank()) Text(t.heard, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
             if (t.answer.isNotBlank()) Text(t.answer, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 2.dp))
@@ -320,18 +363,9 @@ fun TalkBox(working: Boolean = false) {
                 if (big && f != null) PhotoViewer(f) { big = false }
                 Image(p, "Photo", contentScale = ContentScale.Crop, modifier = Modifier.padding(top = K.s8).fillMaxWidth().aspectRatio(16f / 9f).clip(K.control).clickable { big = true })
             }
+            if (newestFirst && i == 0) underNewest()
         }
-        val line = when (step) {
-            "recording" -> "Listening. Speak, then tap Stop."
-            "wake" -> "Listening…"
-            "answer" -> "Say yes or no…"
-            "understanding" -> "Thinking…"
-            else -> if (working) "Thinking…" else step
-        }
-        if (line.isNotEmpty()) Row(Modifier.padding(top = if (turns.isEmpty()) 0.dp else K.s12), verticalAlignment = Alignment.CenterVertically) {
-            if (listening || working) { CircularProgressIndicator(Modifier.size(14.dp), color = K.AccentText, strokeWidth = 2.dp); Spacer(Modifier.width(K.s8)) }
-            Text(line, style = MaterialTheme.typography.bodyMedium, color = if (listening || working) K.TextMuted else K.Red)
-        }
+        if (!newestFirst) Line(Modifier.padding(top = if (shown.isEmpty()) 0.dp else K.s12))
     }
 }
 
