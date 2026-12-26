@@ -91,6 +91,24 @@ object AppState {
     }
     fun talkClear() { talk.value = emptyList(); talkStep.value = "" }
     val update = MutableStateFlow("")             // firmware update progress text
+    /** What is being updated now: "app", "clip" or "". */
+    val updating = MutableStateFlow("")
+    /**
+     * The firmware the clip was just given, until it has decided to keep it (3 minutes after it started, with the phone
+     * connected). Switched off before that, it goes back to the one it had: then [clipWentBack] is set.
+     */
+    val clipTrial = MutableStateFlow("")
+    val clipWentBack = MutableStateFlow(false)
+    @Volatile private var trialSeen = false
+    fun trialStarts(version: String) { trialSeen = false; clipWentBack.value = false; clipTrial.value = version }
+    /** The clip says something in its log, or which firmware it runs. */
+    fun trialLog(text: String) { if ("New firmware confirmed" in text) clipTrial.value = "" }
+    fun trialRuns(version: String) {
+        val t = clipTrial.value
+        if (t.isEmpty() || version.isEmpty()) return
+        if (version == t) trialSeen = true
+        else if (trialSeen) { clipTrial.value = ""; clipWentBack.value = true; log("Update: the clip went back to $version; it was switched off before it had kept $t") }
+    }
     val running = MutableStateFlow(false)
     val log = MutableStateFlow(listOf<String>())
     val modelUsed = MutableStateFlow("")

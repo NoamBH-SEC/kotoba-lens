@@ -392,7 +392,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
             Protocol.MSG_EVENT -> if (v.size >= 3) listener.onEvent(v[1].toInt() and 0xFF, v[2].toInt() and 0xFF)
             Protocol.MSG_STATUS -> listener.onStatus(String(v, 1, v.size - 1))
             Protocol.MSG_OTA_ACK -> if (v.size >= 6) listener.onOtaAck(get32(v, 1), v[5].toInt() and 0xFF)
-            Protocol.MSG_LOG -> AppState.log("Clip: " + String(v, 1, v.size - 1))
+            Protocol.MSG_LOG -> String(v, 1, v.size - 1).let { AppState.log("Clip: $it"); AppState.trialLog(it) }
         }
     }
 
