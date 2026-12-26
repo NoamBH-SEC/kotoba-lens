@@ -58,7 +58,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
     prefs.putBool("auto", cfg.autoMode); prefs.putUShort("rest", cfg.restMin);
     prefs.putUShort("restchk", cfg.restCheckMin);
   }
-  if (!cfg.camSleep) cameraStart();
+  if (!cfg.camSleep && !paused) cameraStart();
   bool spk = cfgB(doc, "speaker", speakerFitted), div = cfgB(doc, "divider", dividerFitted);
   if (spk == speakerFitted && div == dividerFitted) return false;
   prefs.putBool("spk", spk);
@@ -71,8 +71,7 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_SET_CONFIG:
       if (applyConfig(d + 1, n - 1)) {
         sendLog("Speaker/battery setting changed: restarting the clip");
-        delay(500);
-        ESP.restart();
+        restartClip();
       }
       sendStatus();
       break;
@@ -146,7 +145,7 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_OTA_END: if (otaActive) otaFinish(); break;
     case CMD_OTA_ABORT: otaReset(); break;
     case CMD_GET_STATUS: readBattery(); sendStatus(); break;
-    case CMD_SLEEP: goToSleep(); break;
+    case CMD_SLEEP: confirmFirmware(); goToSleep(); break;
     case CMD_SD_CHECK: sdCheckNow(); break;
     case CMD_WIFI_SET:
       if (n >= 3) {

@@ -9,10 +9,15 @@
 //  so a card can be added or removed at any time.
 // ---------------------------------------------------------------------
 void sdUnmount() {
-  fastFilesRelease();                // nothing may still be reading from it
+  // Nothing may still be using it: that crashes the clip
+  while (cardCounting()) { delay(20); loopAliveAt = millis(); }   // (always ends: at the latest when a read fails)
+  cardLetGo = true;
+  for (int i = 0; i < 2000 && webCardUsers > 0; i++) delay(10);
+  fastFilesRelease();
   if (sdIsMmc) SD_MMC.end(); else SD.end();
   sdIsMmc = false;
   sdMounted = false;
+  cardLetGo = false;
   fastFilesResume();
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, HIGH);       // LED off
@@ -21,7 +26,7 @@ void sdUnmount() {
 bool sdReady() {
   if (sdMounted) {
     if (cardType() != CARD_NONE) return true;
-    if (vidRec) return false;        // a write error during a recording is handled there
+    if (recFileBusy()) return false; // a write error during a recording is handled there
     sdUnmount();                     // card was taken out
   }
   if ((int32_t)(millis() - sdRetryAt) < 0) return false;
@@ -44,7 +49,6 @@ bool sdReady() {
   }
   if (ok) {
     sdMounted = true;
-    cardFreeRefresh();                 // free space, counted in the background (slow on a big card)
     if (!card().exists("/kotoba")) card().mkdir("/kotoba");
     if (!card().exists("/video")) card().mkdir("/video");
     sdQueued = 0;                    // count photos left from before
@@ -53,6 +57,7 @@ bool sdReady() {
       for (File f = dir.openNextFile(); f; f = dir.openNextFile()) { if (!f.isDirectory()) sdQueued++; f.close(); }
       dir.close();
     }
+    cardFreeRefresh();               // free space, counted in the background: last, because it holds the card (slow on a big one)
     Serial.printf("microSD card found (%s mode)\n", sdIsMmc ? "SD_MMC 1-bit" : "SPI");
     return true;
   }
@@ -65,10 +70,10 @@ void sdSave(camera_fb_t *fb) {
   char path[48];
   snprintf(path, sizeof path, "/kotoba/%010lu_%08lu.jpg", (unsigned long)nowEpoch(), (unsigned long)millis());
   File f = card().open(path, FILE_WRITE);
-  if (!f) { sdUnmount(); return; }
+  if (!f) { if (!sdAnswers()) sdUnmount(); return; }      // (a full card stays)
   size_t w = f.write(fb->buf, fb->len);
   f.close();
-  if (w != fb->len) { card().remove(path); sdUnmount(); return; }
+  if (w != fb->len) { card().remove(path); if (!sdAnswers()) sdUnmount(); return; }
   sdQueued++;
   lastSentMs = millis();
   haveSent = true;
@@ -77,7 +82,8 @@ void sdSave(camera_fb_t *fb) {
 // Sends one waiting photo from the card (called from the loop while connected).
 void sdSendOne() {
   static uint32_t lastTry = 0;
-  if (!secured || paused || otaActive || talking() || vidRec || millis() - lastTry < 300) return;   // paused: they wait
+  // (phoneHeard: sent earlier than that they'd be lost, and deleted here as if they had arrived)
+  if (!secured || !phoneHeard || cardCounting() || paused || otaActive || talking() || vidRec || millis() - lastTry < 300) return;   // paused: they wait
   lastTry = millis();
   if (!sdMounted && sdQueued == 0) return;
   if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
@@ -131,7 +137,7 @@ void sdSendOne() {
 // Is the card really still there? Reads one block from the card itself: cardType() and FAT can answer from memory
 // long after it was taken out.
 bool sdAnswers() {
-  static uint8_t block[512] __attribute__((aligned(4)));   // (only the web server's task calls this)
+  static uint8_t block[512] __attribute__((aligned(4)));   // (what is in it doesn't matter)
   for (int i = 0; sdMounted && i < 2; i++) {               // (twice: one bad read isn't a missing card)
     if (sdIsMmc ? SD_MMC.readRAW(block, 0) : SD.readRAW(block, 0)) return true;
     delay(20);
@@ -142,7 +148,7 @@ bool sdAnswers() {
 // "Check microSD card now" in the app.
 void sdCheckNow() {
   sdRetryAt = millis();
-  if (sdMounted && !vidRec && cardType() == CARD_NONE) sdUnmount();
+  if (sdMounted && !recFileBusy() && !cardCounting() && !sdAnswers()) sdUnmount();
   bool ok = sdReady();
   char msg[80];
   if (ok) snprintf(msg, sizeof msg, "microSD card found, %u photos waiting", (unsigned)sdQueued);

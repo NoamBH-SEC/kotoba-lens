@@ -278,7 +278,9 @@ static void fastLoop(void *) {
     }
     if (spare >= 0 && !fastLetGo) FD_SET(ls, &rd);
     timeval tv = {0, 100000};
-    if (select(top + 1, &rd, &wr, nullptr, &tv) <= 0) continue;
+    int some = select(top + 1, &rd, &wr, nullptr, &tv);
+    if (some < 0) vTaskDelay(pdMS_TO_TICKS(50));              // (never a loop without a pause: it would starve the rest)
+    if (some <= 0) continue;
     if (spare >= 0 && FD_ISSET(ls, &rd)) {
       int fd = accept(ls, nullptr, nullptr);
       if (fd >= 0) {
@@ -286,7 +288,7 @@ static void fastLoop(void *) {
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         if (!fastDmaGet()) { close(fd); continue; }
         c.fd = fd; c.askLen = 0; c.asked = false; c.have = c.sent = 0; c.lastAt = millis();
-      }
+      } else vTaskDelay(pdMS_TO_TICKS(50));                   // all 16 network sockets are in use; the caller keeps waiting
     }
     for (int i = 0; i < FAST_CONNS; i++) {
       FastConn &c = fast[i];

@@ -114,10 +114,14 @@ volatile bool connected = false, secured = false;
 volatile uint16_t connHandle = 0xFFFF;
 volatile uint16_t peerMtu = 23;
 volatile int bondsAtConnect = 0;
+volatile uint32_t connectedAt = 0;
+// This connection's phone has sent something, so the app has finished setting up its side. Encryption is ready a
+// second or two earlier, and until then the phone throws away what the clip sends without saying so.
+volatile bool phoneHeard = false;
 volatile bool bleDisconnectPending = false;   // set by the Bluetooth callback, handled by loop()
 uint32_t pairingUntil = 0;
 bool owned = false;               // a phone has paired (kept in settings)
-uint32_t disconnectedAt = 0;
+volatile uint32_t disconnectedAt = 0;
 bool wasSecured = false;
 QueueHandle_t rxQueue;
 
@@ -170,6 +174,15 @@ uint64_t cardFreeBytes() {
   if (!sdMounted) return 0;
   return sdIsMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
 }
+// The web server's requests that have a file or folder of the card open. The card is only let go of when there are
+// none (sdUnmount): closing it under an open file crashes the clip. The fast file server counts its own.
+std::atomic<int> webCardUsers{0};
+std::atomic<bool> cardLetGo{false};
+struct CardUse {
+  bool ok;                         // false: there is no card, or it is about to be let go of
+  CardUse() { webCardUsers++; ok = sdMounted && !cardLetGo; }
+  ~CardUse() { webCardUsers--; }
+};
 uint32_t sdRetryAt = 0;
 volatile bool sdMountRequest = false;   // the web server asks; only the main loop mounts the card
 // The web server found that the card doesn't answer any more: 1 asks the main loop to let go of it, 2 while it does.
@@ -274,6 +287,40 @@ uint16_t maxPayload() {
 }
 
 
+// The main loop does nearly everything the clip answers to: if it ever hangs, the clip would look dead until its
+// battery ran out. A timer watches it, and restarts the clip (with a crash report for the app's log) after 5 minutes
+// without a turn. That is far longer than its slowest jobs take; sending over Bluetooth counts as being alive.
+#define LOOP_STUCK_MS (5UL * 60 * 1000)
+volatile uint32_t loopAliveAt = 0;
+static void loopWatch(void *) {
+  uint32_t at = loopAliveAt;
+  if (millis() - at > LOOP_STUCK_MS) esp_system_abort("the main loop was stuck for 5 minutes");
+}
+static void loopWatchStart() {
+  loopAliveAt = millis();
+  esp_timer_create_args_t a = {};
+  a.callback = loopWatch; a.name = "loopwatch";
+  esp_timer_handle_t t;
+  if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 10000000);
+}
+
+// A new firmware that restarts before it is confirmed is rolled back. A restart or sleep the phone asked for isn't a
+// fault, and the phone being connected shows that this firmware can be updated again: keep it.
+void confirmFirmware() {
+  if (!pendingVerify || markedValid || !secured) return;
+  esp_ota_mark_app_valid_cancel_rollback();
+  markedValid = true;
+  sendLog("New firmware confirmed");
+}
+
+// Restarts on purpose: a video is finished first, or it would lose its index.
+void restartClip() {
+  videoStopAll();
+  confirmFirmware();
+  delay(500);
+  ESP.restart();
+}
+
 // Shared with the parts in the other .ino files (they come after this one when the sketch is joined)
 void cardFreeRefresh();             // Video.ino
 void sendLogNow(const char *text);   // Messages.ino (declared by hand: the tools skip functions declared before use)
@@ -356,13 +403,16 @@ void setup() {
   beepKind(1);
   Serial.printf("Kotoba Lens %s ready. Mic %s, speaker %s, %d phone(s) paired.\n", FW_VERSION,
                 micOk ? "on" : "off", spkOk ? "on" : "off", NimBLEDevice::getNumBonds());
+  loopWatchStart();
 }
 
 void loop() {
+  loopAliveAt = millis();
   bool phoneDropped = false;
   if (bleDisconnectPending) {                  // the phone dropped: finish what it was part of, here
     bleDisconnectPending = false;
     phoneDropped = true;
+    wasSecured = false;                        // (it may be back already: greet it again)
     abortRecording();                          // talking / "Hi ESP": nothing to send it to; microphone back
     // A video keeps recording to the card and "Hi ESP" keeps listening, as before: they don't need the phone.
   }
@@ -372,6 +422,16 @@ void loop() {
     case OTA_GIVE_UP_DISCONNECTED: otaReset(); Serial.println("Update abandoned: the phone disconnected"); break;
     case OTA_GIVE_UP_IDLE: otaReset(); sendLog("Update abandoned: nothing received for 60 s"); break;
     default: break;
+  }
+  // Something that connects but never pairs would keep the clip awake and your phone out: 60 s is enough
+  if (connected && !secured) {
+    uint32_t at = connectedAt;                 // (read before the time: the Bluetooth task may be changing it)
+    if (millis() - at > UNPAIRED_MAX_MS) {
+      connectedAt = millis();
+      static uint32_t told = 0;
+      if (!told || millis() - told > 3600000UL) { told = millis() | 1; sendLog("Bluetooth: a device connected without pairing; disconnected it"); }
+      server->disconnect(connHandle);
+    }
   }
   processRx();
   handleButton(readButton());
@@ -436,10 +496,8 @@ void loop() {
   // A new firmware is kept only once your phone has connected to it.
   if (pendingVerify && !markedValid) {
     if (secured && millis() > CONFIRM_AFTER_MS) {   // a firmware that crashes within 3 minutes is rolled back
-      esp_ota_mark_app_valid_cancel_rollback();
-      markedValid = true;
-      sendLog("New firmware confirmed");
-    } else if (millis() > 10UL * 60 * 1000) {
+      confirmFirmware();
+    } else if (millis() > 10UL * 60 * 1000 && !recFileBusy()) {   // (not in the middle of a video)
       esp_ota_mark_app_invalid_rollback_and_reboot();
     }
   }
@@ -447,8 +505,9 @@ void loop() {
   // Sleep when no phone has been around for a while (longer while photos are being kept on a card).
   uint32_t awakeMin = (cfg.sdQueue && sdMounted && cfg.awayMin > SLEEP_AFTER_DISCONNECT_MIN)
                       ? cfg.awayMin : SLEEP_AFTER_DISCONNECT_MIN;
+  uint32_t goneAt = disconnectedAt;            // (read before the time: the Bluetooth task may be changing it)
   if (!connected && !otaActive && !vidRun && !voiceOn() && !pairingUntil &&
-      millis() - disconnectedAt > awakeMin * 60000UL)
+      millis() - goneAt > awakeMin * 60000UL)
     goToSleep();
 
   if (!talkFromLoop()) delay(wifiReady() ? 2 : 10);

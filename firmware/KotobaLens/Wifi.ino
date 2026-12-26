@@ -96,13 +96,14 @@ void wifiStep() {
       }
       sendStatus();
     } else if (millis() - wifiStartedAt > WIFI_JOIN_TIMEOUT_MS) {
+      uint8_t why = lastWifiReason;            // (switching Wi-Fi off writes its own reason over it)
+      bool absent = WiFi.status() == WL_NO_SSID_AVAIL;
       wifiOff(WS_FAILED);
       wifiRetryAt = millis() + WIFI_RETRY_MS;
       if (wifiTries++ % 6 == 0) {              // say so the first time, then once a minute
         char m[120];
         snprintf(m, sizeof m, "Wi-Fi: couldn't join \"%s\" (%s, reason %u); trying again every 10 s", wifiSsid.c_str(),
-                 WiFi.status() == WL_NO_SSID_AVAIL ? "network not found: on? 2.4 GHz?" : wifiReasonText(lastWifiReason),
-                 lastWifiReason);
+                 absent ? "network not found: on? 2.4 GHz?" : wifiReasonText(why), why);
         sendLog(m);
       }
       sendStatus();
@@ -111,11 +112,12 @@ void wifiStep() {
   }
   // Ready
   if (WiFi.status() != WL_CONNECTED) {
+    uint8_t why = lastWifiReason;
     wifiOff(WS_FAILED);
     wifiRetryAt = millis() + 1000;             // straight back on, then every 10 s
     {
       char m[120];
-      snprintf(m, sizeof m, "Wi-Fi: connection lost (%s, reason %u); rejoining", wifiReasonText(lastWifiReason), lastWifiReason);
+      snprintf(m, sizeof m, "Wi-Fi: connection lost (%s, reason %u); rejoining", wifiReasonText(why), why);
       sendLog(m);
     }
     sendStatus();

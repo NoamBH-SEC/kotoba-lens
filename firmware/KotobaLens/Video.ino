@@ -25,6 +25,7 @@
 
 volatile bool vidRun = false;          // the camera is running in video mode
 volatile bool vidRec = false;          // recording to the card
+volatile bool modelBusy = false;       // the speech model is being installed (hModel)
 volatile int vidStreamers = 0;         // live viewers over Wi-Fi
 
 static uint8_t vidQuality = 12;        // JPEG quality: lower = sharper, bigger files
@@ -60,6 +61,7 @@ static volatile uint32_t latestSeq = 0;
 static SemaphoreHandle_t latestMux = nullptr;
 static volatile float vidFps = 0;
 static int64_t vidPrevTs = 0;
+static volatile uint32_t vidFrameAt = 0;       // when the camera last gave a picture (millis)
 static uint32_t vidIdleAt = 0;
 
 // ---- Recording
@@ -105,8 +107,10 @@ static void cardFreeTask(void *) {
 void cardFreeRefresh() {
   if (cardFreeBusy || !sdMounted) return;
   cardFreeBusy = true;
+  cardFreeMb = -1;                               // (it may be another card)
   if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 3, nullptr, 0) != pdPASS) cardFreeBusy = false;
 }
+bool cardCounting() { return cardFreeBusy; }     // the card answers nothing else meanwhile
 // The card was taken out while it was in use: let go of it, so the next look for a card starts afresh. Main loop only.
 void sdDropGone() {
   if (sdMounted && !recFileBusy() && !cardFreeBusy) sdUnmount();
@@ -359,12 +363,15 @@ static void vidCaptureTask(void *) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) { vTaskDelay(2); continue; }
     int64_t ts = tsUs(fb);
+    vidFrameAt = millis();
     if (vidPrevTs && ts > vidPrevTs) {
       float inst = 1e6f / (float)(ts - vidPrevTs);
       vidFps = vidFps == 0 ? inst : vidFps * 0.9f + inst * 0.1f;
     }
     vidPrevTs = ts;
-    publishLatest(fb->buf, fb->len, ts);
+    // With nobody watching live, a copy now and then is enough (for a photo during a video): copying every
+    // picture twice kept the slow memory busy, which the recording needs
+    if (vidStreamers > 0 || ts - latestTs > 300000) publishLatest(fb->buf, fb->len, ts);
     if (vidRecOpen) recPushFrame(fb->buf, fb->len, ts);
     esp_camera_fb_return(fb);
   }
@@ -457,6 +464,7 @@ static void vidWriterTask(void *own) {
       size_t pos = recFile.position();
       recFile.seek(0);
       recFile.write(h, AVI_HDR_LEN);
+      recFile.flush();                           // without this the card still lists the file as empty after a power cut
       recFile.seek(pos);
     }
   }
@@ -504,8 +512,9 @@ static bool vidEngineStart() {
   vidRun = true;                       // (for cpuUpdate; cleared again if the camera fails)
   cpuUpdate();
   if (!vidCameraInit()) { esp_camera_deinit(); vidRun = false; cpuUpdate(); return false; }
-  latestLen = 0;
+  latestLen = 0; latestTs = 0;
   vidFps = 0; vidPrevTs = 0;
+  vidFrameAt = millis();
   vidTaskQuit = false;
   xEventGroupClearBits(vidEvents, VEV_CAP_EXIT);
   if (xTaskCreatePinnedToCore(vidCaptureTask, "vidcap", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
@@ -612,6 +621,11 @@ static void recCheckStalled() {
 
 void videoStartRecording(bool fromButton) {
   if (vidRec || otaActive) return;
+  if (modelBusy) {                               // the clip restarts when it's in
+    sendLog("Video: the speech model is being installed; try again in a minute");
+    sendEvent(EV_VIDEO, 3); beepKind(3);
+    return;
+  }
   if (recLc.busy()) {                            // the last recording is still being saved (or cleaned up)
     sendLog("Video: the last recording is still being saved; try again in a moment");
     sendEvent(EV_VIDEO, 3); beepKind(3);
@@ -645,11 +659,14 @@ void videoStartRecording(bool fromButton) {
   if (!ring || !recIdx) { recRollBack("Not enough memory for video", 3); return; }
   uint32_t epoch = nowEpoch();
   char path[sizeof recPath];
-  if (epoch) snprintf(path, sizeof path, "/video/V_%010lu.avi", (unsigned long)epoch);
-  else {
-    uint16_t n = prefs.getUShort("vnum", 0) + 1;
+  // Never over an older video: the numbers start again after a USB install, and the clock can be set back.
+  // (Not checked while the free space is being counted: the card doesn't answer then.)
+  if (epoch) {
+    do snprintf(path, sizeof path, "/video/V_%010lu.avi", (unsigned long)epoch++); while (!cardFreeBusy && card().exists(path));
+  } else {
+    uint16_t n = prefs.getUShort("vnum", 0);
+    do snprintf(path, sizeof path, "/video/N_%05u.avi", (unsigned)++n); while (!cardFreeBusy && card().exists(path));
     prefs.putUShort("vnum", n);
-    snprintf(path, sizeof path, "/video/N_%05u.avi", (unsigned)n);
   }
   recFile = card().open(path, FILE_WRITE);
   if (!recFile) { recRollBack("Couldn't create a video file on the card", 4); return; }
@@ -730,13 +747,37 @@ void videoCameraChanged() {
   if (vidRun && !vidRec) vidEngineStop();       // videoLoop starts it again while someone is watching
 }
 
+static void recFreeAfterRoll() {        // the next file didn't start: the kept buffers aren't needed
+  if (!vidRec && ring && recLc.mayFreeBuffers()) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; recLc.buffersFreed(); }
+}
+
+// The camera can stop giving pictures (a loose cable, a fault in its driver); a recording then went on as sound only.
+// It is switched off and on again, and a recording goes on in a new file. Only once in a row: if there was no picture
+// since the last time either, the recording stops.
+static void videoCheckCamera() {
+  uint32_t at = vidFrameAt;                      // (read before the time: the capture task keeps changing it)
+  if (!vidRun || vidCapStalled || millis() - at < 12000) return;
+  bool rec = vidRec, again = rec && recVideoStarted;
+  if (again) { vidRolling = true; videoStopRecording(nullptr); }
+  else if (rec) videoStopRecording("stopped: the camera gives no pictures");
+  sendLog("Video: the camera stopped giving pictures; switching it off and on");
+  vidEngineStop();                               // (videoLoop starts it again for someone watching live)
+  if (!again) return;
+  videoStartRecording(false);
+  vidRolling = false;
+  recFreeAfterRoll();
+}
+
 void videoStopAll() {
   videoStopRecording("stopped");
   vidEngineStop();
 }
 
 void videoLoop() {
+  static bool cardBad = false;                   // the card failed while its file was still open: let go of it after
   recCheckStalled();
+  if (cardBad && !recFileBusy()) { cardBad = false; sdUnmount(); }
+  videoCheckCamera();
   if (vidCapStalled && (xEventGroupGetBits(vidEvents) & VEV_CAP_EXIT)) vidEngineFinishStop();
   if (cardFreeCountMs >= 0) {
     char m[90];
@@ -774,7 +815,7 @@ void videoLoop() {
   }
   if (recWriteError || (sdMounted && cardType() == CARD_NONE)) {
     videoStopRecording("stopped: microSD card error");
-    sdUnmount();
+    if (recFileBusy()) cardBad = true; else sdUnmount();
     return;
   }
   if (recFreeGuess && cardFreeMb >= 0 && !cardFreeBusy) {   // the count finished during the recording
@@ -792,7 +833,7 @@ void videoLoop() {
     videoStopRecording(nullptr);
     videoStartRecording(false);                  // refused (and reported) if the last file is still saving
     vidRolling = false;
-    if (!vidRec && ring && recLc.mayFreeBuffers()) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; recLc.buffersFreed(); }
+    recFreeAfterRoll();
     return;
   }
   if (secured && millis() - lastVidStatus > 10000) { lastVidStatus = millis(); sendStatus(); }
@@ -806,6 +847,9 @@ void videoLoop() {
 //  Every request needs ?k=<key>, a password the clip sends the app over encrypted Bluetooth.
 // ---------------------------------------------------------------------
 static httpd_handle_t httpFiles = nullptr, httpLive = nullptr;
+// The servers are stopping: every long answer ends early. Stopping waits for the answer in progress, on the main loop,
+// so one that went on (someone still watching live while Bluetooth had dropped) held up the whole clip.
+static volatile bool webQuit = false;
 
 static bool keyOk(httpd_req_t *r) {
   char q[96], k[24];
@@ -858,13 +902,15 @@ static esp_err_t hList(httpd_req_t *r) {
   int state = cardForList();
   if (state == 0) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":false}");
   if (state == 1) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
+  CardUse use;
+  if (!use.ok) return httpd_resp_sendstr(r, "{\"rec\":false,\"free\":-1,\"files\":[],\"card\":true,\"busy\":true}");
   uint32_t t0 = millis();
   String js = String("{\"rec\":") + (vidRec ? "true" : "false") + ",\"free\":" +
               cardFreeNowMb() + ",\"files\":[";
   File dir = card().open("/video");
   int count = 0;
   uint8_t h[AVI_HDR_LEN];
-  for (File f = dir ? dir.openNextFile() : File(); f && count < 300; f = dir.openNextFile()) {
+  for (File f = dir ? dir.openNextFile() : File(); f && count < 300 && !cardLetGo; f = dir.openNextFile()) {
     String n = f.name();
     if (!f.isDirectory() && goodName(n.c_str())) {
       bool busy = recFileBusy() && strcmp(recPath + 7, n.c_str()) == 0;
@@ -930,6 +976,8 @@ static esp_err_t hDir(httpd_req_t *r) {
   int state = cardForList();
   if (state == 0) return httpd_resp_sendstr(r, "{\"card\":false,\"files\":[]}");
   if (state == 1) return httpd_resp_sendstr(r, "{\"card\":true,\"busy\":true,\"files\":[]}");
+  CardUse use;
+  if (!use.ok) return httpd_resp_sendstr(r, "{\"card\":true,\"busy\":true,\"files\":[]}");
   File dir = card().open(path);
   if (!dir || !dir.isDirectory()) {
     if (dir) dir.close();
@@ -941,7 +989,7 @@ static esp_err_t hDir(httpd_req_t *r) {
   String js;
   js.reserve(8192);
   for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-    if (count >= 300) { more = true; f.close(); break; }
+    if (count >= 300 || cardLetGo) { more = true; f.close(); break; }
     if (jsonName(f.name(), name, sizeof xb->name)) {
       int k;
       if (f.isDirectory()) k = snprintf(e, eSize, "%s{\"n\":\"%s\",\"d\":1}", count ? "," : "", name);
@@ -983,6 +1031,8 @@ static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type
     return httpd_resp_sendstr(r, "Still recording: stop the video first");
   }
   if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  CardUse use;
+  if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
   if (!f || f.isDirectory()) { if (f) f.close(); httpd_resp_send_404(r); return ESP_OK; }
   uint32_t size = f.size(), start = 0, end = size ? size - 1 : 0;
@@ -998,7 +1048,7 @@ static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type
   uint8_t *buf = (uint8_t *)heap_caps_malloc(B, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!buf) buf = (uint8_t *)ps_malloc(B);
   bool ok = buf && sendAll(r, (const uint8_t *)hdr, hl) && f.seek(start);
-  while (ok && left) {
+  while (ok && left && !webQuit && !cardLetGo) {
     size_t n = f.read(buf, left < B ? left : B);
     if (n == 0) break;                         // (the card was taken out: the phone sees the file end early)
     ok = sendAll(r, buf, n);
@@ -1027,6 +1077,8 @@ static esp_err_t hFileDelete(httpd_req_t *r) {
     return httpd_resp_sendstr(r, "in use");
   }
   if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  CardUse use;
+  if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
   bool file = f && !f.isDirectory();
   uint32_t size = file ? (uint32_t)f.size() : 0;
@@ -1051,6 +1103,8 @@ static esp_err_t hDownload(httpd_req_t *r) {
     httpd_resp_set_status(r, "409 Conflict");
     return httpd_resp_sendstr(r, "Still recording: stop the video first");
   }
+  CardUse use;
+  if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
   if (!f) { httpd_resp_send_404(r); return ESP_OK; }
   uint32_t size = f.size(), start = 0;
@@ -1076,7 +1130,7 @@ static esp_err_t hDownload(httpd_req_t *r) {
   if (!buf) buf = (uint8_t *)ps_malloc(B);
   bool ok = buf && sendAll(r, (const uint8_t *)hdr, hl) && f.seek(start);
   uint32_t left = size - start;
-  while (ok && left) {
+  while (ok && left && !webQuit && !cardLetGo) {
     size_t n = f.read(buf, left < B ? left : B);
     if (n == 0) break;
     ok = sendAll(r, buf, n);
@@ -1096,6 +1150,8 @@ static esp_err_t hDelete(httpd_req_t *r) {
   String path = String("/video/") + n;
   if (recFileBusy() && path == recPath) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_sendstr(r, "recording"); }
   if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  CardUse use;
+  if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
   uint32_t size = f ? (uint32_t)f.size() : 0;
   if (f) f.close();
@@ -1109,7 +1165,6 @@ static esp_err_t hDelete(httpd_req_t *r) {
 // The voice commands speech model, sent by the app over Wi-Fi into the "model" flash partition (so it
 // needs no USB install). Body: the srmodels.bin file; header X-Sha256: its SHA-256. Written block by
 // block, read back and checked, then the clip restarts to use it.
-volatile bool modelBusy = false;
 volatile uint32_t modelRestartAt = 0;
 static esp_err_t hModel(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
@@ -1127,19 +1182,21 @@ static esp_err_t hModel(httpd_req_t *r) {
   if (len < 1024 || len > p->size || strlen(want) != 64) return fail("400 Bad Request", "Speech model: wrong size or no checksum");
   if (vidRec || otaActive) return fail("409 Conflict", "Speech model: busy (recording or updating), try again later");
   modelBusy = true;                              // voiceLoop stops voice commands (they read the old model)
-  for (int i = 0; i < 300 && voiceUsingModel(); i++) delay(50);
+  for (int i = 0; i < 300 && voiceUsingModel() && !webQuit; i++) delay(50);
   if (voiceUsingModel()) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
   sendLog("Speech model: receiving from the phone");
   uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!buf) return fail("500 Internal Server Error", "Speech model: out of memory");
   size_t got = 0, erased = 0;
+  int silent = 0;
   // The first 4 bytes (how many models there are) are written last: until then the partition reads as empty, so a
   // transfer cut off by anything, a power cut included, is never loaded as a model
   uint8_t head[4] = {0xFF, 0xFF, 0xFF, 0xFF};
   while (got < len) {
     int n = httpd_req_recv(r, (char *)buf, len - got < 4096 ? len - got : 4096);
-    if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
-    if (n <= 0) { free(buf); return fail("400 Bad Request", "Speech model: the transfer broke off; nothing used"); }
+    // 5 s without anything. The phone may just be slow, but if it went out of range nothing would ever come
+    if (n == HTTPD_SOCK_ERR_TIMEOUT && ++silent < 6 && !webQuit) continue;
+    if (n <= 0 || webQuit) { free(buf); return fail("400 Bad Request", "Speech model: the transfer broke off; nothing used"); }
     while (erased < got + n) {                  // erase 64 KB ahead of the writing
       size_t e = p->size - erased < 65536 ? p->size - erased : 65536;
       if (esp_partition_erase_range(p, erased, e) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash erase failed"); }
@@ -1148,6 +1205,7 @@ static esp_err_t hModel(httpd_req_t *r) {
     for (size_t i = 0; got + i < 4 && i < (size_t)n; i++) { head[got + i] = buf[i]; buf[i] = 0xFF; }
     if (esp_partition_write(p, got, buf, n) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash write failed"); }
     got += n;
+    silent = 0;
   }
   if (esp_partition_write(p, 0, head, 4) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash write failed"); }
   // Read it back and check it is exactly what the phone sent
@@ -1188,7 +1246,7 @@ static esp_err_t hStream(httpd_req_t *r) {
   snprintf(vs, sizeof vs, "%ux%u", vidW, vidH);
   vidStreamers = vidStreamers + 1;
   uint32_t seq = latestSeq, waited = 0;
-  while (true) {
+  while (!webQuit) {
     int64_t ts = 0;
     size_t n = latestMux ? copyLatest(buf, &seq, &ts) : 0;
     if (!n) {
@@ -1216,7 +1274,7 @@ static esp_err_t hSnap(httpd_req_t *r) {
   vidStreamers = vidStreamers + 1;
   uint32_t seq = latestSeq;
   size_t n = 0;
-  for (int i = 0; i < 1500 && !n; i++) { n = latestMux ? copyLatest(buf, &seq, nullptr) : 0; if (!n) vTaskDelay(pdMS_TO_TICKS(4)); }
+  for (int i = 0; i < 1500 && !n && !webQuit; i++) { n = latestMux ? copyLatest(buf, &seq, nullptr) : 0; if (!n) vTaskDelay(pdMS_TO_TICKS(4)); }
   vidStreamers = vidStreamers - 1;
   esp_err_t e;
   if (n) { httpd_resp_set_type(r, "image/jpeg"); e = httpd_resp_send(r, (const char *)buf, n); }
@@ -1226,6 +1284,7 @@ static esp_err_t hSnap(httpd_req_t *r) {
 }
 
 void videoServersStart() {
+  webQuit = false;
   fastFilesStart();
   if (!httpFiles) {
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
@@ -1263,6 +1322,7 @@ void videoServersStart() {
 }
 
 void videoServersStop() {
+  webQuit = true;
   fastFilesStop();
   if (httpLive) { httpd_stop(httpLive); httpLive = nullptr; }
   if (httpFiles) { httpd_stop(httpFiles); httpFiles = nullptr; }

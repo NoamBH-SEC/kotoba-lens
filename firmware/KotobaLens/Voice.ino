@@ -484,7 +484,7 @@ void voiceLoop() {
   if (modelBusy && voice.on()) { voiceStop(); if (secured) sendStatus(); }
   // The model is about to be rewritten: forget the loaded one, which points into that flash
   if (modelBusy && voice.now() == VOICE_OFF && srModels) { esp_srmodel_deinit(srModels); srModels = nullptr; }
-  if (modelRestartAt && (int32_t)(millis() - modelRestartAt) >= 0) { delay(200); ESP.restart(); }
+  if (modelRestartAt && !otaActive && (int32_t)(millis() - modelRestartAt) >= 0) restartClip();
   if (voice.on() && wordWanted != wordTried && !talking()) {   // another wake word was chosen
     voiceStop();
     lastTry = 0;

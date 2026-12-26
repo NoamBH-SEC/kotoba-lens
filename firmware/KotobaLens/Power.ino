@@ -27,7 +27,7 @@ void goToSleep() {
   delay(150);
   wifiOff(WS_OFF);
   cameraStop();
-  if (sdMounted) sdUnmount();
+  if (sdMounted && !recFileBusy()) sdUnmount();   // (a video that still couldn't finish keeps the card)
   led(false);
   rtc_gpio_pullup_en((gpio_num_t)PIN_BUTTON);
   rtc_gpio_pulldown_dis((gpio_num_t)PIN_BUTTON);

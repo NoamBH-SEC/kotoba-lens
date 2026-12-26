@@ -30,8 +30,11 @@ static bool storedKey(const NimBLEAddress &who, uint8_t out[16]) {
 class ServerCB : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer *s, NimBLEConnInfo &info) {
-    connected = true;
+    connectedAt = millis();
+    phoneHeard = false;
+    peerMtu = 23;                              // until this phone has agreed on more (the last one's doesn't count)
     secured = false;
+    connected = true;
     connHandle = info.getConnHandle();
     bondsAtConnect = NimBLEDevice::getNumBonds();
     ownerKeyCount = 0;
@@ -42,10 +45,10 @@ class ServerCB : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer *s, NimBLEConnInfo &info, int reason) {
     lastBleReason = reason;
     bleDrops++;
+    disconnectedAt = millis();                 // first: with the old time the main loop could go straight to sleep
     connected = false;
     secured = false;
     connHandle = 0xFFFF;
-    disconnectedAt = millis();
     // Only a note for the main loop: stopping a recording releases the microphone and touches state the
     // main loop owns, which must not happen on the Bluetooth task. Repeated callbacks just set it again.
     bleDisconnectPending = true;
@@ -74,6 +77,7 @@ class ServerCB : public NimBLEServerCallbacks {
 
 void queueRx(const uint8_t *d, size_t n) {
   if (!secured || n == 0 || n > 520) return;
+  phoneHeard = true;
   RxMsg m;
   m.data = (uint8_t *)malloc(n);
   if (!m.data) return;
