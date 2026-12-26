@@ -83,6 +83,11 @@ jobs:
           mkdir -p out
           B=firmware/KotobaLens/build/esp32.esp32.XIAO_ESP32S3
           ls -la $B
+          # It must fit its slot in partitions.csv (the board's own limit, printed above, is a different one), with room to spare
+          SLOT=$(( $(awk -F, '$1=="app0"{gsub(/ /,"",$5); print $5}' firmware/KotobaLens/partitions.csv) ))
+          SIZE=$(stat -c%s $B/KotobaLens.ino.bin)
+          echo "firmware: $SIZE of $SLOT bytes"
+          [ "$SLOT" -gt 0 ] && [ "$SIZE" -le $((SLOT - 65536)) ] || { echo "::error::The firmware is too big for its slot"; exit 1; }
           cp $B/KotobaLens.ino.bin out/firmware-ota.bin            # sent to the clip over Bluetooth
           cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
           cp $B/KotobaLens.ino.elf out/firmware.elf                # symbols, to read crash reports

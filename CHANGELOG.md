@@ -2,6 +2,20 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.156
+
+**Update the clip.** The whole clip firmware was checked again. Only the clip changed.
+
+- **A power cut costs only about the last 10 seconds of a video.** The clip saved a safety copy of the file's beginning every 10 seconds, but the card still listed the video as empty until it was finished, so an empty battery or a crash lost the whole file.
+- **Photos kept while the phone was away aren't lost on reconnecting.** Over Bluetooth, the first ones could be sent before the app was listening, and were then deleted from the card.
+- **The clip no longer hangs** when Bluetooth drops while you watch live, or when the phone goes out of range while it sends the speech model. If it ever does hang for another reason, it restarts itself after 5 minutes and says so in the log.
+- **The memory card** is let go of only when nothing uses it, which could crash the clip. Its free space is counted after everything else, a full card isn't mistaken for a missing one, and "Check microSD card now" notices a card that was taken out.
+- **Videos:** if the camera stops giving pictures, it is switched off and on and the recording goes on in a new file. A new video never replaces an older one with the same name. A video is finished properly before the clip restarts for a changed setting.
+- **Updates:** changing a speaker or battery setting, or installing the speech model, in the first 3 minutes after an update no longer puts the old version back.
+- A device that connects over Bluetooth but never pairs is disconnected after a minute; it kept your phone out and the clip awake.
+- Less work for the clip's memory while recording, and fewer camera restarts when memory is short.
+- Wi-Fi problems are logged with their real reason.
+
 ## 2.0.155
 
 Only the app changed.
