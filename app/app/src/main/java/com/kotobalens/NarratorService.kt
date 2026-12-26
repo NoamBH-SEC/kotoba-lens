@@ -593,6 +593,7 @@ class NarratorService : Service(), BleClient.Listener {
                     1 -> if (AppState.clipVideo.value.contains("live")) "rec+live" else "rec"
                     else -> if (AppState.clipVideo.value.contains("live")) "live" else "off"
                 }
+                AppState.clipVideoSaid.value = AppState.clipVideoSaid.value.first + 1 to arg
                 when (arg) {
                     2 -> AppState.log("Video stopped: the clip's microSD card is full")
                     3 -> AppState.log("Video couldn't start; the clip's message above says why")

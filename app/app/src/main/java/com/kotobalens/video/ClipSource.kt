@@ -50,9 +50,8 @@ class ClipSource(private val ctx: Context, private val path: String, private val
         if (lanes.isEmpty()) {
             runCatching { dir.parentFile?.deleteRecursively() }      // (what an earlier one left when the app was closed)
             dir.mkdirs()
-            FastFiles.watching.incrementAndGet()
             FastWifi.hold(ctx)
-            lanes = (0 until LANES).map { i -> Thread({ lane() }, "clip-watch-$i").apply { start() } }
+            lanes = (0 until LANES).map { i -> Thread({ lane(i) }, "clip-watch-$i").apply { start() } }
         }
         val a = tail(0) ?: return false
         if (a.stated <= 0) throw NoIndex()
@@ -64,9 +63,9 @@ class ClipSource(private val ctx: Context, private val path: String, private val
     /** This recording was cut short, so the clip can't send parts of it: it has to come over from the start. */
     class NoIndex : IOException("This recording was cut short")
 
-    private fun lane() {
+    private fun lane(lane: Int) {
         while (!closed) {
-            val p = next()
+            val p = next(lane)
             if (p == null) { nap(60); continue }
             try {
                 fetch(p)
@@ -86,15 +85,38 @@ class ClipSource(private val ctx: Context, private val path: String, private val
 
     private fun nap(ms: Long) { try { Thread.sleep(ms) } catch (_: InterruptedException) { } }
 
-    /** The next piece to fetch: the first one missing from where you are, at most [AHEAD_S] seconds ahead. */
-    private fun next(): Piece? = synchronized(pieces) {
+    @Volatile private var paused = false
+    private var filling = true                     // fetching ahead, until there is enough; guarded by pieces
+    private var pulling = false                    // counted in FastFiles.watching; guarded by pieces
+
+    override fun playing(on: Boolean) { paused = !on }
+
+    /** Downloads make way for this video, or don't have to. (Holding pieces) */
+    private fun pull(on: Boolean) {
+        if (on == pulling) return
+        pulling = on
+        if (on) FastFiles.watching.incrementAndGet() else FastFiles.watching.decrementAndGet()
+    }
+
+    /**
+     * The next piece to fetch: the first one missing from where you are, at most [AHEAD_S] seconds ahead. While a file is
+     * being downloaded too, it shares: paused, only what's needed to go on playing, over one connection; playing, all it
+     * needs, but then nothing until half of that is used up.
+     */
+    private fun next(lane: Int): Piece? = synchronized(pieces) {
+        if (closed) return null
+        val sharing = FastFiles.downloads.get() > 0
+        val resting = sharing && paused
         val last = (stated - 1) / PIECE
-        val until = minOf(last, wanted + maxOf(2, (AHEAD_S * fps / PIECE).toInt()))
-        for (i in wanted..until) if (i !in pieces) {
-            val every = chooseStep()
-            return Piece(i, File(dir, "${made++}"), every).also { pieces[i] = it }
-        }
-        null
+        val ahead = maxOf(2, (AHEAD_S * fps / PIECE).toInt())
+        val until = minOf(last, wanted + if (resting) 2 else if (sharing && !filling) ahead / 2 else ahead)
+        val i = if (resting && lane > 0) null else (wanted..until).firstOrNull { it !in pieces }
+        if (i != null) filling = true
+        else if (pieces.values.none { !it.done && !it.failed }) filling = false
+        pull(filling && !paused)
+        if (i == null) return null
+        val every = chooseStep()
+        Piece(i, File(dir, "${made++}"), every).also { pieces[i] = it }
     }
 
     private fun chooseStep(): Int {
@@ -220,8 +242,8 @@ class ClipSource(private val ctx: Context, private val path: String, private val
     override fun close() {
         if (closed) return
         closed = true
-        if (lanes.isNotEmpty()) { FastFiles.watching.decrementAndGet(); FastWifi.release() }
-        synchronized(pieces) { pieces.values.forEach { it.drop() }; pieces.clear() }
+        if (lanes.isNotEmpty()) FastWifi.release()
+        synchronized(pieces) { pull(false); pieces.values.forEach { it.drop() }; pieces.clear() }
         dir.deleteRecursively()
     }
 

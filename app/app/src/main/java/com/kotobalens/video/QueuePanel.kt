@@ -80,7 +80,7 @@ internal fun stateLine(r: VideoJobs.Row): String = when (r.state) {
 internal fun badge(r: VideoJobs.Row): String = when (r.state) {
     VideoJobs.State.WAITING -> "In the queue"
     VideoJobs.State.READY -> "Waiting to be made"
-    VideoJobs.State.DOWNLOADING -> "Downloading ${(r.part * (if (r.job is VideoJobs.Job.FromClip) 200 else 100)).toInt().coerceIn(0, 100)}%"
+    VideoJobs.State.DOWNLOADING -> "Downloading ${(r.part * (if (r.job.makes) 200 else 100)).toInt().coerceIn(0, 100)}%"
     VideoJobs.State.MAKING -> "Making the video"
     VideoJobs.State.FAILED -> "Didn't download"
 }

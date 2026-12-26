@@ -90,6 +90,7 @@ fun VideoScreen(onBack: () -> Unit) {
     var listing by remember { mutableStateOf<ClipVideos.Listing?>(null) }
     var listMsg by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf<ClipVideos.Item?>(null) }
+    var deleteLocal by remember { mutableStateOf<File?>(null) }
     var making by remember { mutableStateOf<((Int) -> Unit)?>(null) }      // asks: as filmed, or smooth 60 fps
     var tick by remember { mutableStateOf(0) }
 
@@ -229,7 +230,8 @@ fun VideoScreen(onBack: () -> Unit) {
             }
         }
         Title("On this phone")
-        if (local.isEmpty()) Panel { Hint("Downloads and live recordings appear here.") }
+        if (local.isEmpty()) Panel { Hint("The clip's own files that you downloaded, and live recordings, appear here.") }
+        else Hint("Only this app can show these. Make 720p puts one in your Gallery.", Modifier.padding(start = K.s16, bottom = K.s4))
         for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
             val info = remember(f.path, f.length()) { runCatching { AviFile.open(f) }.getOrNull() }
             Text(f.name, style = MaterialTheme.typography.titleSmall)
@@ -243,7 +245,7 @@ fun VideoScreen(onBack: () -> Unit) {
                     runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/x-msvideo")
                         .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share video")) }
                 }) { Text("Share") }
-                TextButton(onClick = { f.delete(); VideoJobs.changed.value++ }) { Text("Delete") }
+                TextButton(onClick = { deleteLocal = f }) { Text("Delete") }
             }
         }
         TextButton(onClick = { import.launch(arrayOf("video/*", "application/octet-stream")) }, modifier = Modifier.padding(top = K.s4)) {
@@ -253,7 +255,7 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- Finished MP4s
         val made = remember(changed) { VideoJobs.made(ctx) }
         Title("Finished videos")
-        if (made.isEmpty()) Panel { Hint("720p videos appear here, and in the Movies folder.") }
+        if (made.isEmpty()) Panel { Hint("720p videos appear here, and in your Gallery (Movies/Kotoba Lens).") }
         for (m in made.take(30)) Panel(Modifier.padding(vertical = K.s4)) {
             Text(m.name, style = MaterialTheme.typography.titleSmall)
             Text("${clock(m.seconds.toInt())} · ${"%.0f".format(m.fps)} fps" + if (m.smoothed) " · AI smoothed" else "",
@@ -314,6 +316,15 @@ fun VideoScreen(onBack: () -> Unit) {
                 scope.launch(Dispatchers.IO) { ClipVideos.delete(ctx, v.name); tick++ }
             }, danger = true) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+    deleteLocal?.let { f ->
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
+            onDismissRequest = { deleteLocal = null },
+            title = { Text("Delete from this phone?") },
+            text = { Text("${f.name} (${mb(f.length())}) is deleted. If the clip's copy is gone too, this can't be undone. A video in your Gallery stays.") },
+            confirmButton = { OutlinedButton(onClick = { deleteLocal = null; f.delete(); VideoJobs.changed.value++ }, danger = true) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleteLocal = null }) { Text("Cancel") } },
         )
     }
 }

@@ -16,6 +16,7 @@ import com.kotobalens.ble.Protocol
 import com.kotobalens.data.Card
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -348,9 +349,14 @@ class Pipeline(
 
     /** A spoken command: carried out at once, confirmed with the clip's beep and shown in the Talk box. */
     private suspend fun command(intent: String, heard: String): Boolean {
+        if (intent == "video_start" || intent == "video_stop") {
+            AppState.log("Voice command: $intent")
+            val done = video(intent == "video_start")      // (the clip makes the sound itself, for what really happened)
+            AppState.talkAdd(heard, done)
+            if (!AppState.clipHasSpeaker.value) speech.speak(listOf(Say(done, true)), online = false)
+            return true
+        }
         val (done, beepKind) = when (intent) {
-            "video_start" -> "Started recording video" to 5
-            "video_stop" -> "Stopped recording video" to 6
             "pause" -> "Capturing paused" to Protocol.BEEP_PAUSED
             "resume" -> "Capturing on" to Protocol.BEEP_READY
             "look" -> "Looking now" to 0
@@ -363,6 +369,19 @@ class Pipeline(
         // Without a speaker the clip can't beep: say it, so you know it was heard
         if (!AppState.clipHasSpeaker.value && intent != "look") speech.speak(listOf(Say(done, true)), online = false)
         return true
+    }
+
+    /** Starts or stops a recording and waits for what the clip says about it: "started" is only said when it has. */
+    private suspend fun video(start: Boolean): String {
+        if (ble()?.ready != true) return "The clip isn't connected"
+        val was = AppState.clipVideo.value.startsWith("rec")
+        if (start && was) return "It's already recording video"
+        val before = AppState.clipVideoSaid.value.first
+        onCommand(if (start) "video_start" else "video_stop")
+        val said = kotlinx.coroutines.withTimeoutOrNull(if (start || was) 10_000L else 2_000L) {
+            AppState.clipVideoSaid.first { it.first != before && it.second != (if (start) 0 else 1) }.second
+        }
+        return videoReply(start, was, said, AppState.clipVideo.value.startsWith("rec"))
     }
 
     private suspend fun handleVoice(data: ByteArray, rate: Int, codec: Int, wake: Boolean) {
@@ -597,6 +616,21 @@ class Pipeline(
         if (!r.ok) return "Couldn't make a summary: ${r.error}"
         store.saveSummary(day, r.text.trim())
         return r.text.trim()
+    }
+
+    companion object {
+        /** What to say after a recording was to start or stop. [said]: the clip's answer (Protocol.EV_VIDEO), null if none came. */
+        internal fun videoReply(start: Boolean, was: Boolean, said: Int?, recording: Boolean): String = when {
+            start && (said == 1 || said == null && recording) -> "Started recording video"
+            start && said == 2 -> "The clip's card is full, so it isn't recording"
+            start && said != null -> "The video couldn't start"
+            start -> "The clip didn't answer, so it may not be recording"
+            said == 2 -> "The video stopped: the clip's card is full"
+            said == 4 -> "The video stopped: the clip's card had an error"
+            said != null || was && !recording -> "Stopped recording video"
+            !was -> "No video was being recorded"
+            else -> "The clip hasn't stopped recording yet. Try again."
+        }
     }
 
     /** Typed in the app instead of spoken: the same assistant. Things it adds are still confirmed out loud. */
