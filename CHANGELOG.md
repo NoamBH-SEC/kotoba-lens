@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.156
+
+Only the app changed. If the clip is older than 2.0.154, update it too: that version makes videos start again.
+
+- **Stop recording on Home.** While the clip records a video, Home says so at the top, with a button to stop it. It goes away when the clip has stopped, and doesn't show if the recording never started.
+- **Newest first on Home.** In the box under Ask, the latest thing you said or did is now at the top.
+
 ## 2.0.155
 
 Only the app changed.
