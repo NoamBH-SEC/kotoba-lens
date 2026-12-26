@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.157
+
+Only the app changed.
+
+- **Downloads finish.** With a video open (even paused), a download could stop near the end for good, at "0.0 MB/s". The parts that were put aside for the video were never fetched. A paused video no longer slows a download down either.
+- **Downloaded videos are in your Gallery.** "Download" now also makes a 720p video in Movies/Kotoba Lens. Before, it only kept the clip's own file inside the app, where no other app can see it. That file is still kept.
+- A download that is stopped, or loses the clip, goes on from where it was, not from up to 8 MB earlier. It keeps trying for a minute without any answer (it used to give up sooner) and says "waiting for the clip" meanwhile.
+- A video that finishes downloading while you watch it goes on from the phone's copy.
+- "Started recording video" is only said once the clip is recording. If it can't, the app says so.
+- Deleting a video from the phone asks first.
+
 ## 2.0.156
 
 Only the app changed. If the clip is older than 2.0.154, update it too: that version makes videos start again.

@@ -318,7 +318,7 @@ private fun FileView(e: ClipFiles.Entry, onClose: (changed: Boolean) -> Unit) {
                 } else Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.SaveFile(e)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (e.isPhoto) "Save to Gallery" else "Save to Downloads") }
                 if (e.canDelete) TextButton(onClick = { confirm = true }) { Text("Delete") }
             }
-            if (local) Hint("It's on this phone: Clip, Video, On this phone.", Modifier.padding(top = K.s8))
+            if (local) Hint("It's on this phone: in Clip, Video. The copy for your Gallery is in Movies/Kotoba Lens; if it isn't there, tap Make 720p.", Modifier.padding(top = K.s8))
         }
         if (message.isNotEmpty()) Hint(message, Modifier.padding(start = K.s16))
         QueuePanel()
@@ -326,7 +326,7 @@ private fun FileView(e: ClipFiles.Entry, onClose: (changed: Boolean) -> Unit) {
     }
     if (making && e.video != null) MakeDialog(onClose = { making = false }) { fps ->
         VideoJobs.add(ctx, VideoJobs.Job.FromClip(e.video, fps))
-        message = "The finished video goes to Movies/Kotoba Lens, and to Clip, Video."
+        message = "The finished video goes to your Gallery (Movies/Kotoba Lens)."
     }
     if (confirm) AlertDialog(shape = K.floating, containerColor = K.Panel, onDismissRequest = { confirm = false },
         title = { Text("Delete from the clip?") },
@@ -380,15 +380,20 @@ private fun VideoView(v: ClipVideos.Item) {
     val ctx = LocalContext.current
     var again by remember { mutableStateOf(0) }
     var inOrder by remember(v.name) { mutableStateOf(!FastFiles.available()) }
-    val player = remember(v.name, inOrder, again) {
+    // Downloaded while it was open: go on from the phone's copy (the clip's may be deleted now)
+    val changed by VideoJobs.changed.collectAsState()
+    val arrived = remember(v.name, changed) { VideoJobs.localCopy(ctx, v)?.second == true }
+    var from by remember(v.name) { mutableStateOf(0.0 to true) }
+    val player = remember(v.name, inOrder, again, arrived && !inOrder) {
         val here = VideoJobs.localCopy(ctx, v)?.second == true
         AviPlayer(if (here || inOrder) FileSource { VideoJobs.localCopy(ctx, v) }
             else ClipSource(ctx, ClipFiles.join(ClipFiles.VIDEOS, v.name), v.bytes, v.seconds, v.fps))
     }
     DisposableEffect(player) {
         if (inOrder && VideoJobs.localCopy(ctx, v)?.second != true) VideoJobs.add(ctx, VideoJobs.Job.Watch(v))
+        player.from(from.first, from.second)
         player.start()
-        onDispose { player.close(); VideoJobs.stopWatching(v) }
+        onDispose { from = player.at to player.playing.value; player.close(); VideoJobs.stopWatching(v) }
     }
     val cut by player.cutShort.collectAsState()
     if (cut) LaunchedEffect(player) { inOrder = true }

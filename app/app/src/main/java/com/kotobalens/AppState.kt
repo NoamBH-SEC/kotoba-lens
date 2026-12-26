@@ -26,6 +26,8 @@ object AppState {
     val clipWifiNetwork = MutableStateFlow("")
     /** Video on the clip: "off", "rec", "live" or "rec+live". */
     val clipVideo = MutableStateFlow("off")
+    /** What the clip last said about a recording: how many times it has said something, and what (Protocol.EV_VIDEO). */
+    val clipVideoSaid = MutableStateFlow(0 to -1)
     val clipVideoSec = MutableStateFlow(0)
     val clipVideoFps = MutableStateFlow(0f)
     val clipVideoDrops = MutableStateFlow(0)

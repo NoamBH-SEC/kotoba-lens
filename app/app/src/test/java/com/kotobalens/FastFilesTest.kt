@@ -138,6 +138,37 @@ class FastFilesTest {
         assertEquals(0, FastFiles.watching.get())
     }
 
+    /** A video opened and paused during a download used to leave the last parts waiting for ever. */
+    @Test(timeout = 60_000) fun aDownloadFinishesWithThatVideoOpen() {
+        file = video(150, 120_000)
+        val d = dest(); var src: ClipSource? = null
+        val p = java.util.concurrent.atomic.AtomicReference<AviPlayer>()
+        try {
+            FastFiles.download(ctx, "/video/V_1.avi", file.size.toLong(), d, { false }, true) { got, _ ->
+                if (got > 1_000_000 && src == null) { src = ClipSource(ctx, "/video/V_1.avi", file.size.toLong(), 6.0, 25.0); p.set(AviPlayer(src!!).apply { from(0.0, false); start() }) }
+            }
+        } finally { p.get()?.close() }
+        assertArrayEquals(file, d.readBytes()); assertEquals(0, FastFiles.downloads.get())
+    }
+
+    /** The parts given back by one that makes way are fetched by another, from where they were left. */
+    @Test(timeout = 60_000) fun aDownloadMakesWayAndStillFinishes() {
+        file = video(150, 120_000)
+        val d = dest(); var on = false
+        try {
+            FastFiles.download(ctx, "/v", file.size.toLong(), d, { false }, true) { got, _ -> if (got > 1_000_000 && !on) { on = true; FastFiles.watching.incrementAndGet() } }
+        } finally { if (on) FastFiles.watching.decrementAndGet() }
+        assertArrayEquals(file, d.readBytes())
+    }
+
+    @Test fun aRecordingIsOnlySaidToHaveStartedWhenItHas() {
+        fun say(start: Boolean, was: Boolean, said: Int?, now: Boolean) = com.kotobalens.features.Pipeline.videoReply(start, was, said, now)
+        assertEquals("Started recording video", say(true, false, 1, true)); assertEquals("Started recording video", say(true, false, null, true))
+        for (bad in listOf(2, 3, 4, null)) assertFalse("$bad", say(true, false, bad, false).startsWith("Started"))
+        assertEquals("Stopped recording video", say(false, true, 0, false)); assertEquals("Stopped recording video", say(false, true, null, false))
+        assertFalse(say(false, true, null, true).startsWith("Stopped")); assertEquals("No video was being recorded", say(false, false, null, false))
+    }
+
     @Test fun aRecordingCutShortIsNoticed() {
         file = video(5, 3000); for (i in 0 until 4) { file[32 + 16 + i] = 0; file[88 + 20 + 32 + i] = 0 }     // the header never got its length
         val p = AviPlayer(ClipSource(ctx, "/v", file.size.toLong(), 1.0, 25.0)); p.start()
@@ -177,6 +208,9 @@ class FastFilesTest {
         assertEquals("0 of 50 MB", m.line(0, 50_000_000))
         t += 100; assertNull(m.line(100_000, 50_000_000))
         t += 1900; assertEquals("4 of 50 MB, 2.0 MB/s, 24 s left", m.line(4_000_000, 50_000_000))
+        for (i in 1..6) { t += 1000; m.line(4_000_000, 50_000_000) }
+        assertEquals("4 of 50 MB, waiting for the clip", run { t += 1000; m.line(4_000_000, 50_000_000) })
+        t += 1000; assertEquals("4 of 50 MB, 60 KB/s", m.line(4_300_000, 50_000_000)!!.substringBeforeLast(","))
         t += 10; assertEquals("50 of 50 MB", m.line(50_000_000, 50_000_000)!!.substringBefore(","))
     }
 }

@@ -43,7 +43,7 @@ object VideoJobs {
     sealed class Job(val label: String) {
         /** Download from the clip, then make the MP4. */
         class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job(whenMade(item))
-        /** Only download from the clip (kept on the phone to convert later). */
+        /** Download from the clip, keep that file in the app, and put an MP4 as filmed in the Gallery (which can't show the clip's own files). */
         class Download(val item: ClipVideos.Item) : Job(whenMade(item))
         /** A recording that was cut short, watched while it comes over from its start: the clip keeps its copy, whatever "Delete after downloading" says. */
         class Watch(val item: ClipVideos.Item) : Job(whenMade(item))
@@ -51,6 +51,9 @@ object VideoJobs {
         class SaveFile(val entry: ClipFiles.Entry) : Job(entry.name)
         /** Make the MP4 from a video already on the phone. */
         class Convert(val file: File, val smoothFps: Int, val takenAt: Long) : Job(file.name)
+
+        /** After the download it still has to be made into an MP4. */
+        val makes get() = this is FromClip || this is Download
 
         /** The clip's file it is about, if any. */
         val clipName: String? get() = when (this) {
@@ -290,6 +293,7 @@ class VideoService : Service() {
                             // The AVI goes only if the clip still has its own copy, or you chose not to keep it
                             if (!Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
                         }
+                        is VideoJobs.Job.Download -> convert(t, f, 0, job.item.takenAt)
                         else -> null
                     }
                 }
@@ -300,17 +304,16 @@ class VideoService : Service() {
                 // Where it went wrong, for the log
                 if (!t.cancelled) AppState.log("Video: ${t.job::class.simpleName} failed: $e at " +
                     e.stackTrace.take(3).joinToString(" < ") { f -> "${f.fileName}:${f.lineNumber}" })
-                VideoJobs.failed(t, e.message ?: "Something went wrong")
+                // Downloaded, but not made into a video: say where it is, since the Gallery can't show it
+                val kept = if (!net && t.file?.exists() == true) ". The download itself is safe, in Clip, Video, On this phone" else ""
+                VideoJobs.failed(t, (e.message ?: "Something went wrong") + kept)
             }
         }
     }
 
     /** Gets a file from the clip. Null: it still has to be made into a video. */
     private fun get(t: VideoJobs.Task): String? = when (val job = t.job) {
-        is VideoJobs.Job.Download -> {
-            val f = download(t, job.item)
-            "Downloaded ${job.label} (${f.length() / 1_000_000} MB)${t.note}. It's under Video, On this phone."
-        }
+        is VideoJobs.Job.Download -> { t.file = download(t, job.item); null }
         is VideoJobs.Job.Watch -> { download(t, job.item, watch = true); "Got ${job.label}. It's also under Video, On this phone." }
         is VideoJobs.Job.SaveFile -> saveFile(t, job.entry)
         is VideoJobs.Job.FromClip -> { t.file = download(t, job.item); null }
@@ -379,20 +382,21 @@ class VideoService : Service() {
         }
         val start = System.currentTimeMillis()
         fetch(t, ClipFiles.join(ClipFiles.VIDEOS, item.name), item.name, item.bytes, dest, avi = true, inOrder = watch,
-            address = { "/v/${item.name}?k=${ClipVideos.key()}" }, scale = if (t.job is VideoJobs.Job.FromClip) 0.5f else 1f)
+            address = { "/v/${item.name}?k=${ClipVideos.key()}" }, scale = if (t.job.makes) 0.5f else 1f)
         val secs = (System.currentTimeMillis() - start) / 1000.0
         AppState.log("Video: downloaded ${item.name}, ${dest.length() / 1_000_000} MB in ${"%.0f".format(secs)} s " +
             "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_000_000 else 0.0)} MB/s)")
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
         val s = Settings.get(this)
         s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
+        VideoJobs.changed.value++                          // (a screen playing it goes over to this copy, and lets go of the clip's)
         if (!watch) t.note = deleteFromClip(ClipFiles.Entry.of(item), dest.length())
         VideoJobs.changed.value++
         return dest
     }
 
     private fun convert(t: VideoJobs.Task, input: File, smoothFps: Int, takenAt: Long): String {
-        val base = if (t.job is VideoJobs.Job.FromClip) 0.5f else 0f
+        val base = if (t.job.makes) 0.5f else 0f
         val fg = if (smoothFps > 0) {
             update(t, "Loading frame generation\u2026", base)
             FrameGen.open(this) ?: throw IllegalStateException("Frame generation isn't available on this phone")
@@ -415,8 +419,8 @@ class VideoService : Service() {
                 ?: throw IllegalStateException("Couldn't save to Movies")
             VideoJobs.remember(this, VideoJobs.Made(name, uri.toString(), System.currentTimeMillis(), r.seconds, r.outFps, fg != null))
             val gpu = if (fg != null) (if (fg.usesGpu) " on the GPU" else " on the CPU (slower)") else ""
-            return "Saved $name: ${"%.0f".format(r.seconds)} s at ${"%.0f".format(r.outFps)} fps" +
-                (if (fg != null) ", ${r.madeUp} AI frames$gpu" else "") + "."
+            return "Saved to your Gallery, in Movies/Kotoba Lens: $name, ${"%.0f".format(r.seconds)} s at ${"%.0f".format(r.outFps)} fps" +
+                (if (fg != null) ", ${r.madeUp} AI frames$gpu" else "") + t.note + "."
         } finally {
             t.converter = null
             fg?.close()
@@ -449,19 +453,22 @@ class VideoService : Service() {
     internal class Meter(private val clock: () -> Long = System::currentTimeMillis) {
         private val seen = ArrayDeque<Pair<Long, Long>>()
         private var told = 0L
+        private var most = -1L; private var mostAt = 0L
 
         /** Null: said so a moment ago. */
         fun line(got: Long, total: Long): String? {
             val now = clock()
             if (told != 0L && now - told < 300 && got < total) return null
             told = now
+            if (got != most) { most = got; mostAt = now }
             seen.addLast(now to got)
             while (seen.size > 2 && now - seen.first().first > 5000) seen.removeFirst()
             val (t0, b0) = seen.first()
             val speed = if (now - t0 >= 800) (got - b0).coerceAtLeast(0) * 1000.0 / (now - t0) else 0.0
             return "${got / 1_000_000} of ${if (total > 0) "${(total + 999_999) / 1_000_000}" else "?"} MB" +
-                (if (speed > 0) ", ${"%.1f".format(speed / 1e6)} MB/s" else "") +
-                if (speed > 1000 && total > got) ", ${left((total - got) / speed)} left" else ""
+                (if (got < total && now - mostAt >= 4000) ", waiting for the clip" else if (speed >= 1e6) ", ${"%.1f".format(speed / 1e6)} MB/s"
+                    else if (speed >= 1000) ", ${Math.round(speed / 1000)} KB/s" else "") +
+                if (now - mostAt < 4000 && speed > 1000 && total > got) ", ${left((total - got) / speed)} left" else ""
         }
 
         private fun left(sec: Double) = if (sec < 60) "${sec.toInt() + 1} s" else "${Math.round(sec / 60)} min"

@@ -100,6 +100,8 @@ interface WatchSource {
     /** No more slots will be found. */
     val whole: Boolean
     fun poll(at: Int) {}
+    /** It is playing, or paused. */
+    fun playing(on: Boolean) {}
     /** The first slot from [at] on that isn't here yet ([slots] if everything is). */
     fun hereUntil(at: Int): Int = slots
     /** Puts a slot's JPEG at the start of [into] (a bigger array if needed): the array and the size. Size 0: no new picture, -1: not here. */
@@ -196,6 +198,10 @@ class AviPlayer(private val source: WatchSource) {
     }, "avi-player")
 
     fun start() { thread.start() }
+    /** Before [start]: begin at [sec], playing or paused. */
+    fun from(sec: Double, play: Boolean) { if (sec > 0) seekTo = sec; playing.value = play }
+    /** Where it is, or is on its way to. */
+    val at get() = seekTo.takeIf { it >= 0 } ?: position.value
     fun seek(sec: Double) { seekTo = sec.coerceAtLeast(0.0) }
     fun toggle() {
         // At the end, Play starts again
@@ -207,7 +213,7 @@ class AviPlayer(private val source: WatchSource) {
     private fun run() {
         var track: AudioTrack? = null
         try {
-            while (!source.open()) { if (closed) return; nap(100) }
+            while (!source.open()) { if (closed) return; source.playing(playing.value); nap(100) }
             track = sound(source.soundRate)
             play(track)
         } finally { runCatching { track?.pause(); track?.flush(); track?.release() } }
@@ -270,6 +276,7 @@ class AviPlayer(private val source: WatchSource) {
             }
             if (now - checked > 200_000_000) {
                 checked = now
+                source.playing(playing.value)
                 source.poll(slotAt(clock))
                 length.value = source.slots / fps
                 complete.value = source.whole
