@@ -135,7 +135,7 @@ internal fun UpdateCard() {
     val wait = if (step != "clip") "" else if (video.startsWith("rec")) "After the recording" else if (queue.isNotEmpty() && com.kotobalens.video.VideoJobs.needsClip()) "After the download" else ""
     Column(Modifier.fillMaxWidth().padding(top = K.s8).clip(K.panel).background(K.Panel).padding(start = K.s16, end = K.s8, top = K.s8, bottom = K.s8)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = K.s4)) {
+            Column(Modifier.weight(1f).padding(top = K.s4, bottom = K.s4, end = K.s12)) {
                 Text(when (step) {
                     "working" -> if (updating == "app") "Updating the app" else "Updating the clip"
                     "settling" -> "Almost done: leave the clip on"
