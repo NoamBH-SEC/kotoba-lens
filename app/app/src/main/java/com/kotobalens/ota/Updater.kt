@@ -234,7 +234,9 @@ class Updater(private val ctx: Context) {
         AppState.log("Update: sending firmware ${r.version} to the clip (it has ${AppState.clipFirmware.value.ifEmpty { "?" }})")
         val t0 = System.currentTimeMillis()
         try {
+            finalState = -1
             val result = updateClipInner(ble, r, progress)
+            if (finalState == Protocol.OTA_VERIFIED) AppState.trialStarts(r.version)
             AppState.log("Update: $result (${(System.currentTimeMillis() - t0) / 1000} s)")
             return result
         }
@@ -313,7 +315,7 @@ class Updater(private val ctx: Context) {
         }
         return when (finalState) {
             Protocol.OTA_VERIFIED -> "Checked and installed. The clip is restarting into firmware ${r.version}. " +
-                "It confirms itself once it reconnects."
+                "Leave it on and near the phone for 3 minutes, or it goes back to the old version."
             Protocol.OTA_BAD_CHECKSUM -> "The clip rejected the file (fingerprint didn't match). Nothing was changed."
             Protocol.OTA_FLASH_ERROR -> "The clip couldn't write the new firmware. Nothing was changed."
             else -> "No answer from the clip. If it restarted, check the firmware version after it reconnects."

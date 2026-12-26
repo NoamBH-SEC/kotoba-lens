@@ -98,6 +98,7 @@ fun HomeScreen() {
         ScreenHeader("Kotoba Lens")
         ClipLine(conn, running)
         if (running) RecordingLine(conn)
+        UpdateCard()
         Spacer(Modifier.height(K.s12))
         Segments(listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
         Spacer(Modifier.height(K.s16))

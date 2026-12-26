@@ -132,6 +132,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        checkQuietly(this)
+    }
+
     override fun onResume() {
         super.onResume()
         applyScreenOn()

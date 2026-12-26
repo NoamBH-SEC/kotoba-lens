@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.158
+
+Only the app changed.
+
+- **Updates on Home.** The app looks for a new version when you open it. If there is one, Home shows a card with an Update button: first for the app, then for the clip. It goes away when both have it.
+- After a clip update the card asks you to leave the clip on for about 3 minutes, until it has kept the new version. If it was switched off too soon and went back to the old one, the card says so.
+
 ## 2.0.157
 
 Only the app changed.

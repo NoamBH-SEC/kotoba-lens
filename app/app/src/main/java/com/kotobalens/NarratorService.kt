@@ -608,6 +608,7 @@ class NarratorService : Service(), BleClient.Listener {
         runCatching {
             val o = JSONObject(json)
             val fw = o.optString("fw", AppState.clipFirmware.value)
+            AppState.trialRuns(fw)
             if (fw != AppState.clipFirmware.value) { AppState.clipFirmware.value = fw; pushClipConfig() }     // (some settings only go to newer clips)
             if (o.optBoolean("divider")) {
                 AppState.battery.value = o.optInt("bat", -1)

@@ -73,6 +73,7 @@ class ScreensTest {
         AppState.running.value = true; AppState.conn.value = AppState.Conn.READY; AppState.capturing.value = true; AppState.paused.value = false
         AppState.battery.value = 82; AppState.clipFirmware.value = "2.0.141"; AppState.clipHasMic.value = true; AppState.clipSdCard.value = true
         AppState.talkClear(); AppState.pending.value = null; AppState.clipVideo.value = "off"
+        latestRelease.value = null; AppState.updating.value = ""; AppState.update.value = ""; AppState.clipTrial.value = ""; AppState.clipWentBack.value = false
         Reminders.load(ctx)
         Reminders.list.value = listOf(Reminder(1, true, "pasta", now + 460_000, seconds = 480),
             Reminder(2, false, "call Dana", at(23, 30), LocalDateTime.now().withHour(23).withMinute(30).withSecond(0).withNano(0).toString()),
@@ -199,6 +200,35 @@ class ScreensTest {
         }
         rule.runOnUiThread { AppState.conn.value = AppState.Conn.SCANNING }; frames()       // out of range: it couldn't be stopped from here
         assertTrue(shown("Stop recording").isEmpty())
+    }
+    /** The update card: the clip's update, while it's going on, while the clip settles, and gone after that. */
+    @Test fun homeUpdate() {
+        tab(Nav.HOME)
+        val mine = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+        AppState.clipFirmware.value = "0.0.1"
+        latestRelease.value = com.kotobalens.ota.Updater.Release("v$mine", mine, emptyList())
+        shoot("home_update") { HomeScreen() }
+        says("Clip update $mine"); assertTrue(shown("Update").isNotEmpty())
+        rule.runOnUiThread { AppState.updating.value = "clip"; AppState.update.value = "Sending to clip: 45% (20s)" }; frames()
+        says("Updating the clip"); says("45%"); assertTrue(shown("Update").isEmpty())
+        rule.runOnUiThread { AppState.updating.value = ""; AppState.trialStarts(mine); AppState.trialRuns("0.0.1"); AppState.clipFirmware.value = mine; AppState.trialRuns(mine) }; frames()
+        says("leave the clip on")
+        rule.runOnUiThread { AppState.trialLog("  5s ago: New firmware confirmed") }; frames()
+        assertTrue(shown("Update").isEmpty() && shown("Clip update $mine").isEmpty() && AppState.clipTrial.value.isEmpty())
+        rule.runOnUiThread { AppState.trialStarts(mine); AppState.trialRuns(mine); AppState.trialRuns("0.0.1"); AppState.clipFirmware.value = "0.0.1" }; frames()
+        says("It went back to 0.0.1")
+        rule.runOnUiThread { latestRelease.value = com.kotobalens.ota.Updater.Release("v99.0.1", "99.0.1", emptyList()) }; frames()
+        says("App update 99.0.1"); assertTrue(shown("Clip update 99.0.1").isEmpty())
+        AppState.clipWentBack.value = false; latestRelease.value = null
+    }
+    @Test fun theUpdateCardIsOnlyThereWhenItIsNeeded() {
+        assertTrue(updateStep(null, "2.0.1", "2.0.1", true, "", "") == "")
+        assertTrue(updateStep("2.0.9", "2.0.9", "2.0.9", true, "", "") == "")
+        assertTrue(updateStep("2.0.10", "2.0.9", "2.0.9", true, "", "") == "app")
+        assertTrue(updateStep("2.0.10", "2.0.10", "2.0.9", true, "", "") == "clip")
+        assertTrue(updateStep("2.0.10", "2.0.10", "2.0.9", false, "", "") == "")      // not connected: it can't be updated now
+        assertTrue(updateStep("2.0.10", "2.0.10", "", true, "", "") == "")
+        assertTrue(updateStep("2.0.10", "2.0.10", "2.0.10", true, "2.0.10", "") == "settling")
     }
     @Test fun homeOff() { tab(Nav.HOME); AppState.running.value = false; AppState.conn.value = AppState.Conn.OFF; shoot("home_off") { HomeScreen() } }
     @Test @Config(qualifiers = "w400dp-h1200dp-xhdpi") fun agenda() { tab(Nav.AGENDA); shoot("agenda") { AgendaScreen() } }
