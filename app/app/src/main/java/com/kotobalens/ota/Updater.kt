@@ -29,8 +29,8 @@ import java.security.MessageDigest
  *  - Only your paired phone can send it (the Bluetooth link is encrypted and bonded).
  *  - The phone sends a SHA-256 fingerprint of the file first. The clip checks the whole file against it before
  *    installing, so a damaged or incomplete file is thrown away.
- *  - The clip keeps its old firmware. If the new one doesn't start and reconnect to your phone within
- *    10 minutes, it goes back to the old one by itself.
+ *  - The clip keeps its old firmware until the new one has run for 3 minutes connected to your phone. If it's switched off
+ *    or crashes before that, or doesn't reach the phone within 10 minutes, it goes back to the old one by itself.
  */
 class Updater(private val ctx: Context) {
     private val settings = Settings.get(ctx)

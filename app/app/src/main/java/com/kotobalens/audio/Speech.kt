@@ -383,8 +383,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     fun volumeOff(alert: Boolean = false): Boolean = !useClipSpeaker() &&
         am.getStreamVolume(if (alert && asAlarm()) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC) == 0
 
-    /** Saves speech to a WAV file (for Anki cards). */
-    /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
+    /** Saves speech to a WAV file (for Anki cards). [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
     suspend fun toWavFile(text: String, file: File, phoneOnly: Boolean = false): Boolean {
         val p = (if (phoneOnly) synthAndroid(Say(text, false)) else synth(Say(text, false))) ?: return false
         com.kotobalens.data.TextFiles.writeAtomically(file, Codec.toWav(p))

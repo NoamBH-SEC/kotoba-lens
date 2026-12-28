@@ -81,8 +81,8 @@ class Pipeline(
     private var lastAwayDescribed = 0L
     private var lastAutoAt = 0L
 
-    /** Full-size photos (Wi-Fi mode) are made smaller for the AI; the full one is what gets saved. */
     /**
+     * Full-size photos (Wi-Fi mode) are made smaller for the AI; the full one is what gets saved.
      * The photo as sent to the AI: at most [maxSide] pixels on its longest side. A bigger photo is decoded at a
      * reduced size (inSampleSize) instead of full size, so a large photo never needs its full-size bitmap.
      */
