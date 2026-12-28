@@ -39,7 +39,6 @@ object ClipFiles {
     private const val EPOCH_OK = 1_500_000_000_000L
 
     fun join(folder: String, name: String) = if (folder == "/") "/$name" else "$folder/$name"
-    fun parent(path: String) = path.substringBeforeLast('/', "").ifEmpty { "/" }
 
     /** Percent-encodes everything but plain letters, digits and - _ . ~ (the clip decodes it). */
     fun encode(path: String): String = buildString {

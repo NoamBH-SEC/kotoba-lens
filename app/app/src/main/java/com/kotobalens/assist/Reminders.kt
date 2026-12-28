@@ -122,7 +122,6 @@ object Reminders {
 
     private fun at(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))
 
-    fun nowLocal(): LocalDateTime = LocalDateTime.now()
 
     private fun alarmIntent(ctx: Context) = PendingIntent.getBroadcast(ctx, 0,
         Intent(ctx, AlertReceiver::class.java).setAction(AlertReceiver.DUE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

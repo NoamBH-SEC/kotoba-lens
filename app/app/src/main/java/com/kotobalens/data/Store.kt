@@ -334,13 +334,6 @@ class Store(ctx: Context) {
         (photos.listFiles() ?: emptyArray()).filter { f -> photoTime(f)?.let { it in from until to } == true }
             .sortedBy { photoTime(it) }
 
-    /** Every day that has a saved photo or history, newest first. */
-    fun allDays(): List<String> {
-        val d = HashSet(days())
-        photos.list()?.forEach { n -> n.removeSuffix(".jpg").toLongOrNull()?.let { d.add(dayOf(it)) } }
-        return d.sortedDescending()
-    }
-
     /** History lines in [from, to) whose kind is in [kinds]. */
     fun entriesIn(from: Long, to: Long, kinds: Set<String>): List<Entry> = synchronized(lock) {
         daysBetween(from, to).flatMap { entries(it) }.filter { it.time in from until to && it.kind in kinds }

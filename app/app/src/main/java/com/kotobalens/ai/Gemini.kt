@@ -198,26 +198,6 @@ class Gemini(ctx: Context) {
         return "%02d:%02d".format(next.hour, next.minute)
     }
 
-    /** Text for the Settings screen. */
-    fun quotaSummary(): String {
-        val lines = ArrayList<String>()
-        lines.add("${callsToday()} AI calls today (the count restarts at midnight Pacific time).")
-        for (m in settings.activeVisionModels()) {
-            val state = if (usedUpToday(m)) "used up" else "${callsToday(m)} of about ${settings.limitFor(m)}"
-            lines.add("• $m: $state")
-        }
-        lines.add("About ${visionCallsLeft()} sentence calls left today.")
-        if (settings.paceCalls) {
-            val gap = pacedGapMs()
-            lines.add(if (gap == Long.MAX_VALUE) "Automatic sentences are paused until the allowance resets."
-            else "To last until ${settings.dayEndHour}:00, automatic sentences come at most every ${gap / 1000} s " +
-                "(or your own setting, if longer).")
-        }
-        val voiceOut = settings.ttsModelList().filter { usedUpToday(it) }
-        if (voiceOut.isNotEmpty()) lines.add("Voices used up: " + voiceOut.joinToString(", ") + " (the phone's voice is used).")
-        return lines.joinToString("\n")
-    }
-
     // ---------------------------------------------------------------- HTTP
     private class Http(val code: Int, val body: String, val sent: Boolean = false)
 

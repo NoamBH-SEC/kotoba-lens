@@ -7,7 +7,6 @@ import java.time.LocalDate
 class Stats(
     val today: Day,
     val week: List<Day>,           // the last 7 days, oldest first
-    val wordsAllTime: Int,         // different words met in the last 90 days
     val streak: Int,               // days in a row the daily goal was met (counting today if met)
     val bestStreak: Int,
 ) {
@@ -53,7 +52,7 @@ class Stats(
                 else if (day.date == all.last().date) continue   // today isn't over yet
                 else break
             }
-            return Stats(all.last(), all.takeLast(7), seen.size, streak, best)
+            return Stats(all.last(), all.takeLast(7), streak, best)
         }
     }
 }

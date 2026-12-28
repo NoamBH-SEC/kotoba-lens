@@ -49,7 +49,6 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     @Volatile var manualUntil = 0L
         private set
     val manual get() = System.currentTimeMillis() < manualUntil
-    fun connectNow() { manualUntil = System.currentTimeMillis() + VIDEO_HOLD_MS; retryNow() }
     fun disconnectNow() { manualUntil = 0; videoHoldUntil = 0; scope.launch { evaluate() } }
 
     fun hasLocation(): Boolean = androidx.core.content.ContextCompat.checkSelfPermission(ctx,

@@ -488,7 +488,6 @@ class Pipeline(
         try { conversationTurn(Part.Text("They typed: " + text), opening = false, typed = text) } finally { status("") }
     }
 
-    fun endConversation() = endPractice()
 
     /**
      * Pronunciation practice: says the last sentence slowly; then Talk or 3 presses and saying it back gets a

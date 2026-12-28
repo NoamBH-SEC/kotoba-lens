@@ -151,16 +151,10 @@ fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit, enab
 }
 
 // ============================================================================ text
-/** Where each section title sits on the Settings screen, for "Find a setting". */
-val LocalAnchors = staticCompositionLocalOf<MutableMap<String, Int>?> { null }
-
 /** A section title. More space above it than between the rows inside the section. */
 @Composable
 fun Title(text: String) {
-    val anchors = LocalAnchors.current
-    Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(start = K.s16, top = 24.dp, bottom = K.s8)
-            .then(if (anchors != null) Modifier.onGloballyPositioned { anchors[text] = it.positionInParent().y.toInt() } else Modifier))
+    Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(start = K.s16, top = 24.dp, bottom = K.s8))
 }
 
 /** The big title at the top of each tab, with Settings on the right. */
@@ -429,18 +423,6 @@ fun TextSetting(label: String, value: String, hint: String = "", secret: Boolean
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
         colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = K.s4),
-    )
-    if (hint.isNotEmpty()) Hint(hint, Modifier.padding(bottom = K.s4))
-}
-
-@Composable
-fun NumberSetting(label: String, value: Int, hint: String = "", onChange: (Int) -> Unit) {
-    var text by remember { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text, onValueChange = { t -> text = t.filter { it.isDigit() }; text.toIntOrNull()?.let(onChange) },
-        label = { Text(label) }, singleLine = true, shape = K.control, colors = fieldColors(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(vertical = K.s4),
     )
     if (hint.isNotEmpty()) Hint(hint, Modifier.padding(bottom = K.s4))
 }

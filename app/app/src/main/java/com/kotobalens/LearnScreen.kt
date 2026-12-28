@@ -222,22 +222,6 @@ fun ProgressSection(store: Store, s: Settings) {
     } }
 }
 
-@Composable
-fun CardRow(c: FlashCard, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = K.s4), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (c.exported) Icon(KIcons.Check, "Sent to Anki", Modifier.size(16.dp), tint = K.Green)
-                Text(c.word, fontSize = 16.sp)
-                Text(c.wordReading, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-            }
-            OneLine(c.wordMeaning)
-            if (c.sentence.isNotEmpty()) OneLine(c.sentence + "  " + c.sentenceMeaning, muted = true)
-        }
-        TextButton(onClick = onDelete) { Text("Delete") }
-    }
-}
-
 /**
  * Practice, only when you start it here: a conversation in Japanese, or saying the last sentence back for a
  * pronunciation score. While it's open, Talk and 3 presses go to it ("Hi ESP" never does); it ends with End,
