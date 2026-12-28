@@ -1,7 +1,7 @@
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
 }
 
 val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
@@ -80,29 +80,29 @@ kotlin {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")   // Android's org.json is only a stub in unit tests
+    testImplementation(libs.junit)
+    testImplementation(libs.json)   // Android's org.json is only a stub in unit tests
     // Draws the real screens on the build machine (ScreensTest), so a change to the design can be looked at
-    testImplementation("org.robolectric:robolectric:4.16")
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation(platform("androidx.compose:compose-bom:2025.05.00"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
-    implementation("androidx.lifecycle:lifecycle-process:2.9.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.coroutines.android)
     // On-device Gemini Nano (offline mode)
-    implementation("com.google.mlkit:genai-prompt:1.0.0")
+    implementation(libs.mlkit.genai.prompt)
     // Talk to the Kotoba Lens watch app (Galaxy Watch)
-    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation(libs.play.services.wearable)
     // Blur faces on the phone before photos are sent (Settings > Privacy)
-    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation(libs.mlkit.face.detection)
     // Add cards straight into AnkiDroid
-    implementation("com.github.ankidroid:Anki-Android:api-v1.1.0")
+    implementation(libs.ankidroid.api)
 }
 
 // A release APK must never be produced unsigned or with a made-up key: stop with a message naming what's missing.

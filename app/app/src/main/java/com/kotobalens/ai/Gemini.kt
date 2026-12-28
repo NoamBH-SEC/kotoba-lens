@@ -48,6 +48,8 @@ class Gemini(ctx: Context) {
     companion object {
         private const val TIMED_OUT = -2
         const val OPT_RES = 1
+        const val TTS_STYLE = 1
+        const val TTS_VOICE = 2
         const val OPT_THINK = 2
         const val OPT_JSON = 4
         const val OPT_SYSTEM = 8
@@ -71,7 +73,33 @@ class Gemini(ctx: Context) {
          * connection") and not been turned away for being over a limit. Counting those made the usage bars, the
          * pacing and the limits the app learns wrong after a while offline or a busy minute.
          */
-        fun countsAsCall(httpCode: Int): Boolean = httpCode > 0 && httpCode != 429
+        fun countsAsCall(httpCode: Int, sent: Boolean = false): Boolean = httpCode > 0 && httpCode != 429 || sent && httpCode == TIMED_OUT
+
+        /**
+         * Which optional setting to leave out after a "400 bad request", out of those still in ([dropped]: the ones already
+         * out), and whether Google's message names it. 0: none left. Only a named one is certain; for a guess, see [Guess].
+         */
+        fun optionToDrop(dropped: Int, msg: String, search: Boolean): Pair<Int, Boolean> {
+            val m = msg.lowercase()
+            val left = listOf(OPT_THINK, OPT_RES, OPT_JSON, OPT_SYSTEM, OPT_SEARCH).filter { dropped and it == 0 && (it != OPT_SEARCH || search) }
+            fun named(o: Int) = when (o) {
+                OPT_THINK -> "thinking" in m
+                OPT_RES -> "resolution" in m
+                OPT_JSON -> "json" in m || "mime" in m
+                OPT_SYSTEM -> "system" in m || "developer instruction" in m
+                else -> "search" in m || "tool" in m
+            }
+            left.firstOrNull { named(it) }?.let { return it to true }
+            return (left.firstOrNull() ?: 0) to false
+        }
+
+        /** The same for a voice model: its speaking style, or the newer way to name the voice. */
+        fun ttsOptionToDrop(dropped: Int, msg: String): Pair<Int, Boolean> {
+            val m = msg.lowercase()
+            val left = listOf(TTS_STYLE, TTS_VOICE).filter { dropped and it == 0 }
+            left.firstOrNull { if (it == TTS_STYLE) "speech_metadata" in m || "speechmetadata" in m || "style" in m else "voice" in m }?.let { return it to true }
+            return (left.firstOrNull() ?: 0) to false
+        }
 
         /** True if the answer stopped because it reached the length limit (so its JSON is cut off). */
         fun cutOff(body: String): Boolean = runCatching {
@@ -170,28 +198,8 @@ class Gemini(ctx: Context) {
         return "%02d:%02d".format(next.hour, next.minute)
     }
 
-    /** Text for the Settings screen. */
-    fun quotaSummary(): String {
-        val lines = ArrayList<String>()
-        lines.add("${callsToday()} AI calls today (the count restarts at midnight Pacific time).")
-        for (m in settings.activeVisionModels()) {
-            val state = if (usedUpToday(m)) "used up" else "${callsToday(m)} of about ${settings.limitFor(m)}"
-            lines.add("• $m: $state")
-        }
-        lines.add("About ${visionCallsLeft()} sentence calls left today.")
-        if (settings.paceCalls) {
-            val gap = pacedGapMs()
-            lines.add(if (gap == Long.MAX_VALUE) "Automatic sentences are paused until the allowance resets."
-            else "To last until ${settings.dayEndHour}:00, automatic sentences come at most every ${gap / 1000} s " +
-                "(or your own setting, if longer).")
-        }
-        val voiceOut = settings.ttsModelList().filter { usedUpToday(it) }
-        if (voiceOut.isNotEmpty()) lines.add("Voices used up: " + voiceOut.joinToString(", ") + " (the phone's voice is used).")
-        return lines.joinToString("\n")
-    }
-
     // ---------------------------------------------------------------- HTTP
-    private class Http(val code: Int, val body: String)
+    private class Http(val code: Int, val body: String, val sent: Boolean = false)
 
     private suspend fun post(model: String, body: String, readMs: Int = 60_000): Http {
         val t0 = System.currentTimeMillis()
@@ -206,6 +214,7 @@ class Gemini(ctx: Context) {
 
     private suspend fun postInner(model: String, body: String, readMs: Int): Http = withContext(Dispatchers.IO) {
         val c = URL("$BASE$model:generateContent").openConnection() as HttpURLConnection
+        var sent = false
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 15000
@@ -214,11 +223,12 @@ class Gemini(ctx: Context) {
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("x-goog-api-key", settings.apiKey)
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            sent = true
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             Http(code, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "")
         } catch (e: java.net.SocketTimeoutException) {
-            Http(TIMED_OUT, e.message ?: "no answer in time")
+            Http(TIMED_OUT, e.message ?: "no answer in time", sent)
         } catch (e: IOException) {
             Http(-1, e.message ?: "no connection")
         } finally {
@@ -261,26 +271,24 @@ class Gemini(ctx: Context) {
         return req.toString()
     }
 
-    /** After a "400 bad request", picks which setting to leave out next. Returns false if none are left. */
-    private fun dropNext(model: String, msg: String, search: Boolean): Boolean {
-        val d = dropped[model] ?: 0
-        val m = msg.lowercase()
-        val next = when {
-            d and OPT_THINK == 0 && "thinking" in m -> OPT_THINK
-            d and OPT_RES == 0 && "resolution" in m -> OPT_RES
-            d and OPT_JSON == 0 && ("json" in m || "mime" in m) -> OPT_JSON
-            d and OPT_SYSTEM == 0 && ("system" in m || "developer instruction" in m) -> OPT_SYSTEM
-            search && d and OPT_SEARCH == 0 && ("search" in m || "tool" in m) -> OPT_SEARCH
-            d and OPT_THINK == 0 -> OPT_THINK
-            d and OPT_RES == 0 -> OPT_RES
-            d and OPT_JSON == 0 -> OPT_JSON
-            d and OPT_SYSTEM == 0 -> OPT_SYSTEM
-            search && d and OPT_SEARCH == 0 -> OPT_SEARCH
-            else -> 0
+    /**
+     * The settings one request leaves out. A model that rejects a setting keeps it out from then on, but only when that's
+     * certain: Google named it, or the same request went through without it. Any other bad request (a photo it can't read,
+     * say) used to switch settings off one by one until the app was started again.
+     */
+    private inner class Guess(private val model: String) {
+        private var tried = 0
+        private var last = 0
+        val out: Int get() = (dropped[model] ?: 0) or tried
+
+        /** False if there is nothing left to leave out. */
+        fun leaveOut(option: Pair<Int, Boolean>): Boolean {
+            if (option.first == 0) return false
+            if (option.second) keepOut(option.first) else { tried = tried or option.first; last = option.first }
+            return true
         }
-        if (next == 0) return false
-        dropped.merge(model, next) { a, b -> a or b }
-        return true
+        fun worked() { if (last != 0) keepOut(last) }
+        private fun keepOut(o: Int) { dropped.merge(model, o) { a, b -> a or b } }
     }
 
     /**
@@ -337,13 +345,15 @@ class Gemini(ctx: Context) {
             var useSearch = search && System.currentTimeMillis() >= searchOffUntil
             var searchRefused = false
             var askedAgain = false
+            val guess = Guess(model)
             for (attempt in 0 until 6) {
-                val body = buildRequest(system, parts, json, useSearch, temperature, dropped[model] ?: 0, maxTokens)
+                val body = buildRequest(system, parts, json, useSearch, temperature, guess.out, maxTokens)
                 val t0 = System.currentTimeMillis()
                 val h = post(model, body, patienceMs(hasAudio, useSearch, maxTokens))
-                if (countsAsCall(h.code)) countCall(model)
+                if (countsAsCall(h.code, h.sent)) countCall(model)
                 if (h.code == 200) AppState.log("$model: answered in ${System.currentTimeMillis() - t0} ms")   // failures: post()
                 if (h.code == 200) {
+                    guess.worked()
                     val text = runCatching {
                         val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)
                             .getJSONObject("content").getJSONArray("parts")
@@ -382,7 +392,7 @@ class Gemini(ctx: Context) {
                     h.code == 404 -> { missing.add(model); AppState.log("$model not found, skipping it"); break }
                     // A model that can't take sound (Gemma): leaving settings out won't change that
                     h.code == 400 && "modality" in msg.lowercase() -> { noAudio.add(model); break }
-                    h.code == 400 && dropNext(model, msg, useSearch) ->
+                    h.code == 400 && guess.leaveOut(optionToDrop(guess.out, msg, useSearch)) ->
                         AppState.log("$model rejected a setting, retrying without it")
                     else -> break
                 }
@@ -400,14 +410,16 @@ class Gemini(ctx: Context) {
     /** Gemini's voices, best first. Returns null if none worked (the app then uses the phone's own voice). */
     suspend fun tts(text: String, style: String = STYLE_NORMAL): Pcm? {
         if (settings.apiKey.isBlank() || !settings.useGeminiVoice || text.isBlank()) return null
+        if (callsToday() >= settings.dailyLimit) return null          // (the limit in Settings, as for everything else)
         for (model in settings.ttsModelList()) {
             if (!available(model)) continue
-            var d = dropped[model] ?: 0
+            val guess = Guess(model)
             for (attempt in 0 until 3) {
+                val d = guess.out
                 val part = JSONObject().put("text", text)
-                if (d and 1 == 0) part.put("speech_metadata", JSONObject().put("style", style))
+                if (d and TTS_STYLE == 0) part.put("speech_metadata", JSONObject().put("style", style))
                 val voice = JSONObject()
-                if (d and 2 == 0) voice.put("voice", settings.voiceName)
+                if (d and TTS_VOICE == 0) voice.put("voice", settings.voiceName)
                 else voice.put("prebuiltVoiceConfig", JSONObject().put("voiceName", settings.voiceName))
                 val req = JSONObject()
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(part))))
@@ -415,8 +427,9 @@ class Gemini(ctx: Context) {
                         .put("responseModalities", JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject().put("voiceConfig", voice)))
                 val h = post(model, req.toString())
-                if (countsAsCall(h.code)) countCall(model)
+                if (countsAsCall(h.code, h.sent)) countCall(model)
                 if (h.code == 200) {
+                    guess.worked()
                     val pcm = runCatching {
                         val ps = JSONObject(h.body).getJSONArray("candidates").getJSONObject(0)
                             .getJSONObject("content").getJSONArray("parts")
@@ -441,8 +454,7 @@ class Gemini(ctx: Context) {
                     h.code == 401 || h.code == 403 -> return null
                     h.code == 429 -> { handleLimit(model, msg, h.body); break }
                     h.code == 404 -> { missing.add(model); break }
-                    h.code == 400 && d and 1 == 0 -> { d = d or 1; dropped.merge(model, d) { a, b -> a or b } }
-                    h.code == 400 && d and 2 == 0 -> { d = d or 2; dropped.merge(model, d) { a, b -> a or b } }
+                    h.code == 400 && guess.leaveOut(ttsOptionToDrop(d, msg)) -> {}
                     else -> break
                 }
             }

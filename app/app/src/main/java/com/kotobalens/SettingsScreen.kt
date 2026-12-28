@@ -3,24 +3,19 @@ package com.kotobalens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -40,7 +35,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kotobalens.ota.Updater
 import com.kotobalens.ui.*
 import kotlinx.coroutines.launch
 
@@ -125,6 +119,7 @@ fun SettingsScreen() {
     val current = ALL_PAGES.firstOrNull { it.id == page }
     if (current != null) {
         BackHandler { page = "" }
+        if (current.id == "advanced") { AdvancedPage(current, s) { page = "" }; return }
         Column(Modifier.verticalScroll(remember(page) { androidx.compose.foundation.ScrollState(0) })) {
             SubHeader(current.title, "Settings") { page = "" }
             SettingsPage(current.id, s)
@@ -225,7 +220,7 @@ private fun SettingsPage(id: String, s: Settings) {
         "away" -> Group(footer = "Needs a microSD card in the clip. Photos are sent when the phone is back.") {
             SwitchRow("Keep photos while the phone is away", "", s.sdQueue) { s.sdQueue = it }
             if (s.sdQueue) {
-                NumberRow("Keep going for", s.awayMin, "min", "Then the clip sleeps. 10 to 240.", Settings.ClipLimits.awayMin) { s.awayMin = it }
+                NumberRow("Keep going for", s.awayMin, "min", "Then the clip sleeps. Never sooner than 10.", Settings.ClipLimits.awayMin) { s.awayMin = it }
                 SwitchRow("Write sentences for them", "Quietly, into History", s.describeAway) { s.describeAway = it }
             }
         }
@@ -291,16 +286,23 @@ private fun SettingsPage(id: String, s: Settings) {
         }
         "about" -> AboutPage(s)
         "advanced" -> {
+            var resetAi by remember { mutableStateOf(false) }
             Group("AI models", footer = "Only change these if Google renames its models.") {
                 ValueRow("Models, best first", s.visionModels, shown = "${s.visionModelList().size}") { s.visionModels = it }
                 ValueRow("Voice models, best first", s.ttsModels, shown = "${s.ttsModelList().size}") { s.ttsModels = it }
                 ValueRow("Free requests a day", s.modelLimits, shown = "Per model", hint = "As shown for your key in AI Studio.") { s.modelLimits = it }
                 NumberRow("Most AI calls a day", s.dailyLimit, range = 1..100_000) { s.dailyLimit = it }
-                ListRow("Reset these", danger = true, chevron = false) {
-                    s.visionModels = Settings.DEFAULT_VISION_MODELS; s.ttsModels = Settings.DEFAULT_TTS_MODELS; s.modelLimits = Settings.DEFAULT_LIMITS
-                }
+                ListRow("Reset these", danger = true, chevron = false) { resetAi = true }
             }
-            LogSection()
+            if (resetAi) androidx.compose.material3.AlertDialog(onDismissRequest = { resetAi = false }, shape = K.floating, containerColor = K.Panel,
+                title = { Text("Reset these?", style = MaterialTheme.typography.titleLarge) },
+                text = { Text("Both lists of models, the free requests a day and the most calls a day go back to how they came with the app.") },
+                confirmButton = { OutlinedButton(onClick = {
+                    resetAi = false
+                    s.visionModels = Settings.DEFAULT_VISION_MODELS; s.ttsModels = Settings.DEFAULT_TTS_MODELS
+                    s.modelLimits = Settings.DEFAULT_LIMITS; s.dailyLimit = Settings.DEFAULT_DAILY_LIMIT
+                }, danger = true) { Text("Reset") } },
+                dismissButton = { TextButton(onClick = { resetAi = false }) { Text("Cancel") } })
         }
     }
 }
@@ -326,8 +328,13 @@ private fun CalendarSettings(s: Settings) {
                 s.calendarAlert.toString()) { s.calendarAlert = it.toInt() }
         }
     }
-    val exact = remember { com.kotobalens.assist.Reminders.exactAllowed(ctx) }
-    val notes = remember { !com.kotobalens.assist.Alerts.notificationsOff(ctx) }
+    var exact by remember { mutableStateOf(com.kotobalens.assist.Reminders.exactAllowed(ctx)) }
+    var notes by remember { mutableStateOf(!com.kotobalens.assist.Alerts.notificationsOff(ctx)) }
+    OnResume {          // (they may have been changed in Android's settings meanwhile)
+        allowed = com.kotobalens.assist.CalendarBook.allowed(ctx)
+        exact = com.kotobalens.assist.Reminders.exactAllowed(ctx)
+        notes = !com.kotobalens.assist.Alerts.notificationsOff(ctx)
+    }
     Group("Timers and reminders", footer = "Said out loud, up to 4 times until you answer. Press the clip twice, or say \"${s.wakeName}, done\". After the phone restarts, unlock it once so reminders can go off.") {
         ListRow("On time", value = if (exact) "Yes" else "Not allowed", sub = if (exact) "" else "Tap to allow exact alarms", chevron = false, onClick = if (exact) null else ({
             if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName))) }
@@ -358,11 +365,28 @@ private fun OfflineSection(s: Settings) {
     }
 }
 
+/** Advanced, with the activity log under it: a list that only draws the lines in view. */
 @Composable
-private fun LogSection() {
+private fun AdvancedPage(p: Page, s: Settings, onBack: () -> Unit) {
+    val log by AppState.log.collectAsState()
+    val lines = remember(log) { log.takeLast(250).reversed() }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SubHeader(p.title, "Settings", onBack = onBack); SettingsPage(p.id, s); LogHeader(lines.isEmpty()) }
+        items(lines.size) { i ->
+            val last = i == lines.lastIndex; val line = lines[i]
+            val r = androidx.compose.foundation.shape.RoundedCornerShape(0.dp, 0.dp, if (last) 20.dp else 0.dp, if (last) 20.dp else 0.dp)
+            Text(line, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.fillMaxWidth().clip(r).background(K.Panel).padding(horizontal = K.s16).padding(top = 1.dp, bottom = if (last) K.s16 else 1.dp),
+                color = if (line.contains("CRASH") || line.contains("Warning") || line.contains("restarted after")) K.Amber else K.TextMuted)
+        }
+        item { Spacer(Modifier.height(K.s32)) }
+    }
+}
+
+@Composable
+private fun LogHeader(empty: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val log by AppState.log.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { Title("Activity log") }
         TextButton(onClick = { AppLog.clear(ctx) }) { Text("Clear") }
@@ -374,10 +398,9 @@ private fun LogSection() {
                 .putExtra(Intent.EXTRA_SUBJECT, "Kotoba Lens log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the log"))
         } }) { Text("Share") }
     }
-    Panel {
-        if (log.isEmpty()) Hint("Nothing logged yet.")
-        for (line in log.takeLast(250).reversed()) Text(line, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 1.dp),
-            color = if (line.contains("CRASH") || line.contains("Warning") || line.contains("restarted after")) K.Amber else K.TextMuted)
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp, 20.dp, if (empty) 20.dp else 0.dp, if (empty) 20.dp else 0.dp))
+        .background(K.Panel).padding(start = K.s16, end = K.s16, top = K.s16, bottom = if (empty) K.s16 else K.s8)) {
+        Hint(if (empty) "Nothing logged yet." else "Sharing leaves out what you said, memories, reminders and network names.")
     }
 }
 

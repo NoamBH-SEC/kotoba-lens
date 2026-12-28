@@ -82,5 +82,5 @@ internal fun badge(r: VideoJobs.Row): String = when (r.state) {
     VideoJobs.State.READY -> "Waiting to be made"
     VideoJobs.State.DOWNLOADING -> "Downloading ${(r.part * (if (r.job.makes) 200 else 100)).toInt().coerceIn(0, 100)}%"
     VideoJobs.State.MAKING -> "Making the video"
-    VideoJobs.State.FAILED -> "Didn't download"
+    VideoJobs.State.FAILED -> if (r.making) "Couldn't make the video" else "Didn't download"
 }

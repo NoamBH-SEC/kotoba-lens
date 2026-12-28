@@ -1,0 +1,228 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>MaxLineLength:AgendaScreen.kt$Box</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$Choice("Repeat", listOf("" to "Never", "daily" to "Every day", "weekdays" to "Every weekday", "weekly" to "Every week", "monthly" to "Every month"), repeat) { repeat = it }</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$Group</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$OutlinedButton(onClick = { val m = AlertService.finish(ctx, snooze = true); agendaScope.launch { Voice.say(ctx, m) } }) { Text("In 10 minutes") }</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$OutlinedTextField</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true, shape = K.control, colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(top = K.s8))</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$OutlinedTextField(text, { text = it }, label = { Text("Remind me to") }, shape = K.control, colors = fieldColors(), maxLines = 3, modifier = Modifier.fillMaxWidth().padding(bottom = K.s4))</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$Spoken.addedAll(Reminders.add(ctx, listOf(r)).saved, LocalDateTime.now(), ZoneId.systemDefault()).also { replaces?.let { Reminders.remove(ctx, setOf(it.id)) } }</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$Text(if (r.timer) "Timer cancelled" else "Reminder deleted", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.weight(1f).padding(start = K.s4))</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$confirmButton = { Button(onClick = { onSet(TimeWords.Request.Timer(minutes.toLong() * 60, name.trim())) }, enabled = minutes.toIntOrNull()?.let { it in 1..1440 } == true) { Text("Start") } }</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$for</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$for (r in ringing) Text(if (r.timer) Spoken.timerName(r).replaceFirstChar { it.uppercase() } + " done" else r.text, style = MaterialTheme.typography.titleLarge)</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$if</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$private fun countdown(ms: Long): String</ID>
+    <ID>MaxLineLength:AgendaScreen.kt$val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = CalendarBook.allowed(ctx); refused = !allowed }</ID>
+    <ID>MaxLineLength:Analysis.kt$Analysis.Eye$if (cur?.base?.let { it.w == w &amp;&amp; it.h == h } != true) { cur = Pyramid(w, h); prev = Pyramid(w, h); tracker = MotionTracker(w, h); px = IntArray(w * h); known = false }</ID>
+    <ID>MaxLineLength:AnkiProgress.kt$AnkiProgress$runCatching { com.kotobalens.data.TextFiles.writeAtomically(usedFile, JSONObject().put("day", today()).put("counts", JSONObject(counts as Map&lt;*, *&gt;)).toString()) }</ID>
+    <ID>MaxLineLength:AppState.kt$AppState$else</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$!old.timer &amp;&amp; (to?.optLong("seconds") ?: 0) &gt; 0</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$for (e in withPhoto) store.photoFile(e.photo)?.let { f -&gt; parts.add(Part.Text("Photo of line ${lines.indexOf(e) + 1}:")); parts.add(Part.Image(forAi(f.readBytes()))) }</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$if (claims(say)) return confirm(heard, "I didn't catch what to do, so nothing was added or changed. Say it another way, like: set a timer for 10 minutes.", ok = false)</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$if (found.isEmpty()) return tell(heard, (if (item.isNotEmpty()) NOT_SEEN + " " + item + ". " else "$NOT_FOUND. ") + "Next time, say \"remember where I put this\".", aloud = !typed)</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$old.timer &amp;&amp; (to?.optLong("seconds") ?: 0) in 1..86_400 -&gt; ReminderList.make(TimeWords.Request.Timer(to!!.optLong("seconds"), old.text), old.id, ms, zone)</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$private fun strings(a: JSONArray?): List&lt;String&gt;</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$undo = Undo("it's back to how it was") { check(old.due &gt; System.currentTimeMillis()) { "its time has already passed" }; Reminders.restore(ctx, listOf(old)) }</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$val</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$val hits = Search.rank(list.mapIndexed { i, e -&gt; Search.Doc(i, -i.toLong(), e.title + " " + e.place) }, terms, 3).map { list[it.index] }.sortedBy { it.start }</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant$val length = if (aiStart != null &amp;&amp; aiEnd != null &amp;&amp; aiEnd.isAfter(aiStart)) java.time.Duration.between(aiStart, aiEnd) else java.time.Duration.ofHours(1)</ID>
+    <ID>MaxLineLength:Assistant.kt$Assistant.Companion$private</ID>
+    <ID>MaxLineLength:AssistantTest.kt$AssistantTest$for (t in listOf("I've set a timer for 10 minutes.", "I\u2019ll remind you at 6.", "I have added it to your calendar.", "I just cancelled it.")) assertTrue(t, com.kotobalens.features.Assistant.claims(t))</ID>
+    <ID>MaxLineLength:AssistantTest.kt$AssistantTest$for (t in listOf("That's a kettle.", "You can set a timer by saying so.", "I think it's 5 euros.", "The shop has added a sign.")) assertFalse(t, com.kotobalens.features.Assistant.claims(t))</ID>
+    <ID>MaxLineLength:Avi.kt$AviFile.Companion$fun u32(pos: Long): Long</ID>
+    <ID>MaxLineLength:AviPlayer.kt$AviPlayer$.</ID>
+    <ID>MaxLineLength:AviPlayer.kt$AviPlayer$try</ID>
+    <ID>MaxLineLength:BleReliabilityTest.kt$BleReliabilityTest$while (off &lt; data.size) { val n = minOf(piece, data.size - off); a.onMessage(chunk(Protocol.MSG_PHOTO_CHUNK, 7, off.toLong(), data.copyOfRange(off, off + n))); off += n }</ID>
+    <ID>MaxLineLength:CardsScreen.kt$.</ID>
+    <ID>MaxLineLength:CardsScreen.kt$Column</ID>
+    <ID>MaxLineLength:CardsScreen.kt$if (last) 20.dp else 0.dp</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$!ready -&gt; item { EmptyState("The clip isn't connected", "Connect it on the Home tab, and its files appear here. Videos you've already downloaded are in Clip, Video.") }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$"AI frames in between: smoother, but a few minutes per minute of video."</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$.</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$Box</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$LaunchedEffect</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$Text("${clock(((drag?.times(total)) ?: pos).toInt())} / ${clock(total.toInt())}", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$Text(if (l.isEmpty()) "Tap files to choose them" else "${counted(l.size, "file")}, ${mb(l.sumOf { it.bytes })}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$TextButton(onClick = { onChange(if (l.size == all.size) emptySet() else all.map { it.path }.toSet()) }) { Text(if (l.size == all.size) "None" else "All") }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$download = { l -&gt; VideoJobs.add(ctx, *l.map { if (it.video != null) VideoJobs.Job.Download(it.video) else VideoJobs.Job.SaveFile(it) }.toTypedArray()); chosen = null }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$else</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$if</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$if (!local) Button(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(e.video)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text("Download") }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$if (local) Hint("It's on this phone: in Clip, Video. The copy for your Gallery is in Movies/Kotoba Lens; if it isn't there, tap Make 720p.", Modifier.padding(top = K.s8))</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$if (value == null &amp;&amp; e.video != null) value = withContext(Dispatchers.IO) { ClipFiles.cachedThumb(ctx, e)?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() } }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$l.state == ClipFiles.State.BUSY -&gt; item { EmptyState("Checking the card", "The clip does this once after it starts. On a big card it can take a minute.") }</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$l.state == ClipFiles.State.NO_CARD</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$message = if (bad == 0) "Deleted ${counted(l.size, "file")}." else "${counted(bad, "file")} couldn't be deleted. The clip may be using them; try again."</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$private</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$private fun title(e: ClipFiles.Entry)</ID>
+    <ID>MaxLineLength:ClipCardScreen.kt$}</ID>
+    <ID>MaxLineLength:ClipFiles.kt$ClipFiles$if (e.video != null) return if (ClipVideos.delete(ctx, e.name)) null.also { VideoJobs.forgetPart(ctx, e.name) } else "Couldn't delete it. The clip may be busy; try again."</ID>
+    <ID>MaxLineLength:ClipFiles.kt$ClipFiles$val code = runCatching { ClipHttp.request(ctx, ClipVideos.ip(), ClipVideos.port, "POST", "/api/remove?k=${ClipVideos.key()}&amp;p=${encode(e.path)}").use { it.code } }.getOrDefault(0)</ID>
+    <ID>MaxLineLength:ClipFilesTest.kt$ClipFilesTest$val p = ClipFiles.parse("/kotoba", """{"card":true,"files":[{"n":"1766500000_00001234.jpg","b":9,"t":315532800},{"n":"0000000000_1.jpg","b":9,"t":315532800}]}""").entries</ID>
+    <ID>MaxLineLength:ClipScreen.kt$"4 presses" to "Start or stop video"</ID>
+    <ID>MaxLineLength:ClipScreen.kt$ListRow</ID>
+    <ID>MaxLineLength:ClipScreen.kt$ListRow("What the button does", trailing = { Icon(KIcons.ChevronDown, null, Modifier.size(18.dp), tint = K.BorderStrong) }) { buttonGuide = !buttonGuide }</ID>
+    <ID>MaxLineLength:ClipScreen.kt$SwitchRow</ID>
+    <ID>MaxLineLength:ClipSource.kt$ClipSource$for (p in pieces.values.filter { !it.done &amp;&amp; fits &gt;= 2 * it.step &amp;&amp; it.size &lt; bytes.toDouble() / stated * PIECE / it.step / 2 }) { p.drop(); pieces.remove(p.index) }</ID>
+    <ID>MaxLineLength:ClipSource.kt$ClipSource$if</ID>
+    <ID>MaxLineLength:Components.kt$Text(text, style = MaterialTheme.typography.bodyMedium, color = if (value == selected) K.AccentText else K.Text, modifier = Modifier.weight(1f))</ID>
+    <ID>MaxLineLength:Components.kt$if (onClick != null &amp;&amp; chevron &amp;&amp; trailing == null) { Spacer(Modifier.width(K.s4)); Icon(KIcons.ChevronRight, null, Modifier.size(18.dp), tint = K.BorderStrong) }</ID>
+    <ID>MaxLineLength:Components.kt$keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else if (secret) KeyboardType.Password else KeyboardType.Text)</ID>
+    <ID>MaxLineLength:DayTexts.kt$DayTexts$class</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$assertTrue(s.gain in 0.85f..1.15f &amp;&amp; s.red in 0.9f..1.1f &amp;&amp; s.blue in 0.9f..1.1f &amp;&amp; s.black in 0f..0.07f &amp;&amp; s.white in 0.8f..1f &amp;&amp; s.gamma in 0.8f..1f)</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$for (b in boxes) for (j in maxOf(0, b[1] - y) until minOf(h, b[1] + b[3] - y)) for (i in maxOf(0, b[0] - x) until minOf(w, b[0] + b[2] - x)) p.base.p[j * w + i] = b[4].toFloat()</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$for (i in 0 until n) { path[i * 4] = (0.02 * sin(i * 0.4) + if (i &gt; 140) 1.2 * minOf(1.0, (i - 140) / 40.0) else 0.0).toFloat(); path[i * 4 + 1] = (0.028 * sin(i * 0.45)).toFloat() }</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$for (i in 0..38) { val f = p.finish(i / 2.0, 2f); assertTrue(f.look.all { it.isFinite() } &amp;&amp; f.steady.all { it.isFinite() } &amp;&amp; f.wobble.all { it.isFinite() }) }</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$fun loud(v: (Int) -&gt; Int, on: Boolean): Double</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$fun shake(v: (Int) -&gt; Float): Double</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$private</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$val before = loud({ x[it].toInt() }, true) / loud({ x[it].toInt() }, false)</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$val new = JSONObject(s.clipConfigJson("2.0.153", 60))</ID>
+    <ID>MaxLineLength:EnhanceTest.kt$EnhanceTest$val old = JSONObject(s.clipConfigJson("2.0.152", 60))</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$FastFiles.download(ctx, "/v", file.size.toLong(), d, { false }, true) { got, _ -&gt; if (got &gt; 1_000_000 &amp;&amp; !on) { on = true; FastFiles.watching.incrementAndGet() } }</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$Thread { runCatching { while (true) { val so = srv.accept(); Thread { so.use { runCatching { answer(it) } } }.apply { isDaemon = true }.start() } } }.apply { isDaemon = true }.start()</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$VideoJobs.add(ctx, VideoJobs.Job.Download(item(1)), VideoJobs.Job.FromClip(item(2), 0), VideoJobs.Job.Download(item(3)), VideoJobs.Job.Download(item(1)))</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$if (got &gt; 1_000_000 &amp;&amp; src == null) { src = ClipSource(ctx, "/video/V_1.avi", file.size.toLong(), 6.0, 25.0); p.set(AviPlayer(src!!).apply { from(0.0, false); start() }) }</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$try { FastFiles.download(ctx, "/v", file.size.toLong(), d, { got &gt; 9_000_000 }, true) { g, _ -&gt; got = g }; fail("wasn't stopped") } catch (_: IOException) {}</ID>
+    <ID>MaxLineLength:FastFilesTest.kt$FastFilesTest$try { FastFiles.download(ctx, "/v", size, dest(), { false }, true) { _, _ -&gt; }; fail("accepted") } catch (e: IOException) { assertTrue("${e.message}", why in e.message!!) }</ID>
+    <ID>MaxLineLength:Gemini.kt$Gemini.Companion$left.firstOrNull { if (it == TTS_STYLE) "speech_metadata" in m || "speechmetadata" in m || "style" in m else "voice" in m }?.let { return it to true }</ID>
+    <ID>MaxLineLength:HistoryCacheTest.kt$HistoryCacheTest$private fun add(at: Long, ja: String, en: String, word: String, note: String = "")</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$Row</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$Text</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$Text((if (w.r.isNotBlank() &amp;&amp; w.r != w.w) w.r + " " else "") + w.m, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$confirmButton = { Button(onClick = { adding = false; val t = text.trim(); change { store.addMemory(t) } }, enabled = text.isNotBlank()) { Text("Save") } }</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$else</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$for</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$if</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$private</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$style = MaterialTheme.typography.labelMedium</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$style = MaterialTheme.typography.labelSmall</ID>
+    <ID>MaxLineLength:HistoryScreen.kt$}</ID>
+    <ID>MaxLineLength:HomeScreen.kt$(fadeIn(tween(220, easing = K.EaseOut)) + slideInVertically(tween(220, easing = K.EaseOut)) { if (reduced) 0 else it / 20 }) togetherWith fadeOut(tween(120))</ID>
+    <ID>MaxLineLength:HomeScreen.kt$Image(p, "Photo", contentScale = ContentScale.Crop, modifier = Modifier.padding(top = K.s8).fillMaxWidth().aspectRatio(16f / 9f).clip(K.control).clickable { big = true })</ID>
+    <ID>MaxLineLength:HomeScreen.kt$Text("Press the clip once, or tap Look.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s4))</ID>
+    <ID>MaxLineLength:HomeScreen.kt$if</ID>
+    <ID>MaxLineLength:HomeScreen.kt$if (e.heard.isNotEmpty()) Text(e.heard, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(bottom = 6.dp))</ID>
+    <ID>MaxLineLength:HomeScreen.kt$if (e.note.isNotEmpty()) Text(e.note, style = MaterialTheme.typography.bodyMedium, color = K.AccentText, modifier = Modifier.padding(top = K.s8))</ID>
+    <ID>MaxLineLength:HomeScreen.kt$if (e.reading.isNotEmpty() &amp;&amp; e.reading != e.ja) Text(e.reading, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))</ID>
+    <ID>MaxLineLength:HomeScreen.kt$if (listening || working) { CircularProgressIndicator(Modifier.size(14.dp), color = K.AccentText, strokeWidth = 2.dp); Spacer(Modifier.width(K.s8)) }</ID>
+    <ID>MaxLineLength:HomeScreen.kt$svc.scope.launch { try { svc.pipeline.askTyped(q) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; AppState.talkAdd(q, "That didn't work: ${e.message}") } finally { working = false } }</ID>
+    <ID>MaxLineLength:HomeScreen.kt$textStyle = MaterialTheme.typography.bodyMedium</ID>
+    <ID>MaxLineLength:HomeScreen.kt$value = withContext(Dispatchers.IO) { store.recent(7) }.filter { it.time != last?.time &amp;&amp; (it.ja.isNotBlank() || it.en.isNotBlank()) }.sortedByDescending { it.time }.take(5)</ID>
+    <ID>MaxLineLength:HomeScreen.kt$value = withContext(Dispatchers.IO) { val n = LocalDateTime.now(); runCatching { CalendarBook(ctx).events(n, n.plusHours(24)) }.getOrDefault(emptyList()) }</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$"M10.300 3.500h3.400l.5 2.400 1.700 1 2.300-.8 1.700 2.900-1.800 1.600v2l1.800 1.600-1.700 2.900-2.300-.8-1.700 1-.5 2.400h-3.400l-.5-2.400-1.700-1-2.300.8-1.700-2.900 1.800-1.600v-2L3.800 9l1.700-2.900 2.300.8 1.700-1z"</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val File = icon("file", "M6.5 5a1.500 1.500 0 0 1 1.500-1.500h6l4 4V19a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 19z", "M13.500 3.500V8h4.500")</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val Language = icon("language", "M4 6.500h9", "M8.500 4v2.500", "M11 6.500c-.8 3.500-3 6-6.500 7.500", "M6 9.500c1.200 2 2.800 3.500 5 4.500", "M11.500 20l4-9.500 4 9.500", "M13 17h5")</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val Lock = icon("lock", "M6 11.500a1.500 1.500 0 0 1 1.500-1.500h9a1.500 1.500 0 0 1 1.500 1.500V18a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 6 18z", "M8.500 10V7.500a3.500 3.500 0 0 1 7 0V10")</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val Phone = icon("phone", "M7.500 5a1.500 1.500 0 0 1 1.500-1.500h6A1.500 1.500 0 0 1 16.500 5v14a1.500 1.500 0 0 1-1.500 1.500H9A1.500 1.500 0 0 1 7.500 19z", "M11 17.500h2")</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val Photo = icon("photo", "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z", "M4.500 16.500l4.500-4.500 3.500 3.500 2.500-2.500 4.500 4", "M15.500 8.500h.01")</ID>
+    <ID>MaxLineLength:Icons.kt$KIcons$val Sun = icon("sun", "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z", "M12 3v1.500", "M12 19.500V21", "M3 12h1.500", "M19.500 12H21", "M5.600 5.600l1.100 1.100", "M17.300 17.300l1.100 1.100", "M5.600 18.400l1.100-1.100", "M17.300 6.700l1.100-1.100")</ID>
+    <ID>MaxLineLength:Jisho.kt$Jisho$com.kotobalens.video.HttpLimits.readBody(it, c.contentLengthLong, com.kotobalens.video.HttpLimits.MAX_SEARCH_ANSWER)</ID>
+    <ID>MaxLineLength:LearnScreen.kt$Text</ID>
+    <ID>MaxLineLength:LearnScreen.kt$Text(weak.joinToString("、") { w -&gt; used[w]?.let { "$w ×$it" } ?: w }, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s4))</ID>
+    <ID>MaxLineLength:ListeningSettings.kt$Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy &amp;&amp; ClipVideos.ready() &amp;&amp; canModel, loading = modelBusy) { Text("Install the speech model") }</ID>
+    <ID>MaxLineLength:ListeningSettings.kt$Group</ID>
+    <ID>MaxLineLength:ListeningSettings.kt$SwitchRow("Google Search", "For news, prices and opening hours. Not free with every Gemini model; it answers without it when refused", s.search) { s.search = it }</ID>
+    <ID>MaxLineLength:LivePlayer.kt$LivePlayer$finish(w, "The recording stopped: it couldn't be saved (${if (roomLeft() &lt; 10_000_000) "the phone's storage is full" else e.message}).")</ID>
+    <ID>MaxLineLength:Look.kt$FrameStats.Companion$fun at(share: Float): Float</ID>
+    <ID>MaxLineLength:Look.kt$FrameStats.Companion$return FrameStats(at(0.004f), at(0.5f), at(0.993f), if (g &gt; 0) r.toFloat() / g else 1f, if (g &gt; 0) b.toFloat() / g else 1f, grey.toFloat() / px.size)</ID>
+    <ID>MaxLineLength:MainActivity.kt$Box</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$"english"</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$.</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$Conn.READY</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$getSystemService(NotificationManager::class.java)</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$if (!shown &amp;&amp; Build.VERSION.SDK_INT &gt;= 34) runCatching { startForeground(NOTIFICATION_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE) }</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$if (ble?.write(byteArrayOf(Protocol.CMD_RECORD.toByte(), 0x88.toByte(), 0x13, 1, Protocol.RECORD_UNTIL_QUIET.toByte())) != true) return false</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$private</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$scope.launch { kotlinx.coroutines.flow.combine(AppState.talkStep, AppState.busy) { _, _ -&gt; WatchLink.active() }.distinctUntilChanged().collect { watch.push() } }</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$scope.launch(Dispatchers.IO) { runCatching { com.kotobalens.assist.Alerts.recover(this@NarratorService); com.kotobalens.assist.Reminders.rescheduleAll(this@NarratorService) }.onFailure { AppState.log("Reminders: couldn't set the alarm again: $it") } }</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$tell(if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached" else "The clip isn't connected yet. Try again in a moment")</ID>
+    <ID>MaxLineLength:NarratorService.kt$NarratorService$val open = PendingIntent.getActivity(this@NarratorService, 0, Intent(this@NarratorService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)</ID>
+    <ID>MaxLineLength:Pipeline.kt$Pipeline$if (AppState.paused.value || (!AppState.capturing.value &amp;&amp; !AppState.keepCardPhotos)) { AppState.log("A photo from the card was dropped (paused)"); return }</ID>
+    <ID>MaxLineLength:PrivacyGuard.kt$PrivacyGuard.Companion$return if (Build.VERSION.SDK_INT &gt;= 28) lm.isLocationEnabled else runCatching { lm.getProviders(true).any { it != LocationManager.PASSIVE_PROVIDER } }.getOrDefault(true)</ID>
+    <ID>MaxLineLength:Prompts.kt$Prompts$(if (withPhoto.isEmpty()) "" else ", and photos of some of them")</ID>
+    <ID>MaxLineLength:QueuePanel.kt$val order = rows.sortedBy { when (it.state) { VideoJobs.State.DOWNLOADING -&gt; 0; VideoJobs.State.MAKING -&gt; 1; VideoJobs.State.FAILED -&gt; 2; VideoJobs.State.READY -&gt; 3; VideoJobs.State.WAITING -&gt; 4 } }</ID>
+    <ID>MaxLineLength:ReminderList.kt$ReminderList$fun</ID>
+    <ID>MaxLineLength:ReminderList.kt$ReminderList$return r.copy(due = due, at = if (r.at.isEmpty()) "" else local(due, zone).toString(), seconds = if (r.timer) (r.seconds + seconds).coerceAtLeast(1) else 0)</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$@Test fun cardNoWifi()</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$@Test fun cardNotConnected()</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$AppState.pending.value = com.kotobalens.features.Assistant.Pending.AddEvent("Add Dentist?", com.kotobalens.assist.Spoken.Event("Dentist", LocalDateTime.now(), LocalDateTime.now().plusHours(1)))</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$Reminder(3, false, "take vitamins", at(8, 0, 1), LocalDateTime.now().plusDays(1).withHour(8).withMinute(0).withSecond(0).withNano(0).toString(), "daily")</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$c.drawPaint(android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, 200f, 480f, top, bottom, android.graphics.Shader.TileMode.CLAMP) })</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$card("card_queue", """{"card":true,"rec":false,"free":20480,"files":[${(0..3).joinToString { """{"n":"V_17665${it}0000.avi","b":84000000,"s":42.0,"f":34.8,"w":960,"h":540}""" }}]}""")</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$com.kotobalens.video.AviWriter(avi, 640, 480).use { w -&gt; val p = photo(0xFF5B9BD5.toInt(), 0xFFCFE3F2.toInt()); repeat(3) { w.addFrame(p, p.size, it * 30_000L) } }</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$jobs.add(ctx, com.kotobalens.video.VideoJobs.Job.Download(v(0)), com.kotobalens.video.VideoJobs.Job.Download(v(1)), com.kotobalens.video.VideoJobs.Job.FromClip(v(2), 0))</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$rule.runOnUiThread { AppState.trialStarts(mine); AppState.trialRuns(mine); AppState.trialRuns("0.0.1"); AppState.clipFirmware.value = "0.0.1" }</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$rule.runOnUiThread { AppState.updating.value = ""; AppState.trialStarts(mine); AppState.trialRuns("0.0.1"); AppState.clipFirmware.value = mine; AppState.trialRuns(mine) }</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$store.add(Entry(now - 1_000_000, "narrate", "机の上に本があります。", "つくえのうえにほんがあります。", "There is a book on the desk.", photo = store.savePhoto(photo(0xFF7A5C46.toInt(), 0xFFD9C2A7.toInt()), now - 1_000_000)))</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$store.add(Entry(now - 3_000_000, "narrate", "空が青くて、いい天気です。", "そらがあおくて、いいてんきです。", "The sky is blue and the weather is nice.", photo = store.savePhoto(photo(0xFF5B9BD5.toInt(), 0xFFCFE3F2.toInt()), now - 3_000_000)))</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$val e = Entry(now - 60_000, "narrate", "コーヒーを入れています。", "コーヒーをいれています。", "You're making coffee.", photo = store.savePhoto(photo(0xFF3B2A20.toInt(), 0xFFB98B62.toInt()), now - 60_000), words = words)</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$val tops = listOf("Add Dentist? Say yes or no.", "Add it", "Stopped recording video", "Started recording video").map { shown(it).single().positionInRoot.y }</ID>
+    <ID>MaxLineLength:ScreensTest.kt$ScreensTest$val words = "[{\"w\":\"コーヒー\",\"r\":\"\",\"m\":\"coffee\",\"d\":\"コーヒー\"},{\"w\":\"入れています\",\"r\":\"いれています\",\"m\":\"to make (a drink)\",\"d\":\"入れる\",\"dr\":\"いれる\"}]"</ID>
+    <ID>MaxLineLength:Settings.kt$Settings$var</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Choice</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Choice("What you hear", listOf("1" to "English first", "2" to "Japanese first", "0" to "Japanese only"), s.englishMode.toString()) { s.englishMode = it.toInt() }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Group</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Group("Widget", footer = "Hold an empty spot on your home screen, tap Widgets, then Kotoba Lens.") { ListRow("Home screen widget", sub = "The last sentence, with Look, Repeat and Pause") }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$ListRow</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$NumberRow("Change needed", s.threshold, "of 255", "Lower reacts to smaller changes. 14 is normal.", Settings.ClipLimits.threshold) { s.threshold = it }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$NumberRow("Check for changes every", s.checkSec, "s", "Done on the clip. Uses no AI calls.", Settings.ClipLimits.checkSec) { s.checkSec = it }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$NumberRow("Speak at least every", s.maxQuietSec, "s", "Even if nothing changed. 0: never.", Settings.ClipLimits.maxQuietSec) { s.maxQuietSec = it }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Page</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Page$private</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Page("calendar", "Reminders and calendar", KIcons.Agenda, "reminders timers alarms calendar events alert notification") { _ -&gt; "Where events go, and alerts" }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Row { Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(shown, style = MaterialTheme.typography.bodyMedium, color = K.TextMuted) }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Text(problem, style = MaterialTheme.typography.bodySmall, color = K.Amber, modifier = Modifier.padding(start = K.s16, end = K.s16, top = K.s8, bottom = K.s8))</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$Text(u.model + (if (u.voice) " (voice)" else ""), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$androidx.compose.foundation.layout</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$else</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$if (android.os.Build.VERSION.SDK_INT &gt;= 31) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName))) }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$if (s.restMin &gt; 0) NumberRow("While resting, look every", s.restCheckMin, "min", range = Settings.ClipLimits.restCheckMin) { s.restCheckMin = it }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$modifier = Modifier.fillMaxWidth().clip(r).background(K.Panel).padding(horizontal = K.s16).padding(top = 1.dp, bottom = if (last) K.s16 else 1.dp)</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)) }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$scope.launch { status = when (svc.offline.status()) { "ready" -&gt; "Ready"; "download" -&gt; "Not downloaded yet"; "downloading" -&gt; "Downloading"; else -&gt; "Not available on this phone" } }</ID>
+    <ID>MaxLineLength:SettingsScreen.kt$value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { book.calendars().filter { it.writable } }.getOrDefault(emptyList()) }</ID>
+    <ID>MaxLineLength:Stats.kt$Stats.Companion$for (i in 0 until a.length()) a.getJSONObject(i).let { o -&gt; o.optString("d").ifBlank { o.optString("w") } }.let { if (it.isNotBlank()) words.add(it) }</ID>
+    <ID>MaxLineLength:StorageScreen.kt$ListRow</ID>
+    <ID>MaxLineLength:StorageScreen.kt$val onCards by androidx.compose.runtime.produceState(emptySet&lt;String&gt;(), confirm) { value = withContext(Dispatchers.IO) { store.photosOnWaitingCards() } }</ID>
+    <ID>MaxLineLength:TimeRange.kt$if</ID>
+    <ID>MaxLineLength:TimeRange.kt$trailing = { androidx.compose.material3.Icon(KIcons.ChevronDown, null, Modifier.padding(start = K.s4).size(18.dp), tint = K.BorderStrong) }</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$if</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$label</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$private const val CLOCK = "(?:at |by |@ ?)?(?:(\\d{1,2})[:.](\\d{2})(?: ?(am|pm))?|(\\d{1,2}) ?(am|pm|oclock(?: (?:in the (?:morning|afternoon|evening)|at night))?)|(?:at|by) (\\d{1,2})|(?:at )?(noon|midnight|midday))"</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$private val CLOCK_RE = Regex("(?&lt;![\\d:.])\\b$CLOCK\\b(?![:\\d]| (?:hours?|minutes?|mins?|seconds?|secs?|days?|weeks?|people|percent)\\b)(?: (in the morning|in the afternoon|in the evening|at night|tonight|this morning|this afternoon|this evening))?")</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$private val DATE_RE = Regex("\\b(?:on )?(?:the )?(?:(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ($MONTH_NAMES)|($MONTH_NAMES) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?)\\b(?: (20\\d\\d)\\b)?")</ID>
+    <ID>MaxLineLength:TimeWords.kt$TimeWords$return</ID>
+    <ID>MaxLineLength:TimeWordsTest.kt$TimeWordsTest$chk("remind me at twenty past five to leave", Reminder(d(22, 17, 20), "leave"))</ID>
+    <ID>MaxLineLength:TimeWordsTest.kt$TimeWordsTest$chk("set a timer for 1 hour 30", Timer(5400, ""))</ID>
+    <ID>MaxLineLength:TimeWordsTest.kt$TimeWordsTest$val docs=listOf("a red restaurant sign that says Sakura","keys on the table 鍵","a blue car","my key is under the plant","The sign of a shop").mapIndexed{i,s-&gt;Search.Doc(i,i.toLong(),s)}</ID>
+    <ID>MaxLineLength:Updates.kt$Button(onClick = { tapped = true; if (step == "app") installApp(ctx) else latestRelease.value?.let { installClip(it) } }, enabled = wait.isEmpty()) { Text("Update") }</ID>
+    <ID>MaxLineLength:Updates.kt$if (release.notes.isNotBlank()) Panel(Modifier.padding(top = K.s12)) { Text("What's new", style = MaterialTheme.typography.titleSmall); com.kotobalens.ui.MarkdownText(release.notes.take(1500)) }</ID>
+    <ID>MaxLineLength:VideoConverter.kt$VideoConverter$val a = Analysis.run(input, real.map { it.second to it.third }, avi.width, { cancelled }) { f -&gt; progress(f * LOOK, "Finding the movement: ${(f * 100).toInt()}%") }</ID>
+    <ID>MaxLineLength:VideoConverter.kt$VideoConverter$}</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoJobs$if (t.cancelled) drop(t.id) else { set(t.id) { it.copy(state = State.FAILED, text = why, part = 0f, making = it.state == State.MAKING || it.state == State.READY) }; tasks.remove(t.id) }</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoService$com.kotobalens.data.Exporter.saveFile(this, if (e.isPhoto) "pictures" else "downloads", tmp, e.name, if (e.isPhoto) "image/jpeg" else mime, e.takenAt)</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoService$private</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoService$return</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoService$val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"</ID>
+    <ID>MaxLineLength:VideoJobs.kt$VideoService.Companion$val what = if (live.any { it.state == VideoJobs.State.DOWNLOADING }) "Downloading" else if (live.any { it.state == VideoJobs.State.MAKING }) "Making a video" else "Getting ready"</ID>
+    <ID>MaxLineLength:VideoScreen.kt$"but a VPN on this phone blocks it. Turn the VPN off, or let it allow local network traffic."</ID>
+    <ID>MaxLineLength:VideoScreen.kt$Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) { s.videoSegMin = it.toInt(); service()?.pushClipConfig() }</ID>
+    <ID>MaxLineLength:VideoScreen.kt$Choice("Quality", listOf("16" to "Smaller files", "10" to "Normal", "8" to "Best"), s.videoQuality.toString()) { s.videoQuality = it.toInt(); service()?.pushClipConfig() }</ID>
+    <ID>MaxLineLength:VideoScreen.kt$Group</ID>
+    <ID>MaxLineLength:VideoScreen.kt$Group { ListRow("Files on the clip", sub = "Watch videos and look through the memory card", icon = KIcons.Folder) { com.kotobalens.Nav.clipView.value = "files" } }</ID>
+    <ID>MaxLineLength:VideoScreen.kt$OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (downloaded) "Download again" else "Download") }</ID>
+    <ID>MaxLineLength:VideoScreen.kt$if (recProblem.isNotEmpty()) Text(recProblem, color = K.Amber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s12))</ID>
+    <ID>MaxLineLength:VideoScreen.kt$is java.net.SocketTimeoutException -&gt; "The clip didn't answer in time (it may be busy with a download, or a big card is being checked). Try Refresh in a moment."</ID>
+    <ID>MaxLineLength:VideoScreen.kt$sub = when (s.videoLight) { 1 -&gt; "Brighter and less grainy, about 25 to 30 pictures a second"; 2 -&gt; "Less blur when you move, but darker indoors"; else -&gt; "As many pictures a second as the size allows" }</ID>
+    <ID>MaxLineLength:VoiceCleaner.kt$VoiceCleaner$for (k in 1 until bins - 1) { val g = 0.25f * before[k - 1] + 0.5f * before[k] + 0.25f * before[k + 1]; re[k] *= g; im[k] *= g; re[N - k] = re[k]; im[N - k] = -im[k] }</ID>
+    <ID>MaxLineLength:WifiSettings.kt$for</ID>
+    <ID>MaxLineLength:WifiSettings.kt$if</ID>
+  </CurrentIssues>
+</SmellBaseline>

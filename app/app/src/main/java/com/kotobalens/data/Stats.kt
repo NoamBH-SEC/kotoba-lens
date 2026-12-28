@@ -7,14 +7,29 @@ import java.time.LocalDate
 class Stats(
     val today: Day,
     val week: List<Day>,           // the last 7 days, oldest first
-    val wordsAllTime: Int,         // different words met in the last 90 days
     val streak: Int,               // days in a row the daily goal was met (counting today if met)
     val bestStreak: Int,
 ) {
     class Day(val date: String, val sentences: Int, val newWords: Int, val spoken: Int, val avgScore: Int, val cards: Int)
 
+    /** What one day adds, kept by [Store.facts] until that day's history changes. */
+    class Facts(val sentences: Int, val spoken: Int, val scores: List<Int>, val words: Set<String>)
+
     companion object {
         private val heard = setOf("narrate", "assistant", "sign", "voice", "conversation", "quiz")
+
+        private val SCORE = Regex("score (\\d+)")
+        internal val NOTHING = Facts(0, 0, emptyList(), emptySet())
+
+        internal fun facts(entries: List<Entry>): Facts {
+            val words = LinkedHashSet<String>()
+            for (e in entries) if (e.words.isNotBlank()) runCatching {
+                val a = JSONArray(e.words)
+                for (i in 0 until a.length()) a.getJSONObject(i).let { o -> o.optString("d").ifBlank { o.optString("w") } }.let { if (it.isNotBlank()) words.add(it) }
+            }
+            return Facts(entries.count { it.kind in heard && it.ja.isNotBlank() }, entries.count { it.heard.isNotBlank() },
+                entries.mapNotNull { SCORE.find(it.note)?.groupValues?.get(1)?.toIntOrNull() }, words)
+        }
 
         fun compute(store: Store, dailyGoal: Int): Stats {
             val days = (0 until 90).map { LocalDate.now().minusDays(it.toLong()).toString() }.reversed()
@@ -23,25 +38,9 @@ class Stats(
             }.eachCount()
             val seen = HashSet<String>()
             val all = days.map { d ->
-                val entries = store.entries(d)
-                var newWords = 0
-                for (e in entries) {
-                    if (e.words.isBlank()) continue
-                    runCatching {
-                        val a = JSONArray(e.words)
-                        for (i in 0 until a.length()) {
-                            val o = a.getJSONObject(i)
-                            val w = o.optString("d").ifBlank { o.optString("w") }
-                            if (w.isNotBlank() && seen.add(w)) newWords++
-                        }
-                    }
-                }
-                val scores = entries.mapNotNull { e ->
-                    Regex("score (\\d+)").find(e.note)?.groupValues?.get(1)?.toIntOrNull()
-                }
-                Day(d, entries.count { it.kind in heard && it.ja.isNotBlank() }, newWords,
-                    entries.count { it.heard.isNotBlank() }, if (scores.isEmpty()) -1 else scores.average().toInt(),
-                    cardsByDay[d] ?: 0)
+                val f = store.facts(d)
+                val newWords = f.words.count { seen.add(it) }
+                Day(d, f.sentences, newWords, f.spoken, if (f.scores.isEmpty()) -1 else f.scores.average().toInt(), cardsByDay[d] ?: 0)
             }
             // Streaks: days in a row with at least the goal's number of sentences
             var best = 0
@@ -53,7 +52,7 @@ class Stats(
                 else if (day.date == all.last().date) continue   // today isn't over yet
                 else break
             }
-            return Stats(all.last(), all.takeLast(7), seen.size, streak, best)
+            return Stats(all.last(), all.takeLast(7), streak, best)
         }
     }
 }

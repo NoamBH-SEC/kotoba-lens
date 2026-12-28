@@ -2,9 +2,6 @@ package com.kotobalens
 
 import com.kotobalens.data.Entry
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** What the screens show. The background service fills these in. */
 object AppState {
@@ -49,6 +46,8 @@ object AppState {
     val speechModelBusy = MutableStateFlow(false)
     /** New firmware is being sent to the clip (its Wi-Fi stays off meanwhile). */
     val clipUpdating = MutableStateFlow(false)
+    /** Why the automatic pause in private places doesn't work now, or "". */
+    val privacyProblem = MutableStateFlow("")
     val paused = MutableStateFlow(false)
     /** Making automatic sentences. Off = only connected to the clip (updates, video, settings, presses). */
     val capturing = MutableStateFlow(false)
@@ -106,14 +105,12 @@ object AppState {
     fun trialRuns(version: String) {
         val t = clipTrial.value
         if (t.isEmpty() || version.isEmpty()) return
-        if (version == t) trialSeen = true
+        if (com.kotobalens.ota.Updater.sameBuild(version, t)) trialSeen = true
         else if (trialSeen) { clipTrial.value = ""; clipWentBack.value = true; log("Update: the clip went back to $version; it was switched off before it had kept $t") }
     }
     val running = MutableStateFlow(false)
     val log = MutableStateFlow(listOf<String>())
     val modelUsed = MutableStateFlow("")
-
-    private val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
 
     /** Adds a line to the activity log (Settings → Advanced), which is also kept in a file. */
     fun log(s: String) = AppLog.add(s)

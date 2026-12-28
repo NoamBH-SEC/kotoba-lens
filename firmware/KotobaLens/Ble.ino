@@ -76,10 +76,10 @@ void queueRx(const uint8_t *d, size_t n) {
   if (!secured || n == 0 || n > 520) return;
   RxMsg m;
   m.data = (uint8_t *)malloc(n);
-  if (!m.data) return;
+  if (!m.data) { rxLost++; return; }
   memcpy(m.data, d, n);
   m.len = n;
-  if (xQueueSend(rxQueue, &m, 0) != pdTRUE) free(m.data);
+  if (xQueueSend(rxQueue, &m, 0) != pdTRUE) { free(m.data); rxLost++; }
 }
 
 // Both callback styles are declared so this builds with older and newer NimBLE 2.x.

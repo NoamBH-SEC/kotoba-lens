@@ -6,27 +6,32 @@
 //  Camera, switched off between checks to save power
 // ---------------------------------------------------------------------
 
+// What every camera start has in common: the XIAO ESP32S3 Sense's pins and clock, JPEG pictures, buffers in PSRAM.
+static void cameraPins(camera_config_t &c) {
+  c.ledc_channel = LEDC_CHANNEL_0;
+  c.ledc_timer = LEDC_TIMER_0;
+  c.pin_d0 = 15; c.pin_d1 = 17; c.pin_d2 = 18; c.pin_d3 = 16;
+  c.pin_d4 = 14; c.pin_d5 = 12; c.pin_d6 = 11; c.pin_d7 = 48;
+  c.pin_xclk = 10; c.pin_pclk = 13; c.pin_vsync = 38; c.pin_href = 47;
+  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
+  c.pin_pwdn = -1; c.pin_reset = -1;
+  c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.fb_location = CAMERA_FB_IN_PSRAM;
+}
+
 bool cameraStart() {
   if (vidRun) return false;          // the camera is busy with video
   bool wantHi = wifiPhotos();
   if (camOn && camHi == wantHi) return true;
   if (camOn) { esp_camera_deinit(); camOn = false; }
   camera_config_t c = {};
-  c.ledc_channel = LEDC_CHANNEL_0;
-  c.ledc_timer = LEDC_TIMER_0;
-  c.pin_d0 = 15; c.pin_d1 = 17; c.pin_d2 = 18; c.pin_d3 = 16;   // XIAO ESP32S3 Sense
-  c.pin_d4 = 14; c.pin_d5 = 12; c.pin_d6 = 11; c.pin_d7 = 48;
-  c.pin_xclk = 10; c.pin_pclk = 13; c.pin_vsync = 38; c.pin_href = 47;
-  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
-  c.pin_pwdn = -1; c.pin_reset = -1;
-  c.xclk_freq_hz = 20000000;
-  c.pixel_format = PIXFORMAT_JPEG;
+  cameraPins(c);
   // In Wi-Fi mode the camera starts at up to 2048x1536 (it picks its own largest size if smaller),
   // checks for changes at 640x480 as usual, and switches up only for the photos it sends.
   c.frame_size = wantHi ? FRAMESIZE_QXGA : FRAMESIZE_VGA;
   c.jpeg_quality = wantHi ? 10 : 12;
   c.fb_count = 2;
-  c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
   esp_err_t camErr = esp_camera_init(&c);
   if (camErr != ESP_OK && wantHi) {             // full size didn't fit: try the normal size before giving up

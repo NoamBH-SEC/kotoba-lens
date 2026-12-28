@@ -20,6 +20,8 @@ class WatchLink(private val ctx: Context, private val run: (String) -> Unit) {
     }
 
     companion object {
+        /** Listening to you, thinking about it, or talking. */
+        fun active() = AppState.talking() || AppState.busy.value.startsWith("Speaking")
         const val PATH_STATE = "/kotoba/state"
         const val PATH_DO = "/kotoba/do"
     }
@@ -42,6 +44,7 @@ class WatchLink(private val ctx: Context, private val run: (String) -> Unit) {
                 dataMap.putString("quiz", AppState.quizQuestion.value)
                 dataMap.putBoolean("paused", AppState.paused.value)
                 dataMap.putBoolean("connected", AppState.conn.value == AppState.Conn.READY)
+                dataMap.putBoolean("active", active())
                 dataMap.putInt("battery", AppState.battery.value)
                 dataMap.putBoolean("vibrate", vibrate && settings.watchVibrate)
                 dataMap.putLong("time", System.currentTimeMillis())

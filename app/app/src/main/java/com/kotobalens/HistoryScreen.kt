@@ -1,18 +1,5 @@
 package com.kotobalens
 
-import android.Manifest
-import android.graphics.BitmapFactory
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,22 +7,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,42 +27,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import com.kotobalens.AppState.Conn
 import com.kotobalens.ui.*
 import androidx.compose.material3.Icon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
-import com.kotobalens.anki.AnkiExport
 import com.kotobalens.audio.Say
-import com.kotobalens.data.Card as FlashCard
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
-import com.kotobalens.features.Pipeline
-import com.kotobalens.ota.Updater
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,7 +83,8 @@ fun HistoryScreen() {
     var part by Nav.historyPart
     val last by AppState.last.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(day, last) { summary = withContext(Dispatchers.IO) { store.summary(day) } }
+    val summing = jobState("summary:$day")
+    LaunchedEffect(day, last, summing?.running) { summary = withContext(Dispatchers.IO) { store.summary(day) } }
     // Anything new moves "the last day" forward to now, so it shows up. Read once the range has moved, so the
     // new line is inside it (a read keyed on the old range could miss it).
     LaunchedEffect(saved, last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
@@ -168,13 +128,15 @@ fun HistoryScreen() {
             when (part) {
                 "journal" -> JournalSection(day, store)
                 "summary" -> Panel(Modifier.padding(top = K.s8)) {
-                    if (summary.isNotEmpty() && summary != "Working…") MarkdownText(summary)
-                    else Text(if (summary.isEmpty()) "No summary for this day yet." else "Writing it…", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
+                    if (summary.isNotEmpty()) MarkdownText(summary)
+                    else Text(if (summing?.running == true) "Writing it…" else "No summary for this day yet.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
                     OutlinedButton(onClick = {
                         val svc = service() ?: return@OutlinedButton
-                        summary = "Working…"
-                        scope.launch { summary = svc.pipeline.summarise(day) }
-                    }, loading = summary == "Working…", modifier = Modifier.padding(top = K.s16)) { Text(if (summary.isEmpty() || summary == "Working…") "Write a summary" else "Write it again") }
+                        val d = day
+                        // (what it says is shown from where it was saved; anything else is why there is none)
+                        AiJobs.run(svc.scope, "summary:$d", "Writing it…") { svc.pipeline.day.summarise(d).let { if (it == svc.store.summary(d)) "" else it } }
+                    }, loading = summing?.running == true, modifier = Modifier.padding(top = K.s16)) { Text(if (summary.isEmpty()) "Write a summary" else "Write it again") }
+                    if (summing != null && !summing.running && summing.text.isNotEmpty()) Hint(summing.text, Modifier.padding(top = K.s8))
                 }
                 "saved" -> SavedSection(store)
                 else -> if (entries.isEmpty()) EmptyState("Nothing in ${range.label}", "Choose a longer time above.")
@@ -185,7 +147,7 @@ fun HistoryScreen() {
                 val svc = service() ?: run { asked = "Connect on Home first to ask."; return@TextButton }
                 asked = "…"
                 val q = query
-                svc.scope.launch { val a = runCatching { svc.pipeline.askTyped(q) }.getOrElse { "That didn't work: ${it.message}" }; if (query == q) asked = a }
+                svc.scope.launch { val a = trying { svc.pipeline.askTyped(q) }.getOrElse { "That didn't work: ${it.message}" }; if (query == q) asked = a }
             }, icon = KIcons.Chat, modifier = Modifier.padding(top = K.s4)) { Text("Ask about this") }
             else Panel(Modifier.padding(top = K.s12)) { if (asked == "…") BusyLine("Looking through your history…") else Text(asked, style = MaterialTheme.typography.bodyLarge) }
             found?.let { l -> if (l.isEmpty()) EmptyState("No matches", "Try another word, in English or Japanese.")
@@ -311,23 +273,46 @@ fun HistoryRow(e: Entry, day: Boolean = false) {
     }
 }
 
-/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. */
+/** One at a time and in order, and not stopped by leaving the screen. */
+private val journalSaves = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + AppLog.errors("saving the diary"))
+
+/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. Edits save by themselves. */
 @Composable
 fun JournalSection(day: String, store: Store) {
-    val scope = rememberCoroutineScope()
+    val job = jobState("journal:$day")
+    val busy = job?.running == true
     var entry by remember(day) { mutableStateOf<org.json.JSONObject?>(null) }
     var text by remember(day) { mutableStateOf("") }
-    LaunchedEffect(day) {
-        entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.journal(day) }
-        text = entry?.optString("ja") ?: ""
+    var saved by remember(day) { mutableStateOf("") }         // what is on the phone
+    LaunchedEffect(day, busy) {
+        if (busy && entry != null) return@LaunchedEffect
+        val e = withContext(journalSaves.coroutineContext.minusKey(kotlinx.coroutines.Job)) { store.journal(day) }     // (after any save still waiting)
+        entry = e
+        text = e?.let { it.optString("draft").ifEmpty { it.optString("ja") } } ?: ""
+        saved = text
     }
-    var msg by remember(day) { mutableStateOf("") }
-    Spacer(Modifier.height(K.s8))
+    fun save() {
+        val e = entry ?: return
+        val t = text
+        if (t == saved) return
+        saved = t
+        journalSaves.launch { store.saveJournalDraft(day, t, e.optString("ja")) }
+    }
+    LaunchedEffect(text) { kotlinx.coroutines.delay(800); save() }
+    androidx.compose.runtime.DisposableEffect(day) { onDispose { save() } }
+    var problem by remember(day) { mutableStateOf("") }
+    var replace by remember(day) { mutableStateOf(false) }
     val e = entry
+    fun write() {
+        val svc = service() ?: run { problem = "Start the app on the Home tab first."; return }
+        problem = ""
+        AiJobs.run(svc.scope, "journal:$day", "Writing…") { svc.pipeline.day.writeJournal(day).second }
+    }
+    Spacer(Modifier.height(K.s8))
     if (e == null) Hint("A short diary entry for this day in Japanese, at your level. Rewrite it in your own words and have it checked.",
         Modifier.padding(start = K.s4, bottom = K.s12))
     else {
-        OutlinedTextField(text, { text = it }, label = { Text("Your diary") }, shape = K.control, colors = fieldColors(),
+        OutlinedTextField(text, { text = it }, label = { Text("Your diary") }, shape = K.control, colors = fieldColors(), readOnly = busy,
             modifier = Modifier.fillMaxWidth())
         if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
         if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
@@ -337,29 +322,35 @@ fun JournalSection(day: String, store: Store) {
                 Text(notes.optString(i), style = MaterialTheme.typography.bodySmall)
             }
         }
+        val mine = e.optString("mine")
+        if (mine.isNotBlank() && mine != e.optString("ja")) {
+            Text("What you wrote", style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
+            Text(mine, style = MaterialTheme.typography.bodySmall)
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
-            val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@Button }
-            msg = "Writing…"
-            scope.launch {
-                val (o, err) = svc.pipeline.writeJournal(day)
-                if (o != null) { entry = o; text = o.optString("ja"); msg = "" } else msg = err
-            }
-        }, loading = msg == "Writing…") { Text(if (e == null) "Write the entry" else "Write again") }
+        // (asks first when there is something of yours in it)
+        Button(onClick = { if (e != null && (e.optBoolean("edited") || text != e.optString("ja"))) replace = true else write() },
+            enabled = !busy, loading = job?.text == "Writing…") { Text(if (e == null) "Write the entry" else "Write again") }
         if (e != null) OutlinedButton(onClick = {
-            val svc = service() ?: return@OutlinedButton
-            msg = "Checking…"
-            scope.launch {
-                val (o, err) = svc.pipeline.checkJournal(day, text)
-                if (o != null) { entry = o; text = o.optString("ja"); msg = "Checked: corrections are listed above." } else msg = err
-            }
-        }) { Text("Check my changes") }
+            val svc = service() ?: run { problem = "Start the app on the Home tab first."; return@OutlinedButton }
+            problem = ""
+            save()
+            val t = text
+            AiJobs.run(svc.scope, "journal:$day", "Checking…") {
+                svc.pipeline.day.checkJournal(day, t).let { (o, err) -> if (o != null) "Checked: corrections are listed above." else err } }
+        }, enabled = !busy && text.isNotBlank(), loading = job?.text == "Checking…") { Text("Check my changes") }
         if (e != null) IconAction(KIcons.Play, "Read the diary aloud", {
-            service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
+            service()?.let { svc -> svc.scope.launch { svc.pipeline.day.speakJapanese(text) } }
         })
     }
+    val msg = problem.ifEmpty { job?.takeIf { !it.running }?.text ?: "" }
     if (msg.isNotEmpty()) Hint(msg)
+    if (replace) androidx.compose.material3.AlertDialog(onDismissRequest = { replace = false }, shape = K.floating, containerColor = K.Panel,
+        title = { Text("Replace your diary?", style = MaterialTheme.typography.titleLarge) },
+        text = { Text("What you wrote or had checked for this day is replaced by a new entry. This can't be undone.") },
+        confirmButton = { OutlinedButton(onClick = { replace = false; write() }, danger = true) { Text("Replace") } },
+        dismissButton = { TextButton(onClick = { replace = false }) { Text("Cancel") } })
 }
 
 

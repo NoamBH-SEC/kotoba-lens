@@ -32,7 +32,6 @@ object KIcons {
     val Play = icon("play", "M8 5.5v13l10-6.5z")
     val Pause = icon("pause", "M8.5 5.5v13", "M15.5 5.5v13")
     val Check = icon("check", "M5 12.5l4.5 4.5L19 7.5")
-    val Info = icon("info", CIRCLE, "M12 11v5", "M12 8h.01")
     val Question = icon("question", CIRCLE, "M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.4v.6", "M12 17h.01")
     val Battery = icon("battery", "M3 8.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M21 10.5v3")
     val Repeat = icon("repeat", "M17 3.5l3 3-3 3", "M4 11.5v-1a4 4 0 0 1 4-4h12", "M7 20.5l-3-3 3-3", "M20 12.5v1a4 4 0 0 1-4 4H4")

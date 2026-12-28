@@ -124,7 +124,7 @@ class AviFile private constructor(
  * Writes an AVI like the clip's, from JPEG frames with their times (the live view's "Record on phone").
  * No sound. Long gaps between frames become "repeat" entries so the timing stays right.
  */
-class AviWriter(private val file: File, private val width: Int, private val height: Int) : AutoCloseable {
+class AviWriter(private val file: File, private val width: Int, private val height: Int, private val maxBytes: Long = MAX_BYTES) : AutoCloseable {
     private val raf = RandomAccessFile(file, "rw")
     private val index = java.io.ByteArrayOutputStream()
     private var moviBytes = 0L
@@ -138,16 +138,18 @@ class AviWriter(private val file: File, private val width: Int, private val heig
     private var closed = false
 
     init {
-        raf.setLength(0)
-        raf.write(ByteArray(HDR))
+        try { raf.setLength(0); raf.write(ByteArray(HDR)) } catch (e: Exception) { raf.close(); throw e }
     }
 
     val frames: Int get() = slots
     val bytes: Long get() = HDR + moviBytes
 
-    /** Adds one JPEG taken at tsUs (microseconds, any starting point). */
+    /** The file can't take another frame: its offsets would no longer fit in the 32 bits an AVI has for them. */
+    val full: Boolean @Synchronized get() = bytes + index.size() > maxBytes
+
+    /** Adds one JPEG taken at tsUs (microseconds, any starting point). Fails if it can't be written; what's there stays good. */
     @Synchronized fun addFrame(jpeg: ByteArray, len: Int, tsUs: Long) {
-        if (closed) return
+        if (closed || full) return
         if (t0 < 0) { t0 = tsUs; lastTs = tsUs }
         else {
             val d = tsUs - lastTs
@@ -163,9 +165,14 @@ class AviWriter(private val file: File, private val width: Int, private val heig
         val pad = len and 1
         val h = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         h.put("00dc".toByteArray()); h.putInt(len)
-        raf.write(h.array())
-        if (data != null && len > 0) raf.write(data, 0, len)
-        if (pad == 1) raf.write(0)
+        try {
+            raf.write(h.array())
+            if (data != null && len > 0) raf.write(data, 0, len)
+            if (pad == 1) raf.write(0)
+        } catch (e: java.io.IOException) {               // (the storage is full: take the half frame off again)
+            runCatching { raf.setLength(bytes); raf.seek(bytes) }
+            throw e
+        }
         val e = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
         e.put("00dc".toByteArray()); e.putInt(if (len > 0) 0x10 else 0); e.putInt((4 + moviBytes).toInt()); e.putInt(len)
         index.write(e.array())
@@ -180,13 +187,12 @@ class AviWriter(private val file: File, private val width: Int, private val heig
         val idx = index.toByteArray()
         val tag = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         tag.put("idx1".toByteArray()); tag.putInt(idx.size)
-        raf.write(tag.array()); raf.write(idx)
+        // With no room left for the index the video is still good without it, as long as it gets its header
+        val indexed = try { raf.write(tag.array()); raf.write(idx); true } catch (e: java.io.IOException) { runCatching { raf.setLength(bytes) }; false }
         val durMs = if (slots > 1 && lastTs > t0) ((lastTs - t0 + period) / 1000).toLong().coerceAtLeast(1) else 1L
         val rate = if (slots > 1) slots * 1000L else 30L
         val scale = if (slots > 1) durMs else 1L
-        raf.seek(0)
-        raf.write(header(rate, scale, idx.size / 16))
-        raf.close()
+        raf.use { it.seek(0); it.write(header(rate, scale, if (indexed) idx.size / 16 else 0)) }
     }
 
     /** The same 1024-byte header the clip writes (avi.h), with an empty sound stream. */
@@ -223,5 +229,9 @@ class AviWriter(private val file: File, private val width: Int, private val heig
         return b.array()
     }
 
-    companion object { const val HDR = 1024 }
+    companion object {
+        const val HDR = 1024
+        /** Below the 2 GB some players stop at. */
+        const val MAX_BYTES = 2_000_000_000L
+    }
 }

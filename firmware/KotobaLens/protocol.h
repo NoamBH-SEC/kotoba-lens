@@ -42,6 +42,8 @@
 #define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
 #define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START or VIDEO_NEW_KEY
 
+#define CMD_SPK_STOP     0x24  // stop the speech that is playing or waiting (firmware before 2.0.160 ignores it)
+
 // CMD_RECORD flags
 #define RECORD_UNTIL_QUIET 1   // stop when the person stops speaking (at max ms at the latest)
 

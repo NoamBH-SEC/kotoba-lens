@@ -61,6 +61,7 @@
 #include "config.h"
 #include "protocol.h"
 #include "helpers.h"
+#include "status_json.h"
 #include "avi.h"
 #include "config_parse.h"
 #include "rec_lifecycle.h"
@@ -120,6 +121,7 @@ bool owned = false;               // a phone has paired (kept in settings)
 uint32_t disconnectedAt = 0;
 bool wasSecured = false;
 QueueHandle_t rxQueue;
+std::atomic<uint32_t> rxLost{0};  // messages from the phone thrown away because the queue was full (said in loop())
 
 ClipConfig cfg;
 bool paused = false;
@@ -170,6 +172,15 @@ uint64_t cardFreeBytes() {
   if (!sdMounted) return 0;
   return sdIsMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
 }
+// The web server's requests that have a file or folder of the card open. The card is only let go of when there are
+// none (sdUnmount): closing it under an open file crashes the clip. The fast file server counts its own.
+std::atomic<int> webCardUsers{0};
+std::atomic<bool> cardLetGo{false};
+struct CardUse {
+  bool ok;                         // false: there is no card, or it is about to be let go of
+  CardUse() { webCardUsers++; ok = sdMounted && !cardLetGo; }
+  ~CardUse() { webCardUsers--; }
+};
 uint32_t sdRetryAt = 0;
 volatile bool sdMountRequest = false;   // the web server asks; only the main loop mounts the card
 // The web server found that the card doesn't answer any more: 1 asks the main loop to let go of it, 2 while it does.
@@ -210,7 +221,7 @@ void videoStopAll();
 bool videoLatestPhoto(uint8_t **buf, size_t *len);
 void videoServersStart();
 void videoServersStop();
-void videoStatusJson(char *out, size_t n);
+void videoStatus(StatusInfo &i);
 void videoLoadPrefs();
 void videoApplyConfig(const CfgDoc &doc);
 void videoNewPageKey();
@@ -223,7 +234,7 @@ const char *voiceWordName();
 void voiceLoop();
 void voiceLoadPrefs();
 void voiceApplyConfig(const CfgDoc &doc);
-void voiceStatusJson(char *out, size_t n);
+void voiceStatus(StatusInfo &i);
 void voiceFeed(const int16_t *pcm, size_t samples);
 void voiceStopAll();
 bool voiceWakePending();
@@ -235,6 +246,10 @@ bool talking();
 bool talkFromLoop();
 void talkInit();
 void startRecording(uint16_t maxMs, uint8_t purpose, bool untilQuiet = false);
+
+// Speech on the clip's speaker (Audio.ino)
+void speechStep();
+void speechStop();
 
 // Full speed while video or voice commands run, and the whole time Wi-Fi is on: changing the processor
 // speed while Wi-Fi is connected made the clip drop off Wi-Fi (switching voice commands on did exactly that).
@@ -275,6 +290,8 @@ uint16_t maxPayload() {
 
 
 // Shared with the parts in the other .ino files (they come after this one when the sketch is joined)
+bool recFileBusy();                 // Video.ino
+bool cardCounting();                // Video.ino
 void cardFreeRefresh();             // Video.ino
 void sendLogNow(const char *text);   // Messages.ino (declared by hand: the tools skip functions declared before use)
 int lastBleReason = -1;       // why Bluetooth last dropped (reported when the phone is back)
@@ -422,6 +439,7 @@ void loop() {
   voiceLoop();
   autoCheck();
   sdSendOne();
+  speechStep();
 
   if (millis() - lastBatteryMs > 60000) {
     lastBatteryMs = millis();

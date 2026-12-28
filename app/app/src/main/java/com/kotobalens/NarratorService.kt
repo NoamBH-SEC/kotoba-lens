@@ -28,7 +28,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -45,7 +47,6 @@ class NarratorService : Service(), BleClient.Listener {
         /** Run a named action (extra "what"), from the widget or the watch. */
         const val ACTION_DO = "do"
         const val EXTRA_CAPTURE = "capture"
-        private const val CHANNEL = "narrator"
 
         @Volatile var instance: NarratorService? = null
             private set
@@ -67,10 +68,13 @@ class NarratorService : Service(), BleClient.Listener {
         }
 
         private const val NOTIFICATION_ID = 1
+        private const val PRIVACY_NOTIFICATION_ID = 4101
+        private const val CANNOT_RUN_ID = 4102
+        private val CLIP_ACTIONS = setOf("describe", "talk", "conversation")
         private const val RECONNECT_GRACE_MS = 60_000L
     }
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppLog.errors("the service"))
     lateinit var settings: Settings
     lateinit var store: Store
     lateinit var gemini: Gemini
@@ -91,7 +95,7 @@ class NarratorService : Service(), BleClient.Listener {
     @Volatile private var stopping = false
     private var lastText = ""
     private var lastButtons = ""
-    private val startedAt = System.currentTimeMillis()
+    private val notice = ServiceNotice(this)
     private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -113,8 +117,10 @@ class NarratorService : Service(), BleClient.Listener {
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
-        createChannel()
-        goForeground(notification("Starting…").also { lastText = "Starting…" })
+        notice.createChannel()
+        val shown = goForeground(notification("Starting…").also { lastText = "Starting…" })
+        if (!shown || !bluetoothAllowed()) { cannotRun(shown); return }
+        getSystemService(NotificationManager::class.java).cancel(CANNOT_RUN_ID)
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
@@ -136,6 +142,19 @@ class NarratorService : Service(), BleClient.Listener {
                 if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty()) privacy.start() else privacy.stop()
             }
         }
+        // Said in a notification too: with the phone in your pocket you wouldn't see it on Home
+        scope.launch {
+            AppState.privacyProblem.map { it.isNotEmpty() }.distinctUntilChanged().collect { bad ->
+                val nm = getSystemService(NotificationManager::class.java)
+                if (!bad) { nm.cancel(PRIVACY_NOTIFICATION_ID); return@collect }
+                nm.createNotificationChannel(NotificationChannel("privacy", "Private places", NotificationManager.IMPORTANCE_DEFAULT))
+                val open = PendingIntent.getActivity(this@NarratorService, 0, Intent(this@NarratorService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                val text = AppState.privacyProblem.value
+                nm.notify(PRIVACY_NOTIFICATION_ID, Notification.Builder(this@NarratorService, "privacy").setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("The clip may not pause in private places").setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
+            }
+        }
         buds = com.kotobalens.media.BudsControl(this) { action(it) }
         if (settings.budsControl) buds.start()
         speech.afterSpeaking = { if (settings.budsControl) buds.claim() }
@@ -148,6 +167,8 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService); watch.push(vibrate = it != null) } }
         scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService); watch.push() } }
         scope.launch { AppState.conn.collectLatest { watch.push() } }
+        // (its screen stays on while the clip listens or the app talks)
+        scope.launch { kotlinx.coroutines.flow.combine(AppState.talkStep, AppState.busy) { _, _ -> WatchLink.active() }.distinctUntilChanged().collect { watch.push() } }
         scope.launch { AppState.quizQuestion.collectLatest { watch.push(vibrate = it.isNotEmpty()) } }
         // Once a day: delete what's older than Settings → History keeps, and compress old photos if switched on
         // (History → Photos and storage). The service can run for weeks, so once at the start isn't enough.
@@ -155,7 +176,7 @@ class NarratorService : Service(), BleClient.Listener {
             while (true) {
                 runCatching { store.cleanUp(settings.historyDays) }
                     .onFailure { AppState.log("Couldn't clean up old history: ${it.message}") }
-                if (settings.compressAuto) runCatching { compressNow(store, settings) }
+                if (settings.compressAuto) compressNow(store, settings)
                 delay(24 * 60 * 60_000L)
             }
         }
@@ -196,6 +217,7 @@ class NarratorService : Service(), BleClient.Listener {
     private var lostAt = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (stopping) return START_NOT_STICKY              // (it couldn't start: see cannotRun)
         // Android restarting the service by itself (no intent) carries on as before; anything you start doesn't
         if (!started) {
             started = true
@@ -221,73 +243,54 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.running.value = false
         ble?.stop()
         if (::wifi.isInitialized) wifi.stop()   // unregisters its network callback (it holds this service)
-        buds.stop()
-        watch.stop()
+        if (::buds.isInitialized) buds.stop()
+        if (::watch.isInitialized) watch.stop()
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
-        watch.push()            // the watch would otherwise go on showing "Connected"
+        if (::watch.isInitialized) watch.push()            // the watch would otherwise go on showing "Connected"
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         super.onDestroy()
     }
 
     // ------------------------------------------------------------ helpers
-    private fun createChannel() {
-        val ch = NotificationChannel(CHANNEL, "Kotoba Lens", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "Shows that the narrator is running"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-    }
-
     fun currentNotification(): Notification = notification(lastText.ifEmpty { statusText(AppState.conn.value) })
 
-    private fun notification(text: String): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val pause = PendingIntent.getService(this, 1,
-            Intent(this, NarratorService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 2,
-            Intent(this, NarratorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val capture = PendingIntent.getService(this, 3,
-            Intent(this, NarratorService::class.java).setAction(ACTION_CAPTURE), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Kotoba Lens")
-            .setContentText(text)
-            .setContentIntent(open)
-            .setOngoing(true)
-            // One fixed time and sort key, silent updates: the notification stays put in the shade
-            // instead of jumping around and re-expanding whenever it (or another notification) updates.
-            .setWhen(startedAt)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setSortKey("kotobalens")
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .apply {
-                // The same choices as the Home screen: while capturing, Pause/Resume and Stop capturing;
-                // otherwise Start capturing. Only with the clip connected. Disconnect always.
-                if (AppState.conn.value == Conn.READY) {
-                    val capturing = AppState.capturing.value
-                    if (capturing) addAction(Notification.Action.Builder(null,
-                        if (AppState.paused.value) "Resume" else "Pause", pause).build())
-                    addAction(Notification.Action.Builder(null, if (capturing) "Stop capturing" else "Start capturing", capture).build())
-                }
-                addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
-            }
-            .build()
-    }
+    private fun notification(text: String): Notification = notice.build(text)
 
     /**
      * Runs as a foreground service: "connected device" for the clip, plus "location" when private places are
      * set and location is allowed (so the privacy pause can check where you are with the screen off).
      */
-    fun goForeground(n: Notification) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() &&
-                com.kotobalens.privacy.PrivacyGuard.hasPermission(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            try { startForeground(NOTIFICATION_ID, n, type) }
-            catch (e: Exception) { startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
-        } else startForeground(NOTIFICATION_ID, n)
+    /** False if Android won't let it run (then it says so in the log). */
+    fun goForeground(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTIFICATION_ID, n); return true }
+        val clip = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val location = com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() && com.kotobalens.privacy.PrivacyGuard.hasPermission(this)
+        for (type in if (location) listOf(clip or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, clip) else listOf(clip)) {
+            try { startForeground(NOTIFICATION_ID, n, type); return true }
+            catch (e: Exception) { AppState.log("Android didn't let the service run (${e.javaClass.simpleName})") }
+        }
+        return false
+    }
+
+    private fun bluetoothAllowed() = Build.VERSION.SDK_INT < 31 || listOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN)
+        .all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+
+    /** It can't run, for example because Bluetooth isn't allowed any more: says so and stops, instead of crashing. */
+    private fun cannotRun(shown: Boolean) {
+        stopping = true
+        val text = if (bluetoothAllowed()) "Android didn't let Kotoba Lens run in the background. Open the app and tap Connect."
+            else "Kotoba Lens isn't allowed to use Bluetooth. Open the app and allow Nearby devices."
+        AppState.log(text)
+        // A service that was started has to show itself for a moment before it may stop, or Android closes the app
+        if (!shown && Build.VERSION.SDK_INT >= 34) runCatching { startForeground(NOTIFICATION_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE) }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        getSystemService(NotificationManager::class.java).notify(CANNOT_RUN_ID, Notification.Builder(this, ServiceNotice.CHANNEL).setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Kotoba Lens stopped").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     /** Runs work with the phone kept awake until it finishes. */
@@ -425,7 +428,7 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.talkStepTo(shown)
         work {
             val text = "I didn't get that. Nothing was added. Try again."
-            val heard = runCatching { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            val heard = trying { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
             if (!heard) com.kotobalens.assist.Alerts.confirmation(this, text)
         }
     }
@@ -456,8 +459,18 @@ class NarratorService : Service(), BleClient.Listener {
         ble?.command(Protocol.CMD_STOP_RECORD)
         if (AppState.talkStep.value == "recording") AppState.talkStepTo("understanding")
     }
+    private fun tell(text: String) {
+        AppState.log(text)
+        scope.launch(Dispatchers.Main) { android.widget.Toast.makeText(this@NarratorService, text, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
     /** One named action, from the earbuds, the widget or the watch. */
     fun action(id: String) {
+        // These need the clip. Pressed on the widget or the earbuds, silence would look like a broken button
+        if (id in CLIP_ACTIONS && AppState.conn.value != Conn.READY) {
+            tell(if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached" else "The clip isn't connected yet. Try again in a moment")
+            return
+        }
         when (id) {
             "describe" -> captureNow()
             "repeat" -> repeatLast()
@@ -469,7 +482,7 @@ class NarratorService : Service(), BleClient.Listener {
                 work { speech.speak(listOf(com.kotobalens.audio.Say(
                     if (settings.mode == "assistant") "Assistant mode" else "Japanese mode", true))) }
             }
-            "english", "conversation" -> if (settings.mode == "assistant") AppState.log("That gesture is for Japanese mode") else if (id == "conversation") work { pipeline.startConversation() } else {
+            "english", "conversation" -> if (settings.mode == "assistant") AppState.log("That gesture is for Japanese mode") else if (id == "conversation") work { pipeline.startConversation().let { if (it.isNotEmpty()) tell(it) } } else {
                 settings.englishMode = (settings.englishMode + 1) % 3
                 work { speech.speak(listOf(com.kotobalens.audio.Say(when (settings.englishMode) {
                     1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }, true))) }
@@ -577,8 +590,7 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_CAPTURE -> if (arg == 1) {
                 // "Kotoba start capturing Japanese": the same as Home → Start capturing, in Japanese mode
                 settings.mode = "narrate"
-                if (AppState.paused.value) AppState.paused.value = false
-                setCapturing(true)
+                setCapturing(true)                    // (un-pauses too, as a choice of yours that a private place respects)
                 AppState.log("Voice: start capturing (Japanese)")
             } else {
                 // "Kotoba stop capturing Japanese" (clip firmware 2.0.98): a pause, like Home → Pause.

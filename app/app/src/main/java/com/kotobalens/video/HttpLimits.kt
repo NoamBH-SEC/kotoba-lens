@@ -15,6 +15,8 @@ object HttpLimits {
     const val MAX_LIST = 1L * 1024 * 1024
     /** One live-view frame (the clip's buffer is 420 KB). */
     const val MAX_LIVE_FRAME = 1L * 1024 * 1024
+    /** The answer to a search (Wikimedia, Jisho). */
+    const val MAX_SEARCH_ANSWER = 2L * 1024 * 1024
     /** A picture from the web for a flashcard. */
     const val MAX_WEB_PICTURE = 6L * 1024 * 1024
     /** A video file on the clip (the clip starts a new file before 3.6 GB; FAT32 stops at 4 GB). */

@@ -32,8 +32,7 @@ import com.kotobalens.video.enhance.Wish
  * a phone, the video is made the plain way instead.
  */
 class VideoConverter(private val frameGen: FrameGen?, private val wish: Wish = Wish(0, false, false, false)) {
-    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double, val height: Int,
-                 val improved: Boolean)
+    class Result(val seconds: Double, val framesIn: Int, val framesOut: Int, val madeUp: Int, val outFps: Double, val height: Int)
 
     @Volatile var cancelled = false
 
@@ -209,7 +208,7 @@ class VideoConverter(private val frameGen: FrameGen?, private val wish: Wish = W
             mux.finish()
             mux.stop()
             ok = true
-            return Result(endTime, real.size, framesOut, madeUp, outFps, outH, better != null)
+            return Result(endTime, real.size, framesOut, madeUp, outFps, outH)
         } finally {
             runCatching { better?.release() }
             runCatching { gl?.release() }

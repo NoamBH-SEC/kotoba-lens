@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -87,7 +86,10 @@ fun CardsScreen(onBack: () -> Unit) {
     fun reload() { scope.launch { load() } }
     /** Runs a change to the stored cards in the background, then shows the result. */
     fun change(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() }; load() } }
-    LaunchedEffect(Unit) { load() }
+    // (also when one is added, or marked as sent, while this is open)
+    val saved by Store.changes.collectAsState()
+    LaunchedEffect(saved) { load() }
+    val sending = jobState("anki")
 
     val edit = editing?.let { id -> cards.firstOrNull { it.id == id } }
     if (edit != null) {
@@ -132,9 +134,9 @@ fun CardsScreen(onBack: () -> Unit) {
                     Button(onClick = {
                         val svc = service() ?: run { message = "Connect on Home first."; return@Button }
                         val list = target
-                        message = "Sending to AnkiDroid…"
-                        scope.launch { message = svc.anki.export(list); chosen = emptySet(); load() }
-                    }, enabled = target.isNotEmpty() && busy.isEmpty(), loading = message == "Sending to AnkiDroid…") {
+                        message = ""; chosen = emptySet()
+                        AiJobs.run(svc.scope, "anki", "Sending to AnkiDroid…") { svc.anki.export(list) }
+                    }, enabled = target.isNotEmpty() && busy.isEmpty(), loading = sending?.running == true) {
                         Text("Send $what to Anki")
                     }
                     OutlinedButton(onClick = {
@@ -163,7 +165,8 @@ fun CardsScreen(onBack: () -> Unit) {
                 Text(if (tab == "waiting") "Delete $what" else "Remove $what from this list")
             }
             if (busy.isNotEmpty()) BusyLine(busy)
-            if (message.isNotEmpty() && message != "Sending to AnkiDroid…") Hint(message, Modifier.padding(top = K.s8))
+            val said = message.ifEmpty { sending?.takeIf { !it.running }?.text ?: "" }
+            if (said.isNotEmpty()) Hint(said, Modifier.padding(top = K.s8))
             if (undo.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = K.s4)) {
                 Text("Deleted ${undo.size} card${if (undo.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f))
@@ -389,11 +392,8 @@ private fun UrlThumb(url: String, chosen: Boolean, onClick: () -> Unit) {
     val bmp by produceState<ImageBitmap?>(null, url) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 10_000; readTimeout = 15_000
-                    setRequestProperty("User-Agent", "KotobaLens/2 (personal Japanese study app)")
-                }
-                c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                val b = com.kotobalens.anki.WebPictures.bytes(url)
+                BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
             }.getOrNull()
         }
     }

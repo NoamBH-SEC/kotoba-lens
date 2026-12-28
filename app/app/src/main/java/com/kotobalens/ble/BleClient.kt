@@ -69,10 +69,11 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     // ------------------------------------------------------------ start / stop
     fun start() {
         wanted = true
+        watchRadio(true)
         val adapter = this.adapter
         if (adapter == null || !adapter.isEnabled) {
             AppState.conn.value = Conn.OFF
-            AppState.connDetail.value = "Bluetooth is off"
+            AppState.connDetail.value = BLUETOOTH_OFF
             scheduleReconnect(5000)
             return
         }
@@ -81,9 +82,39 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         if (known != null && known.bondState == BluetoothDevice.BOND_BONDED) connect(known) else scan()
     }
 
+    /** Bluetooth switched off or on while the app runs. */
+    private val radio = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                // Android doesn't always say that the connection ended, or that a scan did: end them here
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> if (wanted && AppState.connDetail.value != BLUETOOTH_OFF) {
+                    AppState.log("Bluetooth was switched off on the phone")
+                    letGo()
+                    AppState.connDetail.value = BLUETOOTH_OFF
+                }
+                BluetoothAdapter.STATE_ON -> if (wanted && gatt == null && !scanning) { reconnectJob?.cancel(); start() }
+            }
+        }
+    }
+    private var watching = false
+    private fun watchRadio(on: Boolean) {
+        if (on == watching) return
+        watching = on
+        if (on) androidx.core.content.ContextCompat.registerReceiver(ctx, radio, android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        else runCatching { ctx.unregisterReceiver(radio) }
+    }
+
     fun stop() {
         wanted = false
+        watchRadio(false)
+        letGo()
+    }
+
+    /** Ends whatever is going on: a planned try, a scan, a connection. */
+    private fun letGo() {
         reconnectJob?.cancel()
+        scanTimeout?.cancel()
         stopScan()
         val g = synchronized(gattLock) { gatt.also { gatt = null } }
         if (g != null) {
@@ -119,7 +150,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (!scanning) return
             stopScan()
-            AppState.log("Found clip ${result.device.address}")
+            AppState.log("Found clip ${com.kotobalens.AppLog.hide(result.device.address)}")
             connect(result.device)
         }
         override fun onScanFailed(errorCode: Int) {
@@ -163,9 +194,18 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
             gatt?.let { old -> ops.failAll(old, GattOps.DISCONNECTED); runCatching { old.close() } }
             mtu = 23                           // a new link starts at the default until it's negotiated again
             rx = null
-            gatt = device.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+            // (null, or an exception, if Bluetooth went off just now or isn't allowed any more: then no callback ever comes)
+            gatt = try { device.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE) } catch (e: RuntimeException) {
+                AppState.log("Bluetooth connection couldn't start (${e.javaClass.simpleName})"); null }
+        }
+        if (gatt == null) {
+            AppState.conn.value = Conn.SCANNING
+            AppState.connDetail.value = "Couldn't connect. Trying again…"
+            scheduleReconnect(5000)
         }
     }
+
+    private companion object { const val BLUETOOTH_OFF = "Bluetooth is off" }
 
     private var failedTries = 0            // connection attempts the clip didn't answer, since the last success
     private var wasReady = false           // the link was up when it dropped (a real disconnect, always logged)
@@ -392,7 +432,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
             Protocol.MSG_EVENT -> if (v.size >= 3) listener.onEvent(v[1].toInt() and 0xFF, v[2].toInt() and 0xFF)
             Protocol.MSG_STATUS -> listener.onStatus(String(v, 1, v.size - 1))
             Protocol.MSG_OTA_ACK -> if (v.size >= 6) listener.onOtaAck(get32(v, 1), v[5].toInt() and 0xFF)
-            Protocol.MSG_LOG -> String(v, 1, v.size - 1).let { AppState.log("Clip: $it"); AppState.trialLog(it) }
+            Protocol.MSG_LOG -> String(v, 1, v.size - 1).let { AppState.log("Clip: " + com.kotobalens.AppLog.fromClip(it)); AppState.trialLog(it) }
         }
     }
 

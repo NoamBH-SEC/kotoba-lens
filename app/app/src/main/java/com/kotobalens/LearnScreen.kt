@@ -1,41 +1,19 @@
 package com.kotobalens
 
-import android.Manifest
-import android.graphics.BitmapFactory
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,43 +25,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.kotobalens.AppState.Conn
 import com.kotobalens.ui.*
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import com.kotobalens.anki.AnkiExport
-import com.kotobalens.audio.Say
-import com.kotobalens.data.Card as FlashCard
-import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
-import com.kotobalens.features.Pipeline
-import com.kotobalens.ota.Updater
 import kotlinx.coroutines.launch
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 // ====================================================================== Learn: recap, flashcards, Anki, quiz
@@ -95,14 +49,17 @@ fun LearnScreen() {
     val ver by s.changes.collectAsState()
     val store = remember { Store(ctx) }
     var cards by remember { mutableStateOf(emptyList<com.kotobalens.data.Card>()) }
-    LaunchedEffect(Unit) { cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() } }
-    var recap by remember { mutableStateOf<Pipeline.Recap?>(null) }
+    val saved by Store.changes.collectAsState()
+    LaunchedEffect(saved) { cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() } }
+    val recap = AiJobs.recap.value
+    val making = jobState("recap")
     var ankiMsg by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var hasAnkiPerm by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, AnkiExport.PERMISSION) == PackageManager.PERMISSION_GRANTED)
     }
     val askAnki = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasAnkiPerm = it }
+    OnResume { hasAnkiPerm = ContextCompat.checkSelfPermission(ctx, AnkiExport.PERMISSION) == PackageManager.PERMISSION_GRANTED }
     val busy by AppState.busy.collectAsState()
     val scope = rememberCoroutineScope()
     ver.hashCode()
@@ -136,22 +93,22 @@ fun LearnScreen() {
                 val r = recap
                 if (r != null && r.ja.isNotEmpty()) {
                     Row { Text(r.ja, fontSize = 18.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f))
-                        IconAction(KIcons.Play, "Listen", { service()?.let { svc -> svc.scope.launch { svc.pipeline.speakRecap(r) } } }) }
+                        IconAction(KIcons.Play, "Listen", { service()?.let { svc -> svc.scope.launch { svc.pipeline.day.speakRecap(r) } } }) }
                     Hint(r.reading, Modifier.padding(top = K.s4))
                     Text(r.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8, bottom = K.s12))
                 } else Text("Your day as a short story in easy Japanese, with its best words as flashcards.", style = MaterialTheme.typography.bodyMedium,
                     color = K.TextMuted, modifier = Modifier.padding(bottom = K.s12))
                 OutlinedButton(onClick = {
                     val svc = service() ?: run { message = "Connect on Home first."; return@OutlinedButton }
-                    message = "Making the recap…"
-                    scope.launch {
-                        val made = svc.pipeline.dailyRecap(store.today())
-                        recap = made
-                        message = if (made.error.isNotEmpty()) made.error else if (made.cards == 1) "1 new flashcard." else "${made.cards} new flashcards."
-                        cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() }
+                    message = ""
+                    AiJobs.run(svc.scope, "recap", "Making the recap…") {
+                        val made = svc.pipeline.day.dailyRecap(store.today())
+                        if (made.error.isEmpty()) AiJobs.recap.value = made
+                        if (made.error.isNotEmpty()) made.error else if (made.cards == 1) "1 new flashcard." else "${made.cards} new flashcards."
                     }
-                }, loading = message == "Making the recap…") { Text(if (recap == null) "Make today's recap" else "Make it again") }
-                if (message.isNotEmpty() && message != "Making the recap…") Hint(message, Modifier.padding(top = K.s8))
+                }, loading = making?.running == true) { Text(if (recap == null) "Make today's recap" else "Make it again") }
+                val said = message.ifEmpty { making?.takeIf { !it.running }?.text ?: "" }
+                if (said.isNotEmpty()) Hint(said, Modifier.padding(top = K.s8))
             }
         }
 
@@ -217,22 +174,6 @@ fun ProgressSection(store: Store, s: Settings) {
         if (t.avgScore >= 0) "pronunciation ${t.avgScore}" else null, if (s.showStreaks) "${st.streak} day streak (best ${st.bestStreak})" else null)
     Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
     } }
-}
-
-@Composable
-fun CardRow(c: FlashCard, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = K.s4), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (c.exported) Icon(KIcons.Check, "Sent to Anki", Modifier.size(16.dp), tint = K.Green)
-                Text(c.word, fontSize = 16.sp)
-                Text(c.wordReading, style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-            }
-            OneLine(c.wordMeaning)
-            if (c.sentence.isNotEmpty()) OneLine(c.sentence + "  " + c.sentenceMeaning, muted = true)
-        }
-        TextButton(onClick = onDelete) { Text("Delete") }
-    }
 }
 
 /**

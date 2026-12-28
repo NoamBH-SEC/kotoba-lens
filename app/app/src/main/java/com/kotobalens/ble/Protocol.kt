@@ -49,6 +49,7 @@ object Protocol {
     const val CMD_WIFI = 0x21          // [on]
     const val CMD_PHOTO_DONE = 0x22    // [id] got the Wi-Fi photo
     const val CMD_VIDEO = 0x23         // [action]: VIDEO_STOP, VIDEO_START, VIDEO_NEW_KEY
+    const val CMD_SPK_STOP = 0x24      // stop the speech on the clip's speaker (older firmware ignores it)
     const val VIDEO_STOP = 0
     const val VIDEO_START = 1
     const val VIDEO_NEW_KEY = 2

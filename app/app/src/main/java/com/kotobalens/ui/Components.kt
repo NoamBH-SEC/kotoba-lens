@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -60,8 +61,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -150,16 +149,10 @@ fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit, enab
 }
 
 // ============================================================================ text
-/** Where each section title sits on the Settings screen, for "Find a setting". */
-val LocalAnchors = staticCompositionLocalOf<MutableMap<String, Int>?> { null }
-
 /** A section title. More space above it than between the rows inside the section. */
 @Composable
 fun Title(text: String) {
-    val anchors = LocalAnchors.current
-    Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted,
-        modifier = Modifier.padding(start = K.s16, top = 24.dp, bottom = K.s8)
-            .then(if (anchors != null) Modifier.onGloballyPositioned { anchors[text] = it.positionInParent().y.toInt() } else Modifier))
+    Text(text, style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(start = K.s16, top = 24.dp, bottom = K.s8))
 }
 
 /** The big title at the top of each tab, with Settings on the right. */
@@ -305,18 +298,18 @@ fun EmptyState(title: String, body: String, action: (@Composable () -> Unit)? = 
 // ============================================================================ inputs
 @Composable
 fun SwitchRow(label: String, hint: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .then(rowPadding(if (hint.isEmpty()) 4.dp else 10.dp)), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = K.s16)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             if (hint.isNotEmpty()) Hint(hint, Modifier.padding(top = 2.dp))
         }
-        KSwitch(checked, onChange, enabled)
+        KSwitch(checked, null, enabled)           // (the whole row is the switch: one thing for TalkBack, not two)
     }
 }
 
 @Composable
-fun KSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) =
+fun KSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = true) =
     Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, colors = SwitchDefaults.colors(
         checkedTrackColor = K.Accent, checkedThumbColor = K.OnAccent, checkedBorderColor = K.Accent,
         uncheckedTrackColor = K.ElementBg, uncheckedThumbColor = K.Solid, uncheckedBorderColor = K.Border))
@@ -426,19 +419,8 @@ fun TextSetting(label: String, value: String, hint: String = "", secret: Boolean
     OutlinedTextField(
         value = text, onValueChange = { text = it; onChange(it) }, label = { Text(label) }, singleLine = true, shape = K.control,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
         colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = K.s4),
-    )
-    if (hint.isNotEmpty()) Hint(hint, Modifier.padding(bottom = K.s4))
-}
-
-@Composable
-fun NumberSetting(label: String, value: Int, hint: String = "", onChange: (Int) -> Unit) {
-    var text by remember { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text, onValueChange = { t -> text = t.filter { it.isDigit() }; text.toIntOrNull()?.let(onChange) },
-        label = { Text(label) }, singleLine = true, shape = K.control, colors = fieldColors(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(vertical = K.s4),
     )
     if (hint.isNotEmpty()) Hint(hint, Modifier.padding(bottom = K.s4))
 }

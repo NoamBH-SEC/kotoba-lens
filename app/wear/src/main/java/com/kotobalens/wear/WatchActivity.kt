@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -68,7 +67,6 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { WatchTheme { Screen(state.value, problem.value) { send(it) } } }
     }
 
@@ -93,6 +91,17 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         }
     }
 
+    private val screen = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The screen stays on only while it listens or talks (and never longer than a minute, if the phone goes quiet). */
+    private fun keepOn(on: Boolean) {
+        screen.removeCallbacksAndMessages(null)
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screen.postDelayed({ keepOn(false) }, 60_000)
+        } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun read(m: com.google.android.gms.wearable.DataMap, buzz: Boolean) {
         val s = WatchState(m.getString("ja", ""), m.getString("reading", ""), m.getString("en", ""),
             m.getString("note", ""), m.getString("quiz", ""), m.getBoolean("paused", false),
@@ -104,12 +113,16 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             }
         }
         lastTime = s.time
+        keepOn(m.getBoolean("active", false))
+        if (s.connected && problem.value == NO_CLIP) problem.value = ""
         state.value = s
     }
 
     /** Sends a button press to the phone app. */
     private fun send(action: String) {
-        problem.value = ""
+        // The phone says when the clip is away: say so here, rather than a button that does nothing
+        problem.value = if (!state.value.connected && action in CLIP_ACTIONS) NO_CLIP else ""
+        if (problem.value.isNotEmpty()) return
         val msg = Wearable.getMessageClient(this)
         Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
             if (nodes.isEmpty()) problem.value = NO_PHONE
@@ -121,6 +134,8 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     companion object {
         const val PATH_STATE = "/kotoba/state"
         const val PATH_DO = "/kotoba/do"
+        private val CLIP_ACTIONS = setOf("describe", "talk", "conversation")
+        private const val NO_CLIP = "The clip isn't connected. Check Kotoba Lens on the phone"
         private const val NO_PHONE = "The phone isn't connected to the watch"
     }
 }

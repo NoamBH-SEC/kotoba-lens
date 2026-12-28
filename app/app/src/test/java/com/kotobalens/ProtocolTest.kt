@@ -12,6 +12,7 @@ import java.io.File
 
 /** The app and the clip must agree on every message number (firmware/KotobaLens/protocol.h). */
 class ProtocolTest {
+    private val numbers = Regex("(MSG|CMD|EV|REASON|CODEC|OTA|VIDEO)_[A-Z0-9_]+")
     private fun firmwareDefines(): Map<String, Int> {
         val f = listOf("../../firmware/KotobaLens/protocol.h", "../firmware/KotobaLens/protocol.h").map(::File).first { it.exists() }
         val re = Regex("""^#define\s+((?:MSG|CMD|EV|REASON|CODEC|OTA|VIDEO)_[A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+|\d+)""")
@@ -28,6 +29,14 @@ class ProtocolTest {
             val field = Protocol::class.java.getDeclaredField(name)
             assertEquals("$name differs between protocol.h and Protocol.kt", value, field.getInt(null))
         }
+    }
+
+    /** And the other way round: the app has no number the clip doesn't know. */
+    @Test fun theAppHasNoNumberTheFirmwareLacks() {
+        val fw = firmwareDefines()
+        val app = Protocol::class.java.declaredFields.map { it.name }.filter { numbers.matches(it) }
+        assertTrue("Protocol.kt wasn't read", app.size > 40)
+        assertEquals("only in Protocol.kt", emptyList<String>(), app.filter { it !in fw })
     }
 
     @Test fun littleEndianRoundTrip() {

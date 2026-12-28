@@ -13,26 +13,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDefaults
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kotobalens.assist.AlertService
 import com.kotobalens.assist.Alerts
@@ -63,18 +50,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 /** Outlives the screen, so a confirmation is still said if you leave right after tapping Set. */
-private val agendaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+private val agendaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppLog.errors("the agenda"))
 
 private fun dayName(d: LocalDate, today: LocalDate = LocalDate.now()): String = when (d) {
     today -> "Today"
@@ -202,7 +186,7 @@ private fun CalendarSection(s: Settings) {
     val said by AppState.last.collectAsState()                  // an event was just added by voice
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); tick++ } }
-    LaunchedEffect(allowed) { while (!allowed) { delay(1000); allowed = CalendarBook.allowed(ctx) } }       // allowed in the phone's settings meanwhile
+    OnResume { allowed = CalendarBook.allowed(ctx); tick++ }       // (allowed in the phone's settings, or the calendar changed, meanwhile)
     if (!allowed) {
         Group("Calendar") { GroupItem {
             Text("See what's next, and add events by voice", style = MaterialTheme.typography.bodyMedium)
@@ -278,23 +262,6 @@ private fun ReminderDialog(old: Reminder?, onClose: () -> Unit, onSet: (TimeWord
             onSet(TimeWords.Request.Reminder(if (future) at else TimeWords.nextAfter(at, repeat, LocalDateTime.now()), text.trim(), repeat))
         }, enabled = text.isNotBlank() && (future || repeat.isNotEmpty())) { Text("Set") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
-    if (pick == "date") {
-        val today = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val st = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today })
-        DatePickerDialog(onDismissRequest = { pick = "" }, colors = DatePickerDefaults.colors(containerColor = K.Panel),
-            confirmButton = { TextButton(onClick = { st.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; pick = "" }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pick = "" }) { Text("Cancel") } }) {
-            DatePicker(st, colors = DatePickerDefaults.colors(containerColor = K.Panel, selectedDayContainerColor = K.Accent, selectedDayContentColor = K.OnAccent,
-                todayDateBorderColor = K.AccentText, todayContentColor = K.AccentText))
-        }
-    }
-    if (pick == "time") {
-        val st = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
-        AlertDialog(onDismissRequest = { pick = "" }, shape = K.floating, containerColor = K.Panel, text = { TimePicker(st, colors = TimePickerDefaults.colors(
-            clockDialColor = K.ElementBg, selectorColor = K.Accent, timeSelectorSelectedContainerColor = K.AccentSubtle, timeSelectorSelectedContentColor = K.AccentText,
-            timeSelectorUnselectedContainerColor = K.ElementBg, containerColor = K.Panel)) },
-            confirmButton = { TextButton(onClick = { time = LocalTime.of(st.hour, st.minute); pick = "" }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pick = "" }) { Text("Cancel") } })
-    }
+    if (pick == "date") DayDialog(date, "OK", { pick = "" }, allowed = { it >= LocalDate.now() }) { date = it }
+    if (pick == "time") TimeDialog(time, "", "OK", { pick = "" }) { time = it }
 }

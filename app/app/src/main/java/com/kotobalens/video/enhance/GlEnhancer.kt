@@ -117,22 +117,8 @@ class GlEnhancer(private val w: Int, private val h: Int, private val denoise: Bo
     }
 
     private inner class Program(fragment: String) {
-        private val id = GLES30.glCreateProgram().also { programs += it }
+        private val id = com.kotobalens.video.linkProgram(Shaders.VERTEX, fragment).also { programs += it }
         private val places = HashMap<String, Int>()
-
-        init {
-            for ((type, text) in listOf(GLES30.GL_VERTEX_SHADER to Shaders.VERTEX, GLES30.GL_FRAGMENT_SHADER to fragment)) {
-                val s = GLES30.glCreateShader(type)
-                GLES30.glShaderSource(s, text); GLES30.glCompileShader(s)
-                val ok = IntArray(1); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-                check(ok[0] != 0) { "Shader: " + GLES30.glGetShaderInfoLog(s) }
-                GLES30.glAttachShader(id, s); GLES30.glDeleteShader(s)
-            }
-            GLES30.glBindAttribLocation(id, 0, "pos")
-            GLES30.glLinkProgram(id)
-            val ok = IntArray(1); GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0)
-            check(ok[0] != 0) { "Shader link: " + GLES30.glGetProgramInfoLog(id) }
-        }
 
         private fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
         fun use() = GLES30.glUseProgram(id)

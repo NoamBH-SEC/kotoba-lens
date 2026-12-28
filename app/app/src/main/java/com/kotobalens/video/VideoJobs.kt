@@ -64,7 +64,9 @@ object VideoJobs {
     enum class State { WAITING, DOWNLOADING, READY, MAKING, FAILED }      // READY: downloaded, waiting for its turn to be made
 
     /** One line of the queue, as the screens show it. [part] is 0 to 1. */
-    data class Row(val id: Int, val job: Job, val state: State = State.WAITING, val text: String = "", val part: Float = 0f)
+    data class Row(val id: Int, val job: Job, val state: State = State.WAITING, val text: String = "", val part: Float = 0f,
+                   /** Failed after the download: while making the video. */
+                   val making: Boolean = false)
 
     internal class Task(val id: Int, val job: Job) {
         @Volatile var cancelled = false
@@ -157,7 +159,7 @@ object VideoJobs {
     internal fun ready(t: Task) { set(t.id) { it.copy(state = State.READY, text = "") }; changed.value++ }
     @Synchronized internal fun done(t: Task, message: String) { finished++; drop(t.id); lastMessage.value = message; changed.value++ }
     @Synchronized internal fun failed(t: Task, why: String) {
-        if (t.cancelled) drop(t.id) else { set(t.id) { it.copy(state = State.FAILED, text = why, part = 0f) }; tasks.remove(t.id) }
+        if (t.cancelled) drop(t.id) else { set(t.id) { it.copy(state = State.FAILED, text = why, part = 0f, making = it.state == State.MAKING || it.state == State.READY) }; tasks.remove(t.id) }
         lastMessage.value = if (t.cancelled) "Stopped: ${t.job.label}" else "${t.job.label}: $why"
         changed.value++
     }
@@ -192,27 +194,25 @@ object VideoJobs {
         }
     }.getOrDefault(emptyList())
 
-    fun forget(ctx: Context, m: Made) {
-        val left = made(ctx).filter { it.uri != m.uri }
-        val a = JSONArray()
-        for (x in left) a.put(JSONObject().put("name", x.name).put("uri", x.uri).put("made", x.made).put("sec", x.seconds)
-            .put("fps", x.fps).put("smooth", x.smoothed))
-        madeFile(ctx).writeText(a.toString())
+    /** Read, changed and written in one go: the queue may be adding one while you remove another. */
+    private fun changeMade(ctx: Context, change: (List<Made>) -> List<Made>) {
+        synchronized(madeLock) {
+            val a = JSONArray()
+            for (x in change(made(ctx)).take(200)) a.put(JSONObject().put("name", x.name).put("uri", x.uri).put("made", x.made).put("sec", x.seconds)
+                .put("fps", x.fps).put("smooth", x.smoothed))
+            com.kotobalens.data.TextFiles.writeAtomically(madeFile(ctx), a.toString())
+        }
         changed.value++
     }
+    private val madeLock = Any()
 
-    internal fun remember(ctx: Context, m: Made) {
-        val a = runCatching { JSONArray(madeFile(ctx).readText()) }.getOrDefault(JSONArray())
-        val list = JSONArray().put(JSONObject().put("name", m.name).put("uri", m.uri).put("made", m.made).put("sec", m.seconds)
-            .put("fps", m.fps).put("smooth", m.smoothed))
-        for (i in 0 until minOf(a.length(), 199)) list.put(a.get(i))
-        madeFile(ctx).writeText(list.toString())
-        changed.value++
-    }
+    fun forget(ctx: Context, m: Made) = changeMade(ctx) { l -> l.filter { it.uri != m.uri } }
+
+    internal fun remember(ctx: Context, m: Made) = changeMade(ctx) { l -> listOf(m) + l }
 }
 
 class VideoService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.kotobalens.AppLog.errors("the video queue"))
     private var running = false                 // guarded by VideoJobs
     private var latest = 0
     private var wake: PowerManager.WakeLock? = null
@@ -388,7 +388,7 @@ class VideoService : Service() {
             "(${"%.1f".format(if (secs > 0) dest.length() / secs / 1_000_000 else 0.0)} MB/s)")
         if (dest.exists() && dest.lastModified() > 0 && item.takenAt > 0) dest.setLastModified(item.takenAt)
         val s = Settings.get(this)
-        s.videoDownloaded = (s.videoDownloaded + item.name).toList().takeLast(500).toSet()
+        s.addVideoDownloaded(item.name)
         VideoJobs.changed.value++                          // (a screen playing it goes over to this copy, and lets go of the clip's)
         if (!watch) t.note = deleteFromClip(ClipFiles.Entry.of(item), dest.length())
         VideoJobs.changed.value++

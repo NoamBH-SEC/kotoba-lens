@@ -90,21 +90,14 @@ void sendLogNow(const char *text) {
 void sendStatus() {
   char js[STATUS_JSON_MAX];
   String ip = wifiReady() ? WiFi.localIP().toString() : String("");
-  snprintf(js, sizeof js,
-           "{\"proto\":%d,\"fw\":\"%s\",\"bat\":%d,\"mv\":%lu,\"paused\":%s,\"speaker\":%s,\"mic\":%s,"
-           "\"divider\":%s,\"ota\":%s,\"auto\":%s,\"sd\":%s,\"queued\":%u,"
-           "\"wifi\":\"%s\",\"ip\":\"%s\",\"tok\":\"%s\",\"rest\":%s}",
-           PROTOCOL_VERSION, FW_VERSION, dividerFitted ? (int)batteryPct : -1, (unsigned long)batteryMv,
-           paused ? "true" : "false", spkOk ? "true" : "false", micOk ? "true" : "false",
-           dividerFitted ? "true" : "false", otaActive ? "true" : "false",
-           cfg.autoMode ? "true" : "false", sdMounted ? "true" : "false", (unsigned)sdQueued,
-           wifiStateText(), ip.c_str(), wifiReady() ? wifiToken : "", resting ? "true" : "false");
-  size_t used = strlen(js) - 1;                // drop the closing brace and add the video fields
-  js[used] = 0;
-  videoStatusJson(js + used, sizeof(js) - used);
-  used = strlen(js) - 1;
-  js[used] = 0;
-  voiceStatusJson(js + used, sizeof(js) - used);
+  StatusInfo i = {};
+  i.proto = PROTOCOL_VERSION; i.fw = FW_VERSION; i.bat = dividerFitted ? (int)batteryPct : -1; i.mv = batteryMv;
+  i.paused = paused; i.speaker = spkOk; i.mic = micOk; i.divider = dividerFitted; i.ota = otaActive; i.autoMode = cfg.autoMode;
+  i.sd = sdMounted; i.queued = sdQueued; i.wifi = wifiStateText(); i.ip = ip.c_str(); i.tok = wifiReady() ? wifiToken : "";
+  i.resting = resting;
+  videoStatus(i);
+  voiceStatus(i);
+  statusJson(js, sizeof js, i);
   uint8_t buf[STATUS_JSON_MAX + 1];
   size_t n = strlen(js);
   static bool toldBig = false;

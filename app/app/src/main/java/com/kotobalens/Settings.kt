@@ -31,21 +31,23 @@ class Settings private constructor(ctx: Context) {
     /** Secrets that couldn't be read or saved securely, by setting name, with a message safe to show. */
     val secretProblems = MutableStateFlow<Map<String, String>>(emptyMap())
     private fun secret(k: String): String = vault.get(k)
-    private fun setSecret(k: String, v: String) {
-        if (vault.set(k, v)) secretProblems.value = secretProblems.value - k
+    private fun setSecret(k: String, v: String): Boolean {
+        val saved = vault.set(k, v)
+        if (saved) secretProblems.value = secretProblems.value - k
         changes.value = changes.value + 1
+        return saved
     }
     private fun i(k: String, d: Int) = p.getInt(k, d)
     private fun f(k: String, d: Float) = p.getFloat(k, d)
     private fun b(k: String, d: Boolean) = p.getBoolean(k, d)
 
     // ---- Gemini ----
-    var apiKey: String get() = secret("apiKey"); set(v) = setSecret("apiKey", v.trim())
+    var apiKey: String get() = secret("apiKey"); set(v) { setSecret("apiKey", v.trim()) }
     var visionModels: String
         get() = s("visionModels", DEFAULT_VISION_MODELS); set(v) = edit { putString("visionModels", v.trim()) }
     var ttsModels: String
         get() = s("ttsModels", DEFAULT_TTS_MODELS); set(v) = edit { putString("ttsModels", v.trim()) }
-    var dailyLimit: Int get() = i("dailyLimit", 3000); set(v) = edit { putInt("dailyLimit", v) }
+    var dailyLimit: Int get() = i("dailyLimit", DEFAULT_DAILY_LIMIT); set(v) = edit { putInt("dailyLimit", v) }
     /** On: when a model's free allowance runs out, use the next one (most free calls). Off: only the first model. */
     var modelSwitching: Boolean get() = b("modelSwitching", true); set(v) = edit { putBoolean("modelSwitching", v) }
     /** Space out automatic sentences so the free calls left last until bedtime. */
@@ -113,14 +115,14 @@ class Settings private constructor(ctx: Context) {
 
     // ---- When the clip looks (sent to the clip) ----
     var autoMode: Boolean get() = b("autoMode", true); set(v) = edit { putBoolean("autoMode", v) }
-    var checkSec: Int get() = i("checkSec", 4); set(v) = edit { putInt("checkSec", v) }
-    var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v) }
-    var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v) }
-    var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v) }
+    var checkSec: Int get() = i("checkSec", 4); set(v) = edit { putInt("checkSec", v.coerceIn(ClipLimits.checkSec)) }
+    var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v.coerceIn(ClipLimits.minGapSec)) }
+    var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v.coerceIn(ClipLimits.maxQuietSec)) }
+    var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v.coerceIn(ClipLimits.threshold)) }
     /** Nothing changed for this many minutes (the clip isn't being worn): rest. 0 = never. */
-    var restMin: Int get() = i("restMin", 5); set(v) = edit { putInt("restMin", v.coerceIn(0, 120)) }
+    var restMin: Int get() = i("restMin", 5); set(v) = edit { putInt("restMin", v.coerceIn(ClipLimits.restMin)) }
     /** While resting, look this often (minutes), and go back to normal on a change. */
-    var restCheckMin: Int get() = i("restCheckMin", 10); set(v) = edit { putInt("restCheckMin", v.coerceIn(1, 120)) }
+    var restCheckMin: Int get() = i("restCheckMin", 10); set(v) = edit { putInt("restCheckMin", v.coerceIn(ClipLimits.restCheckMin)) }
     var camSleep: Boolean get() = b("camSleep", true); set(v) = edit { putBoolean("camSleep", v) }
     /** Take 3 photos each time and send the sharpest (helps while walking; a little more battery). */
     var burstPhotos: Boolean get() = b("burstPhotos", false); set(v) = edit { putBoolean("burstPhotos", v) }
@@ -129,7 +131,7 @@ class Settings private constructor(ctx: Context) {
     /** Keep photos on the clip's microSD card while the phone is away, and send them when it's back. */
     var sdQueue: Boolean get() = b("sdQueue", true); set(v) = edit { putBoolean("sdQueue", v) }
     /** How long the clip keeps taking photos without the phone before it sleeps (only with a card in). */
-    var awayMin: Int get() = i("awayMin", 30); set(v) = edit { putInt("awayMin", v.coerceIn(10, 240)) }
+    var awayMin: Int get() = i("awayMin", 30); set(v) = edit { putInt("awayMin", v.coerceIn(ClipLimits.awayMin)) }
     /** Write sentences (silently) for photos taken while away, so they appear in History and the recap. */
     var describeAway: Boolean get() = b("describeAway", true); set(v) = edit { putBoolean("describeAway", v) }
 
@@ -157,11 +159,14 @@ class Settings private constructor(ctx: Context) {
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { ClipNet(it.getString("s"), it.optString("p"), it.optBoolean("h")) } }
             }.getOrDefault(emptyList())
         }
-        set(v) {
-            val a = org.json.JSONArray()
-            for (n in v.distinctBy { it.ssid }) a.put(org.json.JSONObject().put("s", n.ssid).put("p", n.pass).put("h", n.hotspot))
-            setSecret("clipNetworks", a.toString())
-        }
+        set(v) { saveNetworks(v) }
+
+    /** False if they couldn't be encrypted: then nothing was saved. */
+    private fun saveNetworks(v: List<ClipNet>): Boolean {
+        val a = org.json.JSONArray()
+        for (n in v.distinctBy { it.ssid }) a.put(org.json.JSONObject().put("s", n.ssid).put("p", n.pass).put("h", n.hotspot))
+        return setSecret("clipNetworks", a.toString())
+    }
 
     private fun migrateNetworks(): List<ClipNet> {
         val list = buildList {
@@ -170,8 +175,8 @@ class Settings private constructor(ctx: Context) {
             val hs = s("hotspotSsid", "").trim()
             if (hs.isNotEmpty() && hs != home) add(ClipNet(hs, s("hotspotPass", ""), hotspot = true))
         }
-        clipNetworks = list
-        edit { remove("homeSsid"); remove("homeWifiPass"); remove("hotspotSsid"); remove("hotspotPass"); remove("videoNetwork") }
+        // (the old ones are plain text, but the only copy until the encrypted one is saved)
+        if (saveNetworks(list)) edit { remove("homeSsid"); remove("homeWifiPass"); remove("hotspotSsid"); remove("hotspotPass"); remove("videoNetwork") }
         return list
     }
 
@@ -204,9 +209,15 @@ class Settings private constructor(ctx: Context) {
     var flipHorizontal: Boolean get() = b("flipHorizontal", b("cameraFlip", false)); set(v) = edit { putBoolean("flipHorizontal", v) }
     /** Delete a video from the clip's card once it's safely on the phone. */
     var videoDeleteAfter: Boolean get() = b("videoDeleteAfter", false); set(v) = edit { putBoolean("videoDeleteAfter", v) }
-    /** Names of clip videos already downloaded to the phone. */
-    var videoDownloaded: Set<String> get() = p.getStringSet("videoDownloaded", emptySet()) ?: emptySet()
-        set(v) = edit { putStringSet("videoDownloaded", v.toSet()) }
+    /** Names of clip videos already downloaded to the phone, oldest first. (Before 2.0.160 a set without an order, "videoDownloaded".) */
+    val videoDownloaded: List<String> get() = p.getString("videosDownloaded", null)?.let { t ->
+        runCatching { org.json.JSONArray(t).let { a -> (0 until a.length()).map(a::getString) } }.getOrNull()
+    } ?: p.getStringSet("videoDownloaded", null)?.sorted() ?: emptyList()
+    /** Remembers one more; the oldest are forgotten past 500. */
+    fun addVideoDownloaded(name: String) = synchronized(this) {
+        val all = (videoDownloaded - name + name).takeLast(500)
+        edit { putString("videosDownloaded", org.json.JSONArray(all).toString()).remove("videoDownloaded") }
+    }
     /** Live view: scale the picture up to fill the screen (off: shown at its own size, pixel for pixel). */
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
     /** The clip listens for the "Hi ESP" wake word (recognised on the clip itself). */
@@ -275,7 +286,7 @@ class Settings private constructor(ctx: Context) {
     // ---- Updates ----
     /** Your GitHub repository, like "noam/kotoba-lens". */
     var githubRepo: String get() = s("githubRepo", ""); set(v) = edit { putString("githubRepo", v.trim().removePrefix("https://github.com/").trim('/')) }
-    var githubToken: String get() = secret("githubToken"); set(v) = setSecret("githubToken", v.trim())
+    var githubToken: String get() = secret("githubToken"); set(v) { setSecret("githubToken", v.trim()) }
 
     // ---- The paired clip ----
     var deviceAddress: String get() = s("deviceAddress", ""); set(v) = edit { putString("deviceAddress", v) }
@@ -338,6 +349,7 @@ class Settings private constructor(ctx: Context) {
         const val DEFAULT_VISION_MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it"
         const val DEFAULT_LIMITS = "gemini-3.1-flash-lite=500, gemini-3.5-flash-lite=500, gemma-4-31b-it=1500, gemma-4-26b-a4b-it=1500, " +
             "gemini-3.8-flash-tts=10, gemini-3.8-flash-lite-tts=10, gemini-3.1-flash-tts-preview=10"
+        const val DEFAULT_DAILY_LIMIT = 3000
         const val DEFAULT_TTS_MODELS = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview"
 
         @Volatile private var instance: Settings? = null

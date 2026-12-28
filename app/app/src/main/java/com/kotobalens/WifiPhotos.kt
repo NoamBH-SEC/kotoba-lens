@@ -49,12 +49,11 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
     @Volatile var manualUntil = 0L
         private set
     val manual get() = System.currentTimeMillis() < manualUntil
-    fun connectNow() { manualUntil = System.currentTimeMillis() + VIDEO_HOLD_MS; retryNow() }
     fun disconnectNow() { manualUntil = 0; videoHoldUntil = 0; scope.launch { evaluate() } }
 
     fun hasLocation(): Boolean = androidx.core.content.ContextCompat.checkSelfPermission(ctx,
         android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    private fun locationOn(): Boolean = runCatching {
+    internal fun locationOn(): Boolean = runCatching {
         ctx.getSystemService(android.location.LocationManager::class.java)?.let {
             androidx.core.location.LocationManagerCompat.isLocationEnabled(it) } ?: true
     }.getOrDefault(true)
@@ -197,7 +196,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
             if (AppState.clipWifi.value == "unreachable") AppState.clipWifi.value = "ready"
             AppState.log("Wi-Fi photos on (clip at $ip)")
         } else {
-            AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\"" +
+            AppState.log("The phone can't reach the clip at $ip on \"${AppLog.hide(AppState.clipWifiNetwork.value)}\"" +
                 (if (com.kotobalens.video.ClipHttp.vpnOn(ctx)) ": a VPN is on on this phone and blocks it."
                 else " (some routers keep devices apart, a guest network, or a VPN on the phone).") +
                 " Photos keep going over Bluetooth.")
@@ -247,7 +246,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (b.write(m)) {
             sentCreds = key
             if (!net.hotspot) s.lastClipSsid = name
-            AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
+            AppState.log("Wi-Fi: asked the clip to use \"${AppLog.hide(name)}\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
         }
     }
 

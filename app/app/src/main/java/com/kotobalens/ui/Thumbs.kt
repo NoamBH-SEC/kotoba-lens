@@ -2,7 +2,6 @@ package com.kotobalens.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -48,13 +47,7 @@ object Thumbs {
     }
 
     private fun decode(f: File, maxPx: Int): Bitmap? = runCatching {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, o)
-        if (o.outWidth <= 0) return null
-        val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
-            inSampleSize = Decode.sampleSize(o.outWidth, o.outHeight, maxPx)
-            inPreferredConfig = Bitmap.Config.RGB_565      // half the memory; fine for photos
-        }) ?: return null
+        val b = Decode.file(f, maxPx, Bitmap.Config.RGB_565) ?: return null      // (half the memory; fine for photos)
         val scale = maxPx.toFloat() / maxOf(b.width, b.height)
         if (scale >= 1f) b else Bitmap.createScaledBitmap(b, (b.width * scale).toInt().coerceAtLeast(1),
             (b.height * scale).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() }

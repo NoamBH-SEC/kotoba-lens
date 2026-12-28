@@ -164,19 +164,7 @@ static inline bool pairingAccepts(bool bonded, bool ownersKey, bool pairingIsOpe
 }
 
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
-  uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-  size_t full = len / 64;
-  for (size_t i = 0; i < full; i++) sha256Block(h, data + i * 64);
-  uint8_t tail[128] = {0};
-  size_t rest = len - full * 64;
-  memcpy(tail, data + full * 64, rest);
-  tail[rest] = 0x80;
-  size_t tailLen = (rest < 56) ? 64 : 128;
-  uint64_t bits = (uint64_t)len * 8;
-  for (int i = 0; i < 8; i++) tail[tailLen - 1 - i] = (uint8_t)(bits >> (8 * i));
-  sha256Block(h, tail);
-  if (tailLen == 128) sha256Block(h, tail + 64);
-  for (int i = 0; i < 8; i++) {
-    out[i*4] = h[i] >> 24; out[i*4+1] = h[i] >> 16; out[i*4+2] = h[i] >> 8; out[i*4+3] = h[i];
-  }
+  Sha256Run s;
+  sha256Begin(&s);
+  sha256Part(&s, data, len, true, out);
 }

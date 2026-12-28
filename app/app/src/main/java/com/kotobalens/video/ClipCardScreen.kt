@@ -400,7 +400,6 @@ private fun VideoView(v: ClipVideos.Item) {
     val shown by player.shown.collectAsState()
     val playing by player.playing.collectAsState()
     val pos by player.position.collectAsState()
-    val have by player.loaded.collectAsState()
     val known by player.length.collectAsState()
     val whole by player.complete.collectAsState()
     val note by player.note.collectAsState()

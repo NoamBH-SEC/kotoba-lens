@@ -44,23 +44,28 @@ object TimeLapse {
         val codec = try { MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC) }
         catch (e: Exception) { return "No video encoder on this phone" }
         var muxer: MediaMuxer? = null
+        var muxing = false
+        var good = false
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             var track = -1
-            var muxing = false
             val info = MediaCodec.BufferInfo()
 
+            fun stalled(since: Long) { if (System.nanoTime() - since > STALL_NS) error("the phone's video encoder stopped answering") }
+
             fun drain(end: Boolean) {
+                var since = System.nanoTime()
                 while (true) {
                     val i = codec.dequeueOutputBuffer(info, if (end) 10_000 else 0)
                     when {
-                        i == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
+                        i == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return else stalled(since)
                         i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             track = muxer!!.addTrack(codec.outputFormat); muxer!!.start(); muxing = true
                         }
                         i >= 0 -> {
+                            since = System.nanoTime()
                             val buf = codec.getOutputBuffer(i)
                             if (buf != null && info.size > 0 && muxing &&
                                 info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
@@ -94,7 +99,8 @@ object TimeLapse {
                 frame.getPixels(argb, 0, w, 0, 0, w, h)
 
                 var idx: Int
-                do { idx = codec.dequeueInputBuffer(10_000); if (idx < 0) drain(false) } while (idx < 0)
+                val since = System.nanoTime()
+                do { idx = codec.dequeueInputBuffer(10_000); if (idx < 0) { drain(false); stalled(since) } } while (idx < 0)
                 val image = codec.getInputImage(idx) ?: return "The video encoder refused the frame"
                 fillYuv(image, argb, w, h)
                 codec.queueInputBuffer(idx, 0, w * h * 3 / 2, n * 1_000_000L / fps, 0)
@@ -103,20 +109,30 @@ object TimeLapse {
                 progress(n, photos.size)
             }
             var idx: Int
-            do { idx = codec.dequeueInputBuffer(10_000); if (idx < 0) drain(false) } while (idx < 0)
+            val since = System.nanoTime()
+            do { idx = codec.dequeueInputBuffer(10_000); if (idx < 0) { drain(false); stalled(since) } } while (idx < 0)
             codec.queueInputBuffer(idx, 0, 0, n * 1_000_000L / fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drain(true)
             frame.recycle()
-            return if (n < 2) "Couldn't read the photos" else null
+            if (n < 2) return "Couldn't read the photos"
+            // The video is only complete once this has worked (it writes the list of frames)
+            muxing = false
+            muxer.stop()
+            good = true
+            return null
         } catch (e: Exception) {
             return "Video failed: ${e.message}"
         } finally {
             runCatching { codec.stop() }
             runCatching { codec.release() }
-            runCatching { muxer?.stop() }
+            if (muxing) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
+            if (!good) out.delete()
         }
     }
+
+    /** This long without anything from the encoder: it won't come any more. */
+    private const val STALL_NS = 15_000_000_000L
 
     private fun decode(f: File, targetW: Int): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

@@ -1,11 +1,13 @@
-# Checks a work-in-progress branch without publishing anything: compiles the phone and watch apps, runs the unit
-# tests, and draws every screen with sample data. The pictures are kept with the run (artifact "screens"), and
+# Checks a work-in-progress branch or a pull request without publishing anything: tests and compiles the clip's
+# firmware, compiles the phone and watch apps, runs the unit tests, tries the frame generation, and draws every screen with sample data. The pictures are kept with the run (artifact "screens"), and
 # printed in the log as text so they can be looked at without downloading.
 name: Checks
 
 on:
   push:
     branches: ['claude/**']
+    paths-ignore: ['**.md']
+  pull_request:          # (a pull request from a claude/ branch here has been checked by its push already)
     paths-ignore: ['**.md']
 
 permissions:
@@ -16,7 +18,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  firmware:
+    if: ${{ github.event_name == 'push' || !startsWith(github.head_ref, 'claude/') || github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the firmware's portable code on the computer
+        run: |
+          cmake -S firmware/tests -B build/fwtests
+          cmake --build build/fwtests -j"$(nproc)"
+          ctest --test-dir build/fwtests --output-on-failure
+
+      - name: Install the Arduino tools
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+
+      # The same versions as in build.yml
+      - name: Install the ESP32 board support and NimBLE
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@4.0.0
+          arduino-cli lib install "NimBLE-Arduino@2.6.0"
+
+      - name: Compile the firmware, and check that it fits its slot
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi --export-binaries --warnings default firmware/KotobaLens
+          SLOT=$(($(grep -E '^app0,' firmware/KotobaLens/partitions.csv | cut -d, -f5 | tr -d ' ')))
+          SIZE=$(stat -c%s firmware/KotobaLens/build/esp32.esp32.XIAO_ESP32S3/KotobaLens.ino.bin)
+          echo "Firmware: $SIZE of $SLOT bytes"
+          [ "$SIZE" -le "$SLOT" ]
+
+  frame-generation:
+    if: ${{ github.event_name == 'push' || !startsWith(github.head_ref, 'claude/') || github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: .github/scripts/fetch-frame-gen.sh
+      - run: .github/scripts/test-frame-gen.sh
+
   app:
+    if: ${{ github.event_name == 'push' || !startsWith(github.head_ref, 'claude/') || github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -31,16 +80,24 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
         with:
-          gradle-version: "8.14.3"
           cache-read-only: false
+
+      # The unit tests draw with Android's own code, a big download that Maven refuses now and then when asked too often
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/gradle/libs.versions.toml') }}
+
+      - name: Check the Kotlin code (detekt)
+        run: .github/scripts/detekt.sh
 
       - name: Compile, unit tests and screens
         working-directory: app
-        run: gradle :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug --continue --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug :wear:lintDebug --continue --stacktrace
 
       - name: Print what lint found
         if: always()
-        run: cat app/app/build/reports/lint-results-debug.txt 2>/dev/null | head -150 || true
+        run: cat app/app/build/reports/lint-results-debug.txt app/wear/build/reports/lint-results-debug.txt 2>/dev/null | head -150 || true
 
       - name: Print the screens
         if: always()

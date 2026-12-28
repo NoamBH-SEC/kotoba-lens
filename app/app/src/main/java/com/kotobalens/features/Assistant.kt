@@ -1,8 +1,10 @@
 package com.kotobalens.features
 
 import android.content.Context
+import com.kotobalens.AppLog
 import com.kotobalens.AppState
 import com.kotobalens.Settings
+import com.kotobalens.trying
 import com.kotobalens.ai.Gemini
 import com.kotobalens.ai.Part
 import com.kotobalens.ai.Prompts
@@ -19,7 +21,6 @@ import com.kotobalens.audio.Say
 import com.kotobalens.audio.Speech
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
-import com.kotobalens.data.Thing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -109,14 +110,14 @@ class Assistant(
         val parts = listOfNotNull(audio, photo?.let { Part.Image(it) }, Part.Text(user))
         // A slow answer: said once, so a long silence isn't taken for nothing happening
         val r = kotlinx.coroutines.coroutineScope {
-            val slow = launch { delay(10_000); if (audio != null) runCatching { speech.speak(listOf(Say("Still working on it.", true)), online = false) } }
+            val slow = launch { delay(10_000); if (audio != null) trying { speech.speak(listOf(Say("Still working on it.", true)), online = false) } }
             try { gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.3) } finally { slow.cancel() }
         }
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) return failed(r.noConnection, r.error, typed)
         val intent = o.str("intent")
         val heard = typed ?: o.str("heard").trim()
-        AppState.log("Heard: \"$heard\" → $intent")
+        AppState.log("Heard: \"${AppLog.hide(heard)}\" → $intent")
         return try { act(intent, heard, o, japanese, r.model, now, typed != null) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
@@ -179,13 +180,13 @@ class Assistant(
         val say = o.str("say").trim()
         if (say.isEmpty() && ja.isEmpty()) return confirm(heard, "I don't have an answer for that.", ok = false)
         if (claims(say)) return confirm(heard, "I didn't catch what to do, so nothing was added or changed. Say it another way, like: set a timer for 10 minutes.", ok = false)
-        return tell(heard, say, ja, reading, model, aloud = !typed)
+        return tell(heard, say, ja, reading, model, aloud = !typed, lang = if (japanese) "en" else o.str("lang"))
     }
 
     // ================================================================== saying things
     /** An answer: shown, kept in History, and said (unless you typed). */
     private suspend fun tell(heard: String, say: String, ja: String = "", reading: String = "", model: String = "", aloud: Boolean = true,
-                             photo: String = "", kind: String = "voice"): String {
+                             photo: String = "", kind: String = "voice", lang: String = "en"): String {
         val sub = if (say.isNotEmpty() && ja.isNotEmpty()) ja + (if (reading.isNotEmpty() && reading != ja) "  ($reading)" else "") else ""
         AppState.talkAdd(heard, say.ifEmpty { ja }, sub, photo)
         val e = Entry(System.currentTimeMillis(), kind, ja, reading, say, "", heard, model, photo)
@@ -193,7 +194,7 @@ class Assistant(
         AppState.last.value = e
         if (aloud) {
             AppState.busy.value = "Speaking…"
-            speech.speak(listOfNotNull(Say(say, true).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
+            speech.speak(listOfNotNull(Say.answer(say, lang).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
         }
         return say.ifEmpty { ja }
     }
@@ -203,14 +204,14 @@ class Assistant(
      * can't be heard (a call, the volume at zero), it's shown as a notification that buzzes, and the clip beeps.
      */
     private suspend fun confirm(heard: String, text: String, ok: Boolean = true, photo: String = ""): String {
-        AppState.log((if (ok) "Confirmed: " else "Not done: ") + text)
+        AppState.log((if (ok) "Confirmed: " else "Not done: ") + AppLog.hide(text))
         AppState.talkAdd(heard, text, "", photo)
         val e = Entry(System.currentTimeMillis(), "voice", "", "", text, "", heard, "", photo)
         keep(e)
         AppState.last.value = e
         if (!ok) runCatching { beep(false) }
         AppState.busy.value = "Speaking…"
-        val heardIt = runCatching { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+        val heardIt = trying { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
         if (!heardIt) { Alerts.confirmation(ctx, text); if (ok) beep(true) }
         return text
     }
@@ -279,6 +280,7 @@ class Assistant(
     /** From the buttons in the app: the same saving and the same spoken confirmation. */
     suspend fun addFromScreen(r: TimeWords.Request, replaces: Long? = null): String = try {
         addReminders(listOf(r), "", saved = { replaces?.let { Reminders.remove(ctx, setOf(it)) } }) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { confirm("", "It couldn't be saved: ${e.message}. Nothing was added.", ok = false) }
 
     private suspend fun cancel(heard: String, target: String): String {
@@ -460,7 +462,7 @@ class Assistant(
         keep(Entry(System.currentTimeMillis(), if (p.forAi == p.question) "voice" else Entry.CALENDAR, "", "", p.question, "", heard))
         if (!speakIt) return p.question
         AppState.busy.value = "Speaking…"
-        val heardIt = runCatching { speech.speak(listOf(Say(p.question, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+        val heardIt = trying { speech.speak(listOf(Say(p.question, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
         if (!heardIt) Alerts.confirmation(ctx, p.question)
         else if (AppState.pending.value === p && !listen()) AppState.log("Can't listen on the clip: answer with the buttons in the app")
         return p.question

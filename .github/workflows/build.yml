@@ -84,6 +84,11 @@ jobs:
           B=firmware/KotobaLens/build/esp32.esp32.XIAO_ESP32S3
           ls -la $B
           cp $B/KotobaLens.ino.bin out/firmware-ota.bin            # sent to the clip over Bluetooth
+          # It has to fit the clip's update slot (partitions.csv), or no clip could take this update
+          SLOT=$(($(grep -E '^app0,' firmware/KotobaLens/partitions.csv | cut -d, -f5 | tr -d ' ')))
+          SIZE=$(stat -c%s out/firmware-ota.bin)
+          echo "Firmware: $SIZE of $SLOT bytes"
+          [ "$SIZE" -le "$SLOT" ] || { echo "::error::The firmware ($SIZE bytes) is bigger than its slot ($SLOT)"; exit 1; }
           cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
           cp $B/KotobaLens.ino.elf out/firmware.elf                # symbols, to read crash reports
           (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)
@@ -142,8 +147,6 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-        with:
-          gradle-version: "8.14.3"
 
       - name: Download ncnn and the frame generation model
         run: .github/scripts/fetch-frame-gen.sh
@@ -154,7 +157,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         # No signing secrets here: none of these tasks sign anything
         run: |
-          gradle :app:testDebugUnitTest :app:lintRelease :wear:lintRelease :app:assembleDebug :wear:assembleDebug --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:lintRelease :wear:lintRelease :app:assembleDebug :wear:assembleDebug --stacktrace
 
       - name: Keep the test and lint reports
         if: always()
@@ -183,8 +186,6 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-        with:
-          gradle-version: "8.14.3"
 
       - name: Download ncnn and the frame generation model
         run: .github/scripts/fetch-frame-gen.sh
@@ -216,7 +217,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          gradle :app:assembleRelease :wear:assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease :wear:assembleRelease --stacktrace
           mkdir -p ../out
           cp app/build/outputs/apk/release/app-release.apk ../out/KotobaLens.apk
           cp wear/build/outputs/apk/release/wear-release.apk ../out/KotobaLens-watch.apk

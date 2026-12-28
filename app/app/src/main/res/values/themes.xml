@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Light window behind the app while it starts, so there's no dark flash -->
+    <!-- The window behind the app while it starts: the app's own dark background, whatever the phone's theme -->
     <style name="KotobaLens" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

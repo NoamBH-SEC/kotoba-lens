@@ -14,6 +14,7 @@ import com.kotobalens.AppState
 import com.kotobalens.Settings
 import com.kotobalens.ai.Gemini
 import com.kotobalens.ble.BleClient
+import com.kotobalens.ble.Protocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,8 +27,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 
-/** Something to say out loud. */
-class Say(val text: String, val english: Boolean)
+/** Something to say out loud. [lang]: its language ("es"), if it's neither English nor Japanese; those have [english]. */
+class Say(val text: String, val english: Boolean, val lang: String = "") {
+    companion object {
+        /** An answer in whatever language it was asked in: [code] as the AI gave it, "" or nonsense for English. */
+        fun answer(text: String, code: String): Say {
+            val lang = Locale.forLanguageTag(code.trim().replace('_', '-')).language
+            return Say(text, lang != "ja", if (lang == "en" || lang == "ja") "" else lang)
+        }
+    }
+}
 
 /**
  * Turns text into speech and plays it.
@@ -77,7 +86,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     private suspend fun synthOnce(s: Say, slow: Boolean): Pcm? {
         val t = androidTts() ?: return null
-        t.language = if (s.english) Locale.US else Locale.JAPAN
+        // (a language this phone has no voice for: the English one, as before)
+        if (s.lang.isEmpty() || t.setLanguage(Locale.forLanguageTag(s.lang)) < TextToSpeech.LANG_AVAILABLE)
+            t.language = if (s.english) Locale.US else Locale.JAPAN
         t.setSpeechRate((if (s.english) settings.androidRate else settings.japaneseRate) * (if (slow) 0.75f else 1f))
         t.setPitch(1.0f)
         val file = File(ctx.cacheDir, "tts-${System.identityHashCode(this)}.wav")    // (its own: a reminder may be speaking too)
@@ -223,7 +234,16 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             val pcm16k = Codec.resample(p, 16000)
             val ok = b.sendSpeaker(Codec.encodeMuLaw(pcm16k), 16000)
             if (ok) {
-                delay((pcm16k.seconds * 1000).toLong() + 300)   // wait while it plays, so speech doesn't overlap
+                // Wait while it plays, so speech doesn't overlap. A stop is passed on to the clip (firmware before
+                // 2.0.160 doesn't know it, and plays on to the end)
+                var left = (pcm16k.seconds * 1000).toLong() + 300
+                try {
+                    while (left > 0 && stops.get() == since) { delay(minOf(left, 50)); left -= 50 }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    withContext(kotlinx.coroutines.NonCancellable) { b.command(Protocol.CMD_SPK_STOP) }
+                    throw e
+                }
+                if (left > 0) { b.command(Protocol.CMD_SPK_STOP); return@withLock false }
                 return@withLock true
             }
             AppState.log("Clip speaker didn't answer, playing on the phone instead")
@@ -351,7 +371,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             try {
                 val p = synthAndroid(Say(text, false))
                 preparing.value = false
-                if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"$text\""); return@launch }
+                if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"${com.kotobalens.AppLog.hide(text)}\""); return@launch }
                 play(p, since)
             } finally {
                 if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }
@@ -363,8 +383,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
     fun volumeOff(alert: Boolean = false): Boolean = !useClipSpeaker() &&
         am.getStreamVolume(if (alert && asAlarm()) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC) == 0
 
-    /** Saves speech to a WAV file (for Anki cards). */
-    /** [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
+    /** Saves speech to a WAV file (for Anki cards). [phoneOnly]: the phone's own voice (flashcard audio), so it uses none of the Gemini voice allowance. */
     suspend fun toWavFile(text: String, file: File, phoneOnly: Boolean = false): Boolean {
         val p = (if (phoneOnly) synthAndroid(Say(text, false)) else synth(Say(text, false))) ?: return false
         com.kotobalens.data.TextFiles.writeAtomically(file, Codec.toWav(p))

@@ -12,6 +12,8 @@ import com.kotobalens.Settings
 import com.kotobalens.audio.Speech
 import com.kotobalens.data.Card
 import com.kotobalens.data.Store
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -66,7 +68,9 @@ class AnkiExport(private val ctx: Context, private val store: Store, private val
     }
 
     /** Adds the cards to AnkiDroid. Returns a message for the screen. */
-    suspend fun export(cards: List<Card>): String {
+    suspend fun export(cards: List<Card>): String = withContext(Dispatchers.IO) { exportNow(cards) }   // (files, and AnkiDroid's database)
+
+    private suspend fun exportNow(cards: List<Card>): String {
         if (cards.isEmpty()) return "No cards to export."
         if (!ankiInstalled()) return "AnkiDroid isn't installed. Use \"Save as file\" instead."
         if (!hasPermission()) return "Allow access to AnkiDroid first (Learn tab → Allow access to AnkiDroid)."

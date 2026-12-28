@@ -41,7 +41,6 @@ class AlertsTest {
     private val ctx get() = RuntimeEnvironment.getApplication()
     private val alarms get() = shadowOf(ctx.getSystemService(AlarmManager::class.java))
     private val notes get() = shadowOf(ctx.getSystemService(NotificationManager::class.java))
-    private fun note(id: Int) = notes.getNotification(id)
     private fun texts() = notes.allNotifications.map { it.extras.getCharSequence("android.text")?.toString() ?: "" }
 
     @Before fun start() { org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true); clean() }

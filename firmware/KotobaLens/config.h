@@ -50,7 +50,6 @@
 #define CONFIG_JSON_MAX           640
 // Room for the status text the clip sends. The text itself must fit one Bluetooth packet (MTU 517 - 3 =
 // 514 bytes; it's about 450 today): the clip logs a warning if it doesn't.
-#define STATUS_JSON_MAX           700
 #define LOG_LINE_MAX              290        // one activity log line sent to the phone
 #define LOG_KEEP                  30         // log lines kept while the phone is away
 #define LOG_KEEP_LEN              120        // ...each cut to this length
