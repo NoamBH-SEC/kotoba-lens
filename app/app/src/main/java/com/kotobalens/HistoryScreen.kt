@@ -314,23 +314,46 @@ fun HistoryRow(e: Entry, day: Boolean = false) {
     }
 }
 
-/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. */
+/** One at a time and in order, and not stopped by leaving the screen. */
+private val journalSaves = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + AppLog.errors("saving the diary"))
+
+/** History > Journal: a diary entry for the day, written at your level, that you can edit and have checked. Edits save by themselves. */
 @Composable
 fun JournalSection(day: String, store: Store) {
-    val scope = rememberCoroutineScope()
+    val job = jobState("journal:$day")
+    val busy = job?.running == true
     var entry by remember(day) { mutableStateOf<org.json.JSONObject?>(null) }
     var text by remember(day) { mutableStateOf("") }
-    LaunchedEffect(day) {
-        entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.journal(day) }
-        text = entry?.optString("ja") ?: ""
+    var saved by remember(day) { mutableStateOf("") }         // what is on the phone
+    LaunchedEffect(day, busy) {
+        if (busy && entry != null) return@LaunchedEffect
+        val e = withContext(journalSaves.coroutineContext.minusKey(kotlinx.coroutines.Job)) { store.journal(day) }     // (after any save still waiting)
+        entry = e
+        text = e?.let { it.optString("draft").ifEmpty { it.optString("ja") } } ?: ""
+        saved = text
     }
-    var msg by remember(day) { mutableStateOf("") }
-    Spacer(Modifier.height(K.s8))
+    fun save() {
+        val e = entry ?: return
+        val t = text
+        if (t == saved) return
+        saved = t
+        journalSaves.launch { store.saveJournalDraft(day, t, e.optString("ja")) }
+    }
+    LaunchedEffect(text) { kotlinx.coroutines.delay(800); save() }
+    androidx.compose.runtime.DisposableEffect(day) { onDispose { save() } }
+    var problem by remember(day) { mutableStateOf("") }
+    var replace by remember(day) { mutableStateOf(false) }
     val e = entry
+    fun write() {
+        val svc = service() ?: run { problem = "Start the app on the Home tab first."; return }
+        problem = ""
+        AiJobs.run(svc.scope, "journal:$day", "Writing…") { svc.pipeline.writeJournal(day).second }
+    }
+    Spacer(Modifier.height(K.s8))
     if (e == null) Hint("A short diary entry for this day in Japanese, at your level. Rewrite it in your own words and have it checked.",
         Modifier.padding(start = K.s4, bottom = K.s12))
     else {
-        OutlinedTextField(text, { text = it }, label = { Text("Your diary") }, shape = K.control, colors = fieldColors(),
+        OutlinedTextField(text, { text = it }, label = { Text("Your diary") }, shape = K.control, colors = fieldColors(), readOnly = busy,
             modifier = Modifier.fillMaxWidth())
         if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
         if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
@@ -340,29 +363,35 @@ fun JournalSection(day: String, store: Store) {
                 Text(notes.optString(i), style = MaterialTheme.typography.bodySmall)
             }
         }
+        val mine = e.optString("mine")
+        if (mine.isNotBlank() && mine != e.optString("ja")) {
+            Text("What you wrote", style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
+            Text(mine, style = MaterialTheme.typography.bodySmall)
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
-            val svc = service() ?: run { msg = "Start the app on the Home tab first."; return@Button }
-            msg = "Writing…"
-            scope.launch {
-                val (o, err) = svc.pipeline.writeJournal(day)
-                if (o != null) { entry = o; text = o.optString("ja"); msg = "" } else msg = err
-            }
-        }, loading = msg == "Writing…") { Text(if (e == null) "Write the entry" else "Write again") }
+        // (asks first when there is something of yours in it)
+        Button(onClick = { if (e != null && (e.optBoolean("edited") || text != e.optString("ja"))) replace = true else write() },
+            enabled = !busy, loading = job?.text == "Writing…") { Text(if (e == null) "Write the entry" else "Write again") }
         if (e != null) OutlinedButton(onClick = {
-            val svc = service() ?: return@OutlinedButton
-            msg = "Checking…"
-            scope.launch {
-                val (o, err) = svc.pipeline.checkJournal(day, text)
-                if (o != null) { entry = o; text = o.optString("ja"); msg = "Checked: corrections are listed above." } else msg = err
-            }
-        }) { Text("Check my changes") }
+            val svc = service() ?: run { problem = "Start the app on the Home tab first."; return@OutlinedButton }
+            problem = ""
+            save()
+            val t = text
+            AiJobs.run(svc.scope, "journal:$day", "Checking…") {
+                svc.pipeline.checkJournal(day, t).let { (o, err) -> if (o != null) "Checked: corrections are listed above." else err } }
+        }, enabled = !busy && text.isNotBlank(), loading = job?.text == "Checking…") { Text("Check my changes") }
         if (e != null) IconAction(KIcons.Play, "Read the diary aloud", {
             service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
         })
     }
+    val msg = problem.ifEmpty { job?.takeIf { !it.running }?.text ?: "" }
     if (msg.isNotEmpty()) Hint(msg)
+    if (replace) androidx.compose.material3.AlertDialog(onDismissRequest = { replace = false }, shape = K.floating, containerColor = K.Panel,
+        title = { Text("Replace your diary?", style = MaterialTheme.typography.titleLarge) },
+        text = { Text("What you wrote or had checked for this day is replaced by a new entry. This can't be undone.") },
+        confirmButton = { OutlinedButton(onClick = { replace = false; write() }, danger = true) { Text("Replace") } },
+        dismissButton = { TextButton(onClick = { replace = false }) { Text("Cancel") } })
 }
 
 

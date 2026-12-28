@@ -185,6 +185,17 @@ class Store(ctx: Context) {
     // ---- Journal (one diary entry per day) ----
     private val journalDir = File(root, "journal").apply { mkdirs() }
     fun saveJournal(day: String, o: JSONObject) = synchronized(lock) { TextFiles.writeAtomically(File(journalDir, "$day.json"), o.toString()) }
+    /**
+     * Your changes to a day's entry, saved as you type (the entry itself, and what goes with it, stay until it's checked).
+     * [of]: the entry they were made to; if that has been replaced meanwhile, they're not put over the new one.
+     */
+    fun saveJournalDraft(day: String, text: String, of: String): Boolean = synchronized(lock) {
+        val o = journal(day) ?: return false
+        if (o.optString("ja") != of) return false
+        if (text == of) o.remove("draft") else o.put("draft", text)
+        saveJournal(day, o)
+        true
+    }
     fun journal(day: String): JSONObject? =
         File(journalDir, "$day.json").takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
 
