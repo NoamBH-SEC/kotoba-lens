@@ -2,6 +2,49 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.160
+
+The app, the watch app and the clip all changed: update the app first, then the clip. This is the result of a review of all the code.
+
+**Privacy and security**
+
+- **Private places** say so on Home, and in a notification, when they can't work (Location off or not allowed). Their pause survives a restart, and ends when you remove the last place.
+- **The log you share leaves out** what you said, memories, reminders, places and network names.
+- Text in a photo is never taken as an instruction to the AI. Wi-Fi passwords use the password keyboard. Blur faces says that it doesn't cover videos.
+
+**The clip**
+
+- The card can be pulled out during a recording, a download or a list without hanging the clip.
+- Speech on the clip's speaker can be stopped, and the clip keeps working while it talks.
+- Stopping a recording or the wake word no longer holds up everything else for up to 20 seconds.
+- Photos waiting on the card aren't forgotten when the card can't be read for a moment.
+- A speech model install gives up when the phone is gone, and says if the old model was already erased.
+
+**Updates**
+
+- Every way to update the clip waits for a recording or download to finish, also "Earlier versions". An update stops at once when the clip reports an error.
+- An app update goes straight to storage instead of through memory.
+
+**The app**
+
+- **The diary saves as you type**, "Write again" asks before it replaces what you wrote, and after a check you still see your own version.
+- Summaries, the diary, the recap and sending cards to Anki go on when you leave the screen.
+- The assistant answers in a voice for the language you spoke, if the phone has one.
+- Rest and away times are kept as you type them (they were cut to 120 or 240 minutes without a word).
+- Bluetooth switched off and on again reconnects at once. Without the Bluetooth permission the app says what's missing instead of crashing.
+- The widget, the earbuds and the watch say when the clip isn't connected.
+- Adding a video from the phone never replaces one with the same name. A video that couldn't be made says so.
+- Recording from the live view says when the storage is full, and ends before 2 GB. A stuck time-lapse gives up.
+- "Whole day" includes its last minute. ZIP files and the Gallery keep both of two photos from the same second.
+- Clip Wi-Fi says whether Location isn't allowed, is off, or the clip isn't connected, with a button for each.
+- Gemini's voice keeps to the "most AI calls a day" limit, and "Reset these" asks first.
+- Errors in background jobs are logged instead of closing the app.
+
+**Faster**
+
+- Learn and the search only read the days that changed. Long lists and the log only draw what's in view.
+- The watch's screen stays on only while it listens or talks.
+
 ## 2.0.159
 
 Only the app changed.
