@@ -68,7 +68,6 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { WatchTheme { Screen(state.value, problem.value) { send(it) } } }
     }
 
@@ -93,6 +92,17 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         }
     }
 
+    private val screen = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The screen stays on only while it listens or talks (and never longer than a minute, if the phone goes quiet). */
+    private fun keepOn(on: Boolean) {
+        screen.removeCallbacksAndMessages(null)
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screen.postDelayed({ keepOn(false) }, 60_000)
+        } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun read(m: com.google.android.gms.wearable.DataMap, buzz: Boolean) {
         val s = WatchState(m.getString("ja", ""), m.getString("reading", ""), m.getString("en", ""),
             m.getString("note", ""), m.getString("quiz", ""), m.getBoolean("paused", false),
@@ -104,6 +114,7 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             }
         }
         lastTime = s.time
+        keepOn(m.getBoolean("active", false))
         if (s.connected && problem.value == NO_CLIP) problem.value = ""
         state.value = s
     }

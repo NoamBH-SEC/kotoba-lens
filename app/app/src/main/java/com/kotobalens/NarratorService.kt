@@ -168,6 +168,8 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch { AppState.last.collectLatest { KotobaWidget.update(this@NarratorService); watch.push(vibrate = it != null) } }
         scope.launch { AppState.paused.collectLatest { KotobaWidget.update(this@NarratorService); watch.push() } }
         scope.launch { AppState.conn.collectLatest { watch.push() } }
+        // (its screen stays on while the clip listens or the app talks)
+        scope.launch { kotlinx.coroutines.flow.combine(AppState.talkStep, AppState.busy) { _, _ -> WatchLink.active() }.distinctUntilChanged().collect { watch.push() } }
         scope.launch { AppState.quizQuestion.collectLatest { watch.push(vibrate = it.isNotEmpty()) } }
         // Once a day: delete what's older than Settings → History keeps, and compress old photos if switched on
         // (History → Photos and storage). The service can run for weeks, so once at the start isn't enough.
