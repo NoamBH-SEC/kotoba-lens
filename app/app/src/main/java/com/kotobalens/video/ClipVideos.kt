@@ -128,19 +128,20 @@ object ClipVideos {
  */
 class LiveStream(private val ctx: Context) {
     @Volatile private var response: ClipHttp.Response? = null
-    @Volatile var running = false
-        private set
+    @Volatile private var stopped = false
 
+    /** Reads until [stop] (also one from before this was called) or an error. */
     fun run(onFrame: (ByteArray, Int, Long) -> Unit) {
+        if (stopped) return
         val ip = AppState.clipIp.value
-        running = true
         try {
             val r = ClipHttp.request(ctx, ip, 82, "GET", ClipVideos.streamPath(), readMs = 10_000)
             response = r
+            if (stopped) return
             if (r.code != 200) throw IOException("The clip answered ${r.code}")
             val inp = r.body
             var buf = ByteArray(256 * 1024)
-            while (running) {
+            while (!stopped) {
                 // Part headers, up to the blank line
                 var len = -1
                 var ts = 0L
@@ -165,14 +166,13 @@ class LiveStream(private val ctx: Context) {
                 onFrame(buf, len, if (ts != 0L) ts else System.nanoTime() / 1000)
             }
         } finally {
-            running = false
             response?.close()
             response = null
         }
     }
 
     fun stop() {
-        running = false
+        stopped = true
         response?.close()
     }
 }

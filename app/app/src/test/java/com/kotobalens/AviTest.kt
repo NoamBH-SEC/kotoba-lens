@@ -31,6 +31,22 @@ class AviTest {
         } finally { f.delete() }
     }
 
+    @Test fun aLongRecordingStopsBeforeItsOffsetsOverflow() {
+        val f = File.createTempFile("kotoba", ".avi")
+        try {
+            val jpeg = ByteArray(1000) { 1 }
+            val w = AviWriter(f, 960, 540, maxBytes = 50_000)
+            var n = 0
+            while (!w.full && n < 1000) { w.addFrame(jpeg, jpeg.size, n * 33_333L); n++ }
+            assertTrue("it stopped", n < 60)
+            val had = w.frames
+            w.addFrame(jpeg, jpeg.size, n * 33_333L)
+            assertEquals("nothing is added to a full file", had, w.frames)
+            w.close()
+            assertEquals(had, AviFile.open(f).realFrames)
+        } finally { f.delete() }
+    }
+
     private fun le(vararg parts: Any): ByteArray {
         val bb = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
         for (x in parts) when (x) {

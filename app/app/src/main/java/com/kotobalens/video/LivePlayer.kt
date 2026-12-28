@@ -29,6 +29,8 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     val recording = MutableStateFlow(false)
     val recSeconds = MutableStateFlow(0)
     val saved = MutableStateFlow<File?>(null)
+    /** Why the recording on the phone stopped by itself or couldn't start, or "". */
+    val recProblem = MutableStateFlow("")
     /** Scale the picture up to the screen (sharp GPU upscaling), or show it at its own size. */
     @Volatile var upscale = true
         set(v) { field = v; gl.post { redraw() } }
@@ -39,17 +41,18 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     private var egl: EglCore? = null
     private var up: GlUpscaler? = null
     private var screen: EGLSurface? = null
+    private var surface: Surface? = null
     private var viewW = 0
     private var viewH = 0
 
     private val latest = AtomicReference<Bitmap?>(null)
     private val free = ConcurrentLinkedQueue<Bitmap>()
-    private var stream: LiveStream? = null
+    @Volatile private var stream: LiveStream? = null
     private var streamThread: Thread? = null
     @Volatile private var closed = false
     @Volatile private var writer: AviWriter? = null
-    private var recFile: File? = null
-    private var recStartTs = 0L
+    @Volatile private var recFile: File? = null
+    @Volatile private var recStartTs = 0L
 
     fun start() {
         gl.post {
@@ -65,6 +68,7 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
         while (!closed) {
             val s = LiveStream(ctx)
             stream = s
+            if (closed) break                 // (closed just before this one could be told to stop)
             try {
                 status.value = "Connecting…"
                 s.run { buf, len, ts ->
@@ -74,7 +78,11 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
                     lastTs = ts
                     writer?.let { w ->
                         if (recStartTs == 0L) recStartTs = ts
-                        runCatching { w.addFrame(buf, len, ts) }
+                        try { w.addFrame(buf, len, ts); if (w.full) finish(w, "The recording reached 2 GB, the most a file can hold, and stopped.") }
+                        catch (e: java.io.IOException) {
+                            com.kotobalens.AppState.log("Live recording: ${e.message}")
+                            finish(w, "The recording stopped: it couldn't be saved (${if (roomLeft() < 10_000_000) "the phone's storage is full" else e.message}).")
+                        }
                         recSeconds.value = ((ts - recStartTs) / 1_000_000).toInt()
                     }
                     val reuse = free.poll()
@@ -116,33 +124,62 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     }
 
     // ---- Recording on the phone
+    private fun roomLeft() = VideoJobs.folder(ctx).usableSpace
+
     fun startRecording() {
         if (writer != null) return
-        val name = "Live_" + SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + ".avi"
-        val f = File(VideoJobs.folder(ctx), name)
+        val name = "Live_" + SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+        val f = generateSequence(1) { it + 1 }.map { File(VideoJobs.folder(ctx), if (it == 1) "$name.avi" else "$name-$it.avi") }.first { !it.exists() }
         val dims = size.value.split('×').mapNotNull { it.toIntOrNull() }
         recStartTs = 0
         recSeconds.value = 0
+        recProblem.value = ""
+        val w = try { AviWriter(f, dims.getOrElse(0) { 960 }, dims.getOrElse(1) { 540 }) } catch (e: java.io.IOException) {
+            f.delete()
+            recProblem.value = "The recording couldn't start: ${e.message}"
+            return
+        }
         recFile = f
-        writer = AviWriter(f, dims.getOrElse(0) { 960 }, dims.getOrElse(1) { 540 })
+        writer = w
         recording.value = true
     }
 
-    fun stopRecording() {
-        val w = writer ?: return
-        writer = null
+    fun stopRecording() { writer?.let { finish(it, "") } }
+
+    /** Ends it, from the screen or from the stream. Its index can be long, so it's written on a thread of its own; then the file is there. */
+    private fun finish(w: AviWriter, why: String) {
+        val f: File?
+        synchronized(this) {
+            if (writer !== w) return
+            writer = null
+            f = recFile
+            recFile = null
+        }
         recording.value = false
-        runCatching { w.close() }
-        val f = recFile
-        if (f != null && w.frames > 1) saved.value = f else f?.delete()
+        if (why.isNotEmpty()) recProblem.value = why
+        Thread({
+            val ok = runCatching { w.close() }.onFailure { com.kotobalens.AppState.log("Live recording: couldn't finish the file: ${it.message}") }.isSuccess
+            if (f == null) return@Thread
+            if (ok && w.frames > 1) { saved.value = f; VideoJobs.changed.value++ } else f.delete()
+        }, "live-save").start()
     }
 
     // ---- The screen
+    private fun letGoOfScreen() {
+        screen?.let { egl?.releaseSurface(it) }
+        screen = null
+        surface?.release()
+        surface = null
+    }
+
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
         gl.post {
             val e = egl ?: return@post
             viewW = width; viewH = height
-            screen = e.windowSurface(Surface(st))
+            letGoOfScreen()
+            val s = Surface(st)
+            surface = s
+            screen = e.windowSurface(s)
         }
     }
 
@@ -152,7 +189,7 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
 
     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
         val done = java.util.concurrent.CountDownLatch(1)
-        gl.post { screen?.let { egl?.releaseSurface(it) }; screen = null; done.countDown() }
+        gl.post { letGoOfScreen(); done.countDown() }
         done.await(1, java.util.concurrent.TimeUnit.SECONDS)
         return true
     }
@@ -164,8 +201,7 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
         stopRecording()
         stream?.stop()
         gl.post {
-            screen?.let { egl?.releaseSurface(it) }
-            screen = null
+            letGoOfScreen()
             runCatching { up?.release() }
             runCatching { egl?.release() }
             up = null; egl = null

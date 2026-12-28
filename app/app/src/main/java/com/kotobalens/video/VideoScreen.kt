@@ -342,6 +342,7 @@ private fun LiveScreen(onClose: () -> Unit) {
     val rec by player.recording.collectAsState()
     val recSec by player.recSeconds.collectAsState()
     val saved by player.saved.collectAsState()
+    val recProblem by player.recProblem.collectAsState()
     val s = Settings.get(ctx)
     var upscale by remember { mutableStateOf(s.liveUpscale) }
     s.changes.collectAsState().value
@@ -380,6 +381,7 @@ private fun LiveScreen(onClose: () -> Unit) {
             Text("A phone recording keeps the clip's own picture size whatever the switch says, has no sound (the clip's " +
                 "own recordings do), and may skip frames when Wi-Fi is busy.", color = Color(0xFFB8C2D3),
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = K.s8))
+            if (recProblem.isNotEmpty()) Text(recProblem, color = K.Amber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s12))
             saved?.let { f ->
                 Text("Saved ${f.name}.", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s12))
                 Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
