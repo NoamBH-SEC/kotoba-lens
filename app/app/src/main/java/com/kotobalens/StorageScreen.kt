@@ -275,7 +275,7 @@ fun StorageScreen(onBack: () -> Unit) {
 
     if (confirm.isNotEmpty()) {
         val sel = inRange
-        val onCards = remember(confirm) { store.photosOnWaitingCards() }
+        val onCards by androidx.compose.runtime.produceState(emptySet<String>(), confirm) { value = withContext(Dispatchers.IO) { store.photosOnWaitingCards() } }
         val (title, body) = when (confirm) {
             "photos" -> {
                 val keep = chosenPhotos.count { it.name in onCards }

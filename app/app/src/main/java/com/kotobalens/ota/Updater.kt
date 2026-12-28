@@ -8,9 +8,11 @@ import com.kotobalens.Settings
 import com.kotobalens.ble.BleClient
 import com.kotobalens.ble.Protocol
 import com.kotobalens.ble.put32
+import com.kotobalens.trying
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -114,8 +116,12 @@ class Updater(private val ctx: Context) {
         }
     }
 
-    /** Downloads a release file (works for private repositories too, with a token). */
-    suspend fun download(a: Asset, progress: (String) -> Unit): ByteArray = withContext(Dispatchers.IO) {
+    /** Downloads a release file into memory: the clip's firmware, which is checked and sent from there. */
+    suspend fun download(a: Asset, progress: (String) -> Unit): ByteArray =
+        java.io.ByteArrayOutputStream(a.size.coerceIn(0, 8_000_000).toInt()).also { download(a, it, progress) }.toByteArray()
+
+    /** Downloads a release file into [out] as it arrives (works for private repositories too, with a token). Returns its size. */
+    private suspend fun download(a: Asset, out: java.io.OutputStream, progress: (String) -> Unit): Long = withContext(Dispatchers.IO) {
         var c = open(a.apiUrl, "application/octet-stream")
         c.instanceFollowRedirects = false
         if (c.responseCode in 301..308) {
@@ -127,11 +133,11 @@ class Updater(private val ctx: Context) {
             c.readTimeout = 60000
         }
         if (c.responseCode != 200) error("Download failed (${c.responseCode})")
-        val out = java.io.ByteArrayOutputStream()
+        var total = 0L
         c.inputStream.use { ins ->
-            val buf = ByteArray(16384)
-            var total = 0L
+            val buf = ByteArray(65536)
             while (true) {
+                ensureActive()
                 val n = ins.read(buf)
                 if (n < 0) break
                 out.write(buf, 0, n)
@@ -139,7 +145,7 @@ class Updater(private val ctx: Context) {
                 if (a.size > 0) progress("Downloading ${a.name}: ${total * 100 / a.size}%")
             }
         }
-        out.toByteArray()
+        total
     }
 
     /**
@@ -148,12 +154,12 @@ class Updater(private val ctx: Context) {
      */
     suspend fun downloadChecked(r: Release, name: String, shaAsset: String?, progress: (String) -> Unit): Result<ByteArray> {
         val a = r.asset(name) ?: return Result.failure(IllegalStateException("The release ${r.version} has no $name."))
-        val bin = runCatching { download(a, progress) }.getOrElse { return Result.failure(it) }
+        val bin = trying { download(a, progress) }.getOrElse { return Result.failure(it) }
         if (a.size > 0 && bin.size.toLong() != a.size)
             return Result.failure(IllegalStateException("Download incomplete (${bin.size} of ${a.size} bytes). Try again."))
         if (shaAsset != null) {
             val sa = r.asset(shaAsset) ?: return Result.failure(IllegalStateException("The release has no checksum for $name."))
-            val published = runCatching { String(download(sa) {}).trim().take(64).lowercase() }.getOrNull()
+            val published = trying { String(download(sa) {}).trim().take(64).lowercase() }.getOrNull()
                 ?: return Result.failure(IllegalStateException("Couldn't download the checksum. Try again."))
             if (published.length != 64 || published != hex(sha256(bin)))
                 return Result.failure(IllegalStateException("The download was damaged (fingerprint didn't match). Try again."))
@@ -161,14 +167,25 @@ class Updater(private val ctx: Context) {
         return Result.success(bin)
     }
 
+    /** Straight onto the storage (the app is tens of MB), and under its real name only once it's all there. */
+    private suspend fun downloadFile(a: Asset, dir: File, progress: (String) -> Unit): File {
+        val part = File(dir, a.name + ".part")
+        try {
+            val got = part.outputStream().use { download(a, it, progress) }
+            if (a.size > 0 && got != a.size) error("Download incomplete ($got of ${a.size} bytes). Try again.")
+            val f = File(dir, a.name)
+            if (!part.renameTo(f)) error("Couldn't save the download")
+            return f
+        } finally { part.delete() }
+    }
+
     // ------------------------------------------------------------ the app itself
     /** Downloads the new app and opens Android's installer (you tap Update). */
     suspend fun updateApp(r: Release, progress: (String) -> Unit): String {
         // (Android itself checks the APK's signature; the size check catches a cut-off download early)
-        val bytes = downloadChecked(r, APK_ASSET, null, progress).getOrElse { return it.message ?: "Download failed" }
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val f = File(dir, APK_ASSET)
-        f.writeBytes(bytes)
+        val a = r.asset(APK_ASSET) ?: return "The release ${r.version} has no $APK_ASSET."
+        val f = trying { withContext(Dispatchers.IO) { downloadFile(a, File(ctx.cacheDir, "updates").apply { mkdirs() }, progress) } }
+            .getOrElse { return it.message ?: "Download failed" }
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
         val i = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")

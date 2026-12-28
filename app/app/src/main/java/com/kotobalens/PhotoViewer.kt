@@ -93,15 +93,17 @@ import java.util.Locale
 @Composable
 fun PhotoViewer(file: File, onClose: () -> Unit) {
     // Big enough for the screen, without loading a full 3 MP photo at full size
-    val photo = remember(file.path) {
-        runCatching {
+    // Read in the background: null while loading, then the photo, or a failure if it's gone
+    val loaded by androidx.compose.runtime.produceState<Result<androidx.compose.ui.graphics.ImageBitmap>?>(null, file.path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, o)
             var sample = 1
             while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1800) sample *= 2
-            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-        }.getOrNull()
+            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })!!.asImageBitmap()
+        } }
     }
+    val photo = loaded?.getOrNull()
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         val noRipple = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -133,7 +135,7 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
                             })
                         })
             }
-            else Text("This photo isn't on the phone any more.", color = androidx.compose.ui.graphics.Color.White)
+            else if (loaded != null) Text("This photo isn't on the phone any more.", color = androidx.compose.ui.graphics.Color.White)
         }
     }
 }

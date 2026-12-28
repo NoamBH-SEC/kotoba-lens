@@ -233,9 +233,10 @@ fun VideoScreen(onBack: () -> Unit) {
         if (local.isEmpty()) Panel { Hint("The clip's own files that you downloaded, and live recordings, appear here.") }
         else Hint("Only this app can show these. Make 720p puts one in your Gallery.", Modifier.padding(start = K.s16, bottom = K.s4))
         for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
-            val info = remember(f.path, f.length()) { runCatching { AviFile.open(f) }.getOrNull() }
+            val info by androidx.compose.runtime.produceState<AviFile?>(null, f.path, f.length()) {
+                value = withContext(Dispatchers.IO) { runCatching { AviFile.open(f) }.getOrNull() } }
             Text(f.name, style = MaterialTheme.typography.titleSmall)
-            Text((info?.let { "${clock(it.seconds.toInt())} · ${"%.0f".format(it.fps)} fps · ${it.width}×${it.height} · " } ?: "") + mb(f.length()),
+            Text((info?.let { i -> "${clock(i.seconds.toInt())} · ${"%.0f".format(i.fps)} fps · ${i.width}×${i.height} · " } ?: "") + mb(f.length()),
                 style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
                 Button(onClick = { making = { fps -> VideoJobs.add(ctx, VideoJobs.Job.Convert(f, fps, f.lastModified())) } },
