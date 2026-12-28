@@ -1,4 +1,4 @@
-<p align="center"><img src="design/logo/kotoba-logo-1024.png" width="200" alt="Kotoba Lens"></p>
+<p align="center"><img src="design/logo/kotoba-icon-1024.png" width="200" alt="Kotoba Lens"></p>
 
 # Kotoba Lens
 

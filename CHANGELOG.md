@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.159
+
+Only the app changed.
+
+- **New app icon**, on the phone and the watch: a camera lens drawn from sound bars, on black. The themed (one-colour) icon matches it.
+- **New notification icon.** The small icon in the status bar is a simpler version of the same drawing, so it stays clear at that size.
+
 ## 2.0.158
 
 Only the app changed.
