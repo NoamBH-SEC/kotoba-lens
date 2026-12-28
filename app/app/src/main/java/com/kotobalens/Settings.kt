@@ -209,6 +209,8 @@ class Settings private constructor(ctx: Context) {
     var flipHorizontal: Boolean get() = b("flipHorizontal", b("cameraFlip", false)); set(v) = edit { putBoolean("flipHorizontal", v) }
     /** Delete a video from the clip's card once it's safely on the phone. */
     var videoDeleteAfter: Boolean get() = b("videoDeleteAfter", false); set(v) = edit { putBoolean("videoDeleteAfter", v) }
+    /** For a big download the clip restarts with only Wi-Fi on (WifiOnly): faster, but it does nothing else meanwhile. */
+    var videoWifiOnly: Boolean get() = b("videoWifiOnly", true); set(v) = edit { putBoolean("videoWifiOnly", v) }
     /** Names of clip videos already downloaded to the phone, oldest first. (Before 2.0.160 a set without an order, "videoDownloaded".) */
     val videoDownloaded: List<String> get() = p.getString("videosDownloaded", null)?.let { t ->
         runCatching { org.json.JSONArray(t).let { a -> (0 until a.length()).map(a::getString) } }.getOrNull()

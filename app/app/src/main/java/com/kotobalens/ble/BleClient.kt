@@ -70,6 +70,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     fun start() {
         wanted = true
         watchRadio(true)
+        if (com.kotobalens.video.WifiOnly.on.value) { AppState.conn.value = Conn.SCANNING; return }   // (resume() starts it again)
         val adapter = this.adapter
         if (adapter == null || !adapter.isEnabled) {
             AppState.conn.value = Conn.OFF
@@ -110,6 +111,18 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         watchRadio(false)
         letGo()
     }
+
+    /** The clip is sending files with its Bluetooth off (WifiOnly): don't look for it, which would only disturb the Wi-Fi. */
+    fun hold() {
+        if (!wanted) return
+        letGo()
+        wasReady = false
+        AppState.conn.value = Conn.SCANNING
+        AppState.connDetail.value = "Sending a video"
+    }
+
+    /** It's on its way back: look for it again. */
+    fun resume() { if (wanted && gatt == null && !scanning) { reconnectJob?.cancel(); start() } }
 
     /** Ends whatever is going on: a planned try, a scan, a connection. */
     private fun letGo() {

@@ -16,7 +16,9 @@ static bool keyOk(httpd_req_t *r) {
   char q[96], k[24];
   if (httpd_req_get_url_query_str(r, q, sizeof q) != ESP_OK) return false;
   if (httpd_query_key_value(q, "k", k, sizeof k) != ESP_OK) return false;
-  return pageKey[0] && strcmp(k, pageKey) == 0;
+  if (!pageKey[0] || strcmp(k, pageKey)) return false;
+  webAskedAt = millis() | 1;
+  return true;
 }
 
 static esp_err_t deny(httpd_req_t *r) {
@@ -358,6 +360,19 @@ static esp_err_t hModel(httpd_req_t *r) {
   return ESP_OK;
 }
 
+// Which way the clip is running: the phone waits for "wifi" before it starts a big download.
+static esp_err_t hMode(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  return httpd_resp_sendstr(r, wifiOnly ? "wifi" : "normal");
+}
+// The phone has everything: back to normal.
+static esp_err_t hDone(httpd_req_t *r) {
+  if (!keyOk(r)) return deny(r);
+  httpd_resp_sendstr(r, "ok");
+  if (wifiOnly) wifiOnlyDone = true;
+  return ESP_OK;
+}
+
 // Live video: one JPEG after another (MJPEG), each with the time it was taken (X-Timestamp, µs).
 static esp_err_t hStream(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
@@ -416,19 +431,22 @@ void videoServersStart() {
     c.max_open_sockets = 4;
     c.lru_purge_enable = true;
     c.uri_match_fn = httpd_uri_match_wildcard;
+    c.max_uri_handlers = 10;
     c.send_wait_timeout = 15;
     if (httpd_start(&httpFiles, &c) == ESP_OK) {
       httpd_uri_t u[] = {
         {"/api/list", HTTP_GET, hList, nullptr},
         {"/v/*", HTTP_GET, hDownload, nullptr}, {"/del", HTTP_POST, hDelete, nullptr},
-        {"/model", HTTP_POST, hModel, nullptr},
+        {"/api/mode", HTTP_GET, hMode, nullptr}, {"/api/done", HTTP_POST, hDone, nullptr},
         {"/api/dir", HTTP_GET, hDir, nullptr}, {"/api/file", HTTP_GET, hFile, nullptr},
         {"/api/remove", HTTP_POST, hFileDelete, nullptr},
       };
       for (auto &x : u) httpd_register_uri_handler(httpFiles, &x);
+      httpd_uri_t model = {"/model", HTTP_POST, hModel, nullptr};
+      if (!wifiOnly) httpd_register_uri_handler(httpFiles, &model);
     } else httpFiles = nullptr;
   }
-  if (!httpLive) {
+  if (!httpLive && !wifiOnly) {                  // (no camera then)
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.server_port = 82;
     c.ctrl_port = 32782;

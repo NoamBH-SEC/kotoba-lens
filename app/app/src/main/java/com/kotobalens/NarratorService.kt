@@ -358,7 +358,8 @@ class NarratorService : Service(), BleClient.Listener {
             (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
         Conn.PAIRING -> "Pairing…"
         Conn.CONNECTING -> "Connecting to the clip…"
-        Conn.SCANNING -> "Looking for the clip…" + (if (AppState.paused.value) " (paused)" else "")
+        Conn.SCANNING -> (if (com.kotobalens.video.WifiOnly.on.value) "The clip is sending a video" else "Looking for the clip…") +
+            (if (AppState.paused.value) " (paused)" else "")
         Conn.OFF -> "Bluetooth is off"
     }
 
@@ -468,7 +469,9 @@ class NarratorService : Service(), BleClient.Listener {
     fun action(id: String) {
         // These need the clip. Pressed on the widget or the earbuds, silence would look like a broken button
         if (id in CLIP_ACTIONS && AppState.conn.value != Conn.READY) {
-            tell(if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached" else "The clip isn't connected yet. Try again in a moment")
+            tell(if (com.kotobalens.video.WifiOnly.on.value) "The clip is sending a video. It's back when that's done"
+                else if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached"
+                else "The clip isn't connected yet. Try again in a moment")
             return
         }
         when (id) {
@@ -492,13 +495,14 @@ class NarratorService : Service(), BleClient.Listener {
     }
 
     fun forgetClip() { ble?.forget(); ble?.start() }
-    fun reconnect() { ble?.stop(); ble?.start() }
+    fun reconnect() { if (!com.kotobalens.video.WifiOnly.on.value) { ble?.stop(); ble?.start() } }
 
     // ------------------------------------------------------------ from the clip
     override fun onReady() {
         lastConfig = null
         // A short Bluetooth drop carries on; after the clip was off or away, you choose when to start again
-        if (lostAt > 0 && android.os.SystemClock.elapsedRealtime() - lostAt > RECONNECT_GRACE_MS && AppState.capturing.value) {
+        if (lostAt > 0 && android.os.SystemClock.elapsedRealtime() - lostAt > RECONNECT_GRACE_MS && AppState.capturing.value &&
+            !com.kotobalens.video.WifiOnly.justEnded()) {
             setCapturing(false)
             AppState.keepCardPhotos = true      // photos the clip saved while away were taken while capturing
             AppState.log("Clip back after a while: not capturing until you start it")
@@ -598,6 +602,7 @@ class NarratorService : Service(), BleClient.Listener {
                 if (AppState.capturing.value && !AppState.paused.value) setPaused(true)
                 AppState.log("Voice: pause capturing")
             }
+            Protocol.EV_WIFI_ONLY -> com.kotobalens.video.WifiOnly.answered(arg)
             Protocol.EV_PAIRING -> AppState.log("Clip is in pairing mode")
             Protocol.EV_SLEEPING -> AppState.log("Clip is going to sleep (press its button to wake it)")
             Protocol.EV_VIDEO -> {

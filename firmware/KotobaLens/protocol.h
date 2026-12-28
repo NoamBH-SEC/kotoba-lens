@@ -40,7 +40,7 @@
 #define CMD_WIFI_SET     0x20  // [ssid length u8][ssid][password length u8][password]
 #define CMD_WIFI         0x21  // [on u8] use Wi-Fi for photos (only while the phone is connected)
 #define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
-#define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START or VIDEO_NEW_KEY
+#define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START, VIDEO_NEW_KEY or VIDEO_WIFI_ONLY
 
 #define CMD_SPK_STOP     0x24  // stop the speech that is playing or waiting (firmware before 2.0.160 ignores it)
 
@@ -51,6 +51,7 @@
 #define VIDEO_STOP       0
 #define VIDEO_START      1     // record to the microSD card
 #define VIDEO_NEW_KEY    2     // new password for the clip's video page (old links stop working)
+#define VIDEO_WIFI_ONLY  3     // restart with only Wi-Fi on, to send files fast; answered with EV_WIFI_ONLY
 
 // Events (MSG_EVENT)
 #define EV_PRESS_1       1   // one press
@@ -63,6 +64,7 @@
 #define EV_VIDEO         8   // arg: 1 recording started, 0 stopped, 2 stopped because the card is full,
                              //      3 couldn't start (no card / camera), 4 card error while recording
 #define EV_CAPTURE       9   // voice command: arg 1 = start or resume capturing in Japanese mode (0 from 2.0.98 only: pause)
+#define EV_WIFI_ONLY     10  // arg: 1 restarting now with only Wi-Fi on, 0 not now (the log says why)
 
 // Photo reasons
 #define REASON_AUTO      0

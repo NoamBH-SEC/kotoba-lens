@@ -122,8 +122,10 @@ private fun ClipLine(conn: Conn, running: Boolean) {
     val capturing by AppState.capturing.collectAsState()
     val resting by AppState.clipResting.collectAsState()
     val busy by AppState.busy.collectAsState()
+    val sending by com.kotobalens.video.WifiOnly.on.collectAsState()
     val (color, text) = when {
         !running -> K.Solid to "Not connected"
+        sending -> K.Amber to "Sending a video. The clip is back when that's done"
         conn == Conn.OFF -> K.Red to "Bluetooth is off"
         conn == Conn.PAIRING -> K.Amber to "Pairing. Tap Pair if your phone asks"
         conn != Conn.READY -> K.Amber to "Looking for the clip"

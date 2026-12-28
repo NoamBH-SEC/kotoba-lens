@@ -175,6 +175,17 @@ uint64_t cardFreeBytes() {
 // The web server's requests that have a file or folder of the card open. The card is only let go of when there are
 // none (sdUnmount): closing it under an open file crashes the clip. The fast file server counts its own.
 std::atomic<int> webCardUsers{0};
+volatile uint32_t webAskedAt = 0;       // the last time the phone asked the web server for something (with the right key)
+
+// Restarted with only Wi-Fi on, to send files (WifiOnly.ino)
+bool wifiOnly = false;
+volatile bool wifiOnlyDone = false;      // the phone says it has everything
+void wifiOnlyAsk();
+bool wifiOnlyAsked();
+void wifiOnlyRun();
+void wifiOnlySay(const char *text);
+void wifiOnlyTell();
+
 std::atomic<bool> cardLetGo{false};
 struct CardUse {
   bool ok;                         // false: there is no card, or it is about to be let go of
@@ -340,6 +351,7 @@ void setup() {
   bool f = prefs.getBool("flip", CAMERA_UPSIDE_DOWN);   // from 2.0.50, before the two switches
   camVflip = prefs.getBool("vflip", f); camHmirror = prefs.getBool("hmirror", f);
   videoLoadPrefs();
+  if (wifiOnlyAsked()) wifiOnlyRun();          // (never comes back: it ends in a restart)
   voiceLoadPrefs();
   WiFi.mode(WIFI_OFF);                         // Wi-Fi stays off unless the phone asks for it
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) { lastWifiReason = info.wifi_sta_disconnected.reason; },
@@ -410,6 +422,7 @@ void loop() {
   if (secured && !toldConnect && millis() - securedAt > 4000) {
     toldConnect = true;
     sendKeptLogs();
+    wifiOnlyTell();
     if (!toldReset) { toldReset = true; tellResetReason(); clipInfo("Clip info"); }
     if (lastBleReason >= 0) {
       char m[120];

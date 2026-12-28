@@ -143,6 +143,13 @@ object VideoJobs {
     /** Something still has to come over from the clip, so it must stay on Wi-Fi. */
     fun needsClip() = rows.value.any { it.state == State.DOWNLOADING || it.state == State.WAITING && it.job !is Job.Convert }
 
+    /** Another one still has to come over from the clip. */
+    internal fun moreFromClip() = rows.value.any { it.state == State.WAITING && it.job !is Job.Convert }
+    /** The size of everything waiting to come over. */
+    internal fun waitingBytes() = rows.value.filter { it.state == State.WAITING }.sumOf {
+        when (val j = it.job) { is Job.FromClip -> j.item.bytes; is Job.Download -> j.item.bytes; is Job.SaveFile -> j.entry.bytes; else -> 0L }
+    }
+
     // ---- For the service
     internal val live get() = rows.value.filter { it.state != State.FAILED }
     /** The next one that needs the clip ([net]) or that is ready to be made. */
@@ -265,6 +272,7 @@ class VideoService : Service() {
         try {
             coroutineScope { launch { lane(net = true) }; launch { lane(net = false) } }
         } finally {
+            WifiOnly.leave(this)
             runCatching { wake?.release() }
             // (checked together with adding: something added just now gets its own start, and that one isn't stopped)
             synchronized(VideoJobs) {
@@ -308,6 +316,7 @@ class VideoService : Service() {
                 val kept = if (!net && t.file?.exists() == true) ". The download itself is safe, in Clip, Video, On this phone" else ""
                 VideoJobs.failed(t, (e.message ?: "Something went wrong") + kept)
             }
+            if (net && !VideoJobs.moreFromClip()) WifiOnly.leave(this)
         }
     }
 
@@ -322,24 +331,42 @@ class VideoService : Service() {
 
     /** From the clip into [dest]: the fast way if the clip can, else the way every firmware knows. */
     private fun fetch(t: VideoJobs.Task, path: String, name: String, bytes: Long, dest: File, avi: Boolean, inOrder: Boolean, address: () -> String, scale: Float) {
-        val until = System.currentTimeMillis() + 90_000
-        while (!ClipVideos.ready()) {
-            if (t.cancelled) throw InterruptedException()
-            if (System.currentTimeMillis() > until) throw IllegalStateException("The clip isn't on Wi-Fi")
-            update(t, "Waiting for the clip's Wi-Fi\u2026", 0f)
-            Thread.sleep(500)
-        }
+        waitForWifi(t, 90)
         val meter = Meter()
         val show = { got: Long, total: Long -> meter.line(got, total)?.let { update(t, it, if (total > 0) got.toFloat() / total * scale else 0f) }; Unit }
-        FastWifi.hold(this)
-        try {
+        fun once() {
             if (FastFiles.available() && !inOrder) try {
                 FastFiles.download(this, path, bytes, dest, { t.cancelled }, avi, show)
                 return
             } catch (_: FastFiles.NotThere) { }
             VideoJobs.downloading.value = true
             try { ClipVideos.download(this, name, dest, { t.cancelled }, address, avi, show) } finally { VideoJobs.downloading.value = false }
+        }
+        FastWifi.hold(this)
+        try {
+            // (watched while it comes over: that has to start at once)
+            val starting = { update(t, "Getting the clip ready to send fast\u2026", 0f) }
+            val only = !inOrder && WifiOnly.enter(this, bytes + VideoJobs.waitingBytes(), starting) { t.cancelled }
+            if (!only) waitForWifi(t, 150)                 // (it may have been restarting for nothing)
+            try { once() } catch (e: java.io.IOException) {
+                if (!only || t.cancelled || !WifiOnly.retry(e)) throw e
+                AppState.log("Download: with only Wi-Fi on it stopped (${e.message}); going on the ordinary way")
+                WifiOnly.skip(15)
+                WifiOnly.leave(this)
+                waitForWifi(t, 150)
+                once()
+            }
         } finally { FastWifi.release() }
+    }
+
+    private fun waitForWifi(t: VideoJobs.Task, seconds: Int) {
+        val until = System.currentTimeMillis() + seconds * 1000L
+        while (!ClipVideos.ready()) {
+            if (t.cancelled) throw InterruptedException()
+            if (System.currentTimeMillis() > until) throw IllegalStateException("The clip isn't on Wi-Fi")
+            update(t, "Waiting for the clip's Wi-Fi\u2026", 0f)
+            Thread.sleep(500)
+        }
     }
 
     private fun saveFile(t: VideoJobs.Task, e: ClipFiles.Entry): String {

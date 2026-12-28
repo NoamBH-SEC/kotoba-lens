@@ -63,6 +63,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
      * always shows a result. Waits up to about 8 s for the clip.
      */
     suspend fun retryAndExplain(): String {
+        if (com.kotobalens.video.WifiOnly.on.value) return "The clip is on Wi-Fi, sending a video."
         val b = ble()
         if (b == null || !b.ready) return "Connect the clip first (Bluetooth)."
         if (!s.clipWifi) return "Clip Wi-Fi is switched off."
@@ -99,6 +100,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
 
     /** Forget earlier failures and try Wi-Fi again now (opening the Video screen, the switch, "Try again"). */
     fun retryNow() {
+        if (com.kotobalens.video.WifiOnly.on.value) return      // it's on Wi-Fi, busy sending a file
         retryAfter = 0
         sentWanted = null
         sentCreds = ""
@@ -158,6 +160,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
 
     fun onDisconnected() {
         sentWanted = null
+        if (com.kotobalens.video.WifiOnly.on.value) return      // still there, over Wi-Fi: its address and key stay in use
         ip = ""; token = ""; verifiedToken = ""
         AppState.clipWifi.value = "off"
         AppState.clipIp.value = ""

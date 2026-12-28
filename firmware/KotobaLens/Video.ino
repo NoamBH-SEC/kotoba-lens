@@ -103,7 +103,7 @@ static void cardFreeTask(void *) {
   vTaskDelete(nullptr);
 }
 void cardFreeRefresh() {
-  if (cardFreeBusy || !sdMounted) return;
+  if (cardFreeBusy || !sdMounted || wifiOnly) return;   // (Wi-Fi only: the count would keep the files waiting)
   cardFreeBusy = true;
   if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 3, nullptr, 0) != pdPASS) cardFreeBusy = false;
 }
@@ -540,7 +540,14 @@ void videoStartRecording(bool fromButton) {
   recFile = card().open(path, FILE_WRITE);
   if (!recFile) { recRollBack("Couldn't create a video file on the card", 4); return; }
   strcpy(recPath, path);
-  if (!vidEngineStart()) { recRollBack("Camera failed to start for video", 3); return; }
+  bool cam = vidEngineStart();
+  if (!cam && fastFilesBusy()) {                 // files on their way hold the memory it needs: they wait (the phone asks again)
+    fastFilesRelease();
+    delay(400);
+    cam = vidEngineStart();
+    fastFilesResume();
+  }
+  if (!cam) { recRollBack("Camera failed to start for video", 3); return; }
   uint8_t h[AVI_HDR_LEN];
   recHeader(h, false, 0, 0, 0);
   if (recFile.write(h, AVI_HDR_LEN) != AVI_HDR_LEN) { recRollBack("Couldn't write to the video file on the card", 4); return; }
