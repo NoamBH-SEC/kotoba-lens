@@ -104,12 +104,15 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
             }
         }
         lastTime = s.time
+        if (s.connected && problem.value == NO_CLIP) problem.value = ""
         state.value = s
     }
 
     /** Sends a button press to the phone app. */
     private fun send(action: String) {
-        problem.value = ""
+        // The phone says when the clip is away: say so here, rather than a button that does nothing
+        problem.value = if (!state.value.connected && action in CLIP_ACTIONS) NO_CLIP else ""
+        if (problem.value.isNotEmpty()) return
         val msg = Wearable.getMessageClient(this)
         Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
             if (nodes.isEmpty()) problem.value = NO_PHONE
@@ -121,6 +124,8 @@ class WatchActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     companion object {
         const val PATH_STATE = "/kotoba/state"
         const val PATH_DO = "/kotoba/do"
+        private val CLIP_ACTIONS = setOf("describe", "talk", "conversation")
+        private const val NO_CLIP = "The clip isn't connected. Check Kotoba Lens on the phone"
         private const val NO_PHONE = "The phone isn't connected to the watch"
     }
 }

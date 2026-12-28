@@ -71,6 +71,7 @@ class NarratorService : Service(), BleClient.Listener {
         private const val NOTIFICATION_ID = 1
         private const val PRIVACY_NOTIFICATION_ID = 4101
         private const val CANNOT_RUN_ID = 4102
+        private val CLIP_ACTIONS = setOf("describe", "talk", "conversation")
         private const val RECONNECT_GRACE_MS = 60_000L
     }
 
@@ -496,8 +497,18 @@ class NarratorService : Service(), BleClient.Listener {
         ble?.command(Protocol.CMD_STOP_RECORD)
         if (AppState.talkStep.value == "recording") AppState.talkStepTo("understanding")
     }
+    private fun tell(text: String) {
+        AppState.log(text)
+        scope.launch(Dispatchers.Main) { android.widget.Toast.makeText(this@NarratorService, text, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
     /** One named action, from the earbuds, the widget or the watch. */
     fun action(id: String) {
+        // These need the clip. Pressed on the widget or the earbuds, silence would look like a broken button
+        if (id in CLIP_ACTIONS && AppState.conn.value != Conn.READY) {
+            tell(if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached" else "The clip isn't connected yet. Try again in a moment")
+            return
+        }
         when (id) {
             "describe" -> captureNow()
             "repeat" -> repeatLast()
@@ -509,7 +520,7 @@ class NarratorService : Service(), BleClient.Listener {
                 work { speech.speak(listOf(com.kotobalens.audio.Say(
                     if (settings.mode == "assistant") "Assistant mode" else "Japanese mode", true))) }
             }
-            "english", "conversation" -> if (settings.mode == "assistant") AppState.log("That gesture is for Japanese mode") else if (id == "conversation") work { pipeline.startConversation() } else {
+            "english", "conversation" -> if (settings.mode == "assistant") AppState.log("That gesture is for Japanese mode") else if (id == "conversation") work { pipeline.startConversation().let { if (it.isNotEmpty()) tell(it) } } else {
                 settings.englishMode = (settings.englishMode + 1) % 3
                 work { speech.speak(listOf(com.kotobalens.audio.Say(when (settings.englishMode) {
                     1 -> "English first"; 2 -> "Japanese first"; else -> "Japanese only" }, true))) }
