@@ -291,15 +291,23 @@ private fun SettingsPage(id: String, s: Settings) {
         }
         "about" -> AboutPage(s)
         "advanced" -> {
+            var resetAi by remember { mutableStateOf(false) }
             Group("AI models", footer = "Only change these if Google renames its models.") {
                 ValueRow("Models, best first", s.visionModels, shown = "${s.visionModelList().size}") { s.visionModels = it }
                 ValueRow("Voice models, best first", s.ttsModels, shown = "${s.ttsModelList().size}") { s.ttsModels = it }
                 ValueRow("Free requests a day", s.modelLimits, shown = "Per model", hint = "As shown for your key in AI Studio.") { s.modelLimits = it }
                 NumberRow("Most AI calls a day", s.dailyLimit, range = 1..100_000) { s.dailyLimit = it }
-                ListRow("Reset these", danger = true, chevron = false) {
-                    s.visionModels = Settings.DEFAULT_VISION_MODELS; s.ttsModels = Settings.DEFAULT_TTS_MODELS; s.modelLimits = Settings.DEFAULT_LIMITS
-                }
+                ListRow("Reset these", danger = true, chevron = false) { resetAi = true }
             }
+            if (resetAi) androidx.compose.material3.AlertDialog(onDismissRequest = { resetAi = false }, shape = K.floating, containerColor = K.Panel,
+                title = { Text("Reset these?", style = MaterialTheme.typography.titleLarge) },
+                text = { Text("Both lists of models, the free requests a day and the most calls a day go back to how they came with the app.") },
+                confirmButton = { OutlinedButton(onClick = {
+                    resetAi = false
+                    s.visionModels = Settings.DEFAULT_VISION_MODELS; s.ttsModels = Settings.DEFAULT_TTS_MODELS
+                    s.modelLimits = Settings.DEFAULT_LIMITS; s.dailyLimit = Settings.DEFAULT_DAILY_LIMIT
+                }, danger = true) { Text("Reset") } },
+                dismissButton = { TextButton(onClick = { resetAi = false }) { Text("Cancel") } })
             LogSection()
         }
     }
