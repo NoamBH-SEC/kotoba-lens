@@ -49,6 +49,7 @@ void sendLogNow(const char *text);
 
 void sendLog(const char *text) {
   if (secured) { sendLogNow(text); return; }
+  if (wifiOnly) { wifiOnlySay(text); return; }
   Serial.println(text);
   taskENTER_CRITICAL(&logMux);
   strncpy(logKeep[logKeepHead], text, sizeof logKeep[0] - 1);

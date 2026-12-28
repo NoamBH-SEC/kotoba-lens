@@ -355,6 +355,7 @@ static void fastLoop(void *) {
     }
   }
   for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
+  if (fastFrom) fastTell();
   if (ls >= 0) close(ls);
   fastDmaFree();
   fastDone = true;

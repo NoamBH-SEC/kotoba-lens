@@ -179,6 +179,7 @@ void handleCommand(const uint8_t *d, size_t n) {
         if (d[1] == VIDEO_START) videoStartRecording(false);
         else if (d[1] == VIDEO_STOP) videoStopRecording("stopped from the app");
         else if (d[1] == VIDEO_NEW_KEY) videoNewPageKey();
+        else if (d[1] == VIDEO_WIFI_ONLY) wifiOnlyAsk();
         sendStatus();
       }
       break;

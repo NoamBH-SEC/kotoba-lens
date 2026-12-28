@@ -64,6 +64,7 @@ fun ClipScreen() {
     var showOlder by remember { mutableStateOf(false) }
     var buttonGuide by remember { mutableStateOf(false) }
     val vmode by AppState.clipVideo.collectAsState()
+    val sending by com.kotobalens.video.WifiOnly.on.collectAsState()
 
     Column(Modifier.verticalScroll(Nav.clipScroll)) {
         ScreenHeader("Clip")
@@ -71,9 +72,9 @@ fun ClipScreen() {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (!running) "Not connected" else when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
+                    Text(if (!running) "Not connected" else if (sending) "Sending a video" else when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
                         Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Bluetooth is off" }, style = MaterialTheme.typography.titleLarge)
-                    Text(if (ready) "Firmware $fw" else "Press the clip's button to wake it", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    Text(if (ready) "Firmware $fw" else if (sending) "With only Wi-Fi on. It's back when that's done" else "Press the clip's button to wake it", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
                 }
                 if (battery >= 0 && ready) Column(horizontalAlignment = Alignment.End) {
                     Text("$battery%", style = MaterialTheme.typography.titleLarge, color = if (battery <= 15) K.Red else K.Text)
@@ -83,7 +84,7 @@ fun ClipScreen() {
             Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s16)) {
                 if (!running) Button(onClick = { NarratorService.start(ctx, capture = false) }) { Text("Connect") }
                 else {
-                    if (!ready) OutlinedButton(onClick = { service()?.reconnect() }) { Text("Try again") }
+                    if (!ready && !sending) OutlinedButton(onClick = { service()?.reconnect() }) { Text("Try again") }
                     OutlinedButton(onClick = { NarratorService.stop(ctx) }) { Text("Disconnect") }
                 }
             }

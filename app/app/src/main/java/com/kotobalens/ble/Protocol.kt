@@ -48,11 +48,12 @@ object Protocol {
     const val CMD_WIFI_SET = 0x20      // [ssid length][ssid][password length][password]
     const val CMD_WIFI = 0x21          // [on]
     const val CMD_PHOTO_DONE = 0x22    // [id] got the Wi-Fi photo
-    const val CMD_VIDEO = 0x23         // [action]: VIDEO_STOP, VIDEO_START, VIDEO_NEW_KEY
+    const val CMD_VIDEO = 0x23         // [action]: VIDEO_STOP, VIDEO_START, VIDEO_NEW_KEY, VIDEO_WIFI_ONLY
     const val CMD_SPK_STOP = 0x24      // stop the speech on the clip's speaker (older firmware ignores it)
     const val VIDEO_STOP = 0
     const val VIDEO_START = 1
     const val VIDEO_NEW_KEY = 2
+    const val VIDEO_WIFI_ONLY = 3    // restart with only Wi-Fi on, for a download; answered with EV_WIFI_ONLY
 
     // Events
     const val EV_PRESS_1 = 1
@@ -63,6 +64,7 @@ object Protocol {
     const val EV_TALK_END = 6
     const val EV_SLEEPING = 7
     const val EV_CAPTURE = 9         // voice "Kotoba start capturing Japanese": arg 1 (also after a resume made while the phone was away)
+    const val EV_WIFI_ONLY = 10      // 1 restarting now with only Wi-Fi on, 0 not now
     const val EV_VIDEO = 8           // 1 started, 0 stopped, 2 card full, 3 couldn't start, 4 card error
 
     // Photo reasons
