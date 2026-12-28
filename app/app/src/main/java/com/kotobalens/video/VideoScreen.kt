@@ -316,7 +316,8 @@ fun VideoScreen(onBack: () -> Unit) {
             SwitchRow("Keep it smooth in dim light", "Darker and grainier, but not slower", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
             Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) { s.videoSegMin = it.toInt(); service()?.pushClipConfig() }
             SwitchRow("Faster downloads",
-                "The clip restarts with only Wi-Fi on while it sends. Until it's done it can't take photos, listen or record", s.videoWifiOnly) { s.videoWifiOnly = it }
+                "The clip restarts with only Wi-Fi on while it sends. Until it's done it can't take photos, listen or record",
+                s.videoWifiOnly) { s.videoWifiOnly = it }
             SwitchRow("Delete from the clip after downloading", "As soon as the whole file is on the phone", s.videoDeleteAfter) { s.videoDeleteAfter = it }
             SwitchRow("Keep the original file", "The clip's AVI, after the MP4 is made", s.videoKeepAvi) { s.videoKeepAvi = it }
             FlipSwitches(s)
