@@ -352,12 +352,13 @@ static void voiceCleanUp() {
   }
 }
 
-static void voiceStop() {
+// Asks the voice task to stop and waits up to [waitMs] for it; if it needs longer (the engine can take seconds to set
+// up), voiceLoop cleans up when it has.
+static void voiceStop(uint32_t waitMs) {
   if (voiceCode != VC_NEEDS_MODEL && voiceCode != VC_CRASHED) voiceCode = VC_OFF;
   if (!voice.stop()) return;
-  for (int i = 0; i < 4000 && !voice.over(); i++) delay(5);   // (setting up the engine can take a few seconds)
+  for (uint32_t i = 0; i < waitMs / 5 && !voice.over(); i++) delay(5);
   if (voice.over()) voiceCleanUp();
-  else sendLog("Voice commands: still starting; they stop as soon as the speech engine is ready");   // voiceLoop cleans up then
 }
 
 const char *voiceCrashNote() {
@@ -441,7 +442,7 @@ void voiceLoop() {
   bool ready = voice.now() == VOICE_READY, back = voice.now() == VOICE_PAUSED && secured;
   if ((ready || back) && !talkFromLoop()) {      // microphone on, listening
     if (!micAcquire(MIC_VOICE)) {                // never claim to listen without the microphone
-      voiceStop();
+      voiceStop(500);
       voiceCode = VC_NO_MEMORY;
       lastTry = millis();
       sendLog("Voice commands: the microphone failed to start; trying again in 30 s");
@@ -478,12 +479,12 @@ void voiceLoop() {
     wakeAvgUs = 0;
     sendLog(m);
   }
-  if (modelBusy && voice.on()) { voiceStop(); if (secured) sendStatus(); }
+  if (modelBusy && voice.on()) { voiceStop(500); if (secured) sendStatus(); }
   // The model is about to be rewritten: forget the loaded one, which points into that flash
   if (modelBusy && voice.now() == VOICE_OFF && srModels) { esp_srmodel_deinit(srModels); srModels = nullptr; }
   if (modelRestartAt && (int32_t)(millis() - modelRestartAt) >= 0) { delay(200); ESP.restart(); }
   if (voice.on() && wordWanted != wordTried && !talking()) {   // another wake word was chosen
-    voiceStop();
+    voiceStop(500);
     lastTry = 0;
   }
   if (voiceWanted && voiceCode != VC_CRASHED && voiceCode != VC_NEEDS_MODEL && voice.now() == VOICE_OFF && !otaActive && !modelBusy &&
@@ -492,7 +493,7 @@ void voiceLoop() {
     voiceStart();
     if (secured) sendStatus();
   }
-  if (!voiceWanted && voice.on()) { voiceStop(); if (secured) sendStatus(); }
+  if (!voiceWanted && voice.on()) { voiceStop(500); if (secured) sendStatus(); }
   if (!voiceWanted && !voice.on()) voiceCode = VC_OFF;
   if (!voiceWake) return;
   voiceWake = false;
@@ -510,6 +511,6 @@ void voiceLoop() {
   beepKind(9);                                      // (if a speaker is fitted; recorded too, which is harmless)
 }
 
-void voiceStopAll() { voiceStop(); }
+void voiceStopAll() { voiceStop(20000); }        // (before an update: its memory is needed)
 bool voiceWakePending() { return voiceWake; }
 bool voiceUsingModel() { return voice.now() != VOICE_OFF || srModels != nullptr; }

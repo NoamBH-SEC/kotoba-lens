@@ -567,7 +567,7 @@ static bool recFinishCleanup(bool keepBuffers) {
 
 // Stops the sound task, closes the buffer, lets the writer finish the file, then cleans up. Waits on the tasks'
 // exit signals (with a deadline), never frees memory a task can still reach. True if it all stopped.
-static bool recStopCore(bool keepBuffers) {
+static bool recStopCore(bool keepBuffers, uint32_t waitMs) {
   recLc.beginStop();
   if (recLc.alive & RW_AUDIO) {                  // 1. the sound task pushes its last piece and stops
     recAudioQuit = true;
@@ -581,7 +581,7 @@ static bool recStopCore(bool keepBuffers) {
   recReleaseMicIfDone();
   if (recLc.alive & RW_WRITER) {                 // 3. the writer empties the buffer, writes the index, closes
     recWriterQuit = true;
-    if (xEventGroupWaitBits(vidEvents, RW_WRITER, pdFALSE, pdTRUE, pdMS_TO_TICKS(20000)) & RW_WRITER)
+    if (xEventGroupWaitBits(vidEvents, RW_WRITER, pdFALSE, pdTRUE, pdMS_TO_TICKS(waitMs)) & RW_WRITER)
       recLc.workerExited(RW_WRITER);
     if (recWriterFinalizing) recLc.writerFinalizing();
   }
@@ -592,7 +592,7 @@ static bool recStopCore(bool keepBuffers) {
 // A start that failed part way: undo everything, remove the unfinished file, tell the app.
 static void recRollBack(const char *msg, uint8_t ev) {
   bool writerRan = recLc.alive & RW_WRITER;
-  bool clean = recStopCore(false);
+  bool clean = recStopCore(false, 20000);
   if (!writerRan) recFile.close();               // (the writer closes it when it ran)
   if (clean && recPath[0]) card().remove(recPath);
   sendLog(msg);
@@ -600,17 +600,25 @@ static void recRollBack(const char *msg, uint8_t ev) {
   sendEvent(EV_VIDEO, ev); beepKind(3);
 }
 
+static bool recSayLate = false;        // the app is told that it stopped once the file is complete
+static bool recStopFully = false;      // the clip is updating or going to sleep: wait until the file is complete
 // Called from videoLoop while a stop is STALLED: finishes the cleanup once the late task has exited.
 static void recCheckStalled() {
   if (recLc.state != REC_STALLED || !vidEvents) return;
   EventBits_t b = xEventGroupGetBits(vidEvents);
   if (b & RW_AUDIO) recLc.workerExited(RW_AUDIO);
   if (b & RW_WRITER) recLc.workerExited(RW_WRITER);
-  if (recFinishCleanup(false)) sendLog("Video: the last recording has finished saving");
+  if (!recFinishCleanup(false)) return;
+  sendLog("Video: the last recording has finished saving");
+  if (!recSayLate) return;
+  recSayLate = false;                            // now it is known how it went
+  beepKind(recWriteError ? 3 : 6);
+  sendEvent(EV_VIDEO, recWriteError ? 4 : 0);
 }
 
 void videoStartRecording(bool fromButton) {
   if (vidRec || otaActive) return;
+  for (int i = 0; i < 250 && recLc.busy(); i++) { recCheckStalled(); if (recLc.busy()) delay(20); }   // (5 s: it's often nearly done)
   if (recLc.busy()) {                            // the last recording is still being saved (or cleaned up)
     sendLog("Video: the last recording is still being saved; try again in a moment");
     sendEvent(EV_VIDEO, 3); beepKind(3);
@@ -704,13 +712,16 @@ void videoStartRecording(bool fromButton) {
 // why: shown in the app's log; nullptr = starting the next file (no beep)
 void videoStopRecording(const char *why) {
   if (!vidRec) return;
-  bool clean = recStopCore(vidRolling);          // the buffers are kept for the next file when rolling over
+  // The buffers are kept for the next file when rolling over, which waits for this one. Otherwise the last seconds are
+  // written in the background: the clip answers to everything else meanwhile
+  bool clean = recStopCore(vidRolling, vidRolling || recStopFully ? 20000 : 1500);
   vidRec = false;
-  bool err = recWriteError || !clean;
+  bool err = recWriteError || (!clean && (vidRolling || recStopFully));
   if (!recFreeGuess) cardFreeMb = (int32_t)((recFreeStart - recFileBytes) / 1048576ULL);
   else if (cardFreeMb >= 0) cardFreeMb -= (int32_t)(recFileBytes / 1048576UL);   // counted meanwhile (a little high)
   recFreeGuess = false;
-  if (!clean) sendLog("Video: the card is slow; the recording finishes saving in the background");
+  if (!clean) sendLog("Video: the recording finishes saving in the background");
+  if (!clean && why && !recStopFully) recSayLate = true;
   if (why) {
     char msg[150];
     uint32_t secs = (millis() - recStartMs) / 1000;
@@ -718,8 +729,7 @@ void videoStopRecording(const char *why) {
              (unsigned long)recSlots, recDrops ? ", some frames skipped (slow card)" : "",
              recWriteError ? ". The card had a write error" : "");
     sendLog(msg);
-    beepKind(err ? 3 : 6);
-    sendEvent(EV_VIDEO, err ? 4 : 0);
+    if (!recSayLate) { beepKind(err ? 3 : 6); sendEvent(EV_VIDEO, err ? 4 : 0); }
   }
 }
 
@@ -730,7 +740,10 @@ void videoCameraChanged() {
 }
 
 void videoStopAll() {
+  recStopFully = true;
   videoStopRecording("stopped");
+  for (int i = 0; i < 1000 && recLc.busy(); i++) { recCheckStalled(); if (recLc.busy()) delay(20); }   // (one stopped just before)
+  recStopFully = false;
   vidEngineStop();
 }
 
