@@ -42,7 +42,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
-    lint { checkReleaseBuilds = false; abortOnError = false }
+    lint { checkReleaseBuilds = false; abortOnError = true; textReport = true }       // run by CI (lintRelease): errors stop the release
 }
 
 kotlin {
