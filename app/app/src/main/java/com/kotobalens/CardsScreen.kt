@@ -389,11 +389,8 @@ private fun UrlThumb(url: String, chosen: Boolean, onClick: () -> Unit) {
     val bmp by produceState<ImageBitmap?>(null, url) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 10_000; readTimeout = 15_000
-                    setRequestProperty("User-Agent", "KotobaLens/2 (personal Japanese study app)")
-                }
-                c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                val b = com.kotobalens.anki.WebPictures.bytes(url)
+                BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
             }.getOrNull()
         }
     }

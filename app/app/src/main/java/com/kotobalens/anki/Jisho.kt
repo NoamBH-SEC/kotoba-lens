@@ -30,7 +30,8 @@ object Jisho {
             }
             try {
                 if (c.responseCode != 200) error("Jisho answered ${c.responseCode}")
-                val data = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("data") ?: return@runCatching emptyList()
+                val data = JSONObject(c.inputStream.use {
+                    com.kotobalens.video.HttpLimits.readBody(it, c.contentLengthLong, com.kotobalens.video.HttpLimits.MAX_SEARCH_ANSWER) }.toString(Charsets.UTF_8)).optJSONArray("data") ?: return@runCatching emptyList()
                 (0 until minOf(data.length(), 5)).map { i ->
                     val d = data.getJSONObject(i)
                     val jp = d.optJSONArray("japanese")?.optJSONObject(0)
