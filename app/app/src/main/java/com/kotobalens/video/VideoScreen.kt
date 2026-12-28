@@ -21,9 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -132,16 +131,36 @@ fun VideoScreen(onBack: () -> Unit) {
 
     if (live) { LiveScreen(onClose = { live = false; tick++ }); return }
 
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    var tryMsg by remember { mutableStateOf("") }
+    val joining by AppState.clipWifiNetwork.collectAsState()
+    val vpn = remember(wifi) { ClipHttp.vpnOn(ctx) }
+    // The phone's own lists. (The file picker is asked for here: a row that scrolls away would lose its answer.)
+    val local = remember(changed, tick) { VideoJobs.phoneVideos(ctx) }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            try {
+                val f = VideoImport.add(VideoJobs.folder(ctx), uri.lastPathSegment?.substringAfterLast('/') ?: "imported") {
+                    ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("it can't be opened") }
+                VideoJobs.lastMessage.value = "Added ${f.name}."
+            } catch (e: VideoImport.NotAVideo) { VideoJobs.lastMessage.value = "That isn't a clip video (AVI)."
+            } catch (e: Exception) { VideoJobs.lastMessage.value = "Couldn't add it: ${e.message}" }
+            VideoJobs.changed.value++
+        }
+    }
+    val made = remember(changed) { VideoJobs.made(ctx) }
+    val l = listing
+    val done = remember(s.videoDownloaded.size, changed) { s.videoDownloaded.toSet() }
+    val onClip = if (ClipVideos.ready() && l != null && !l.busy && l.card) l.files else emptyList()
+
+    // Only the rows in view are drawn, however many videos there are
+    LazyColumn(Modifier.fillMaxSize()) {
+      item {
         SubHeader("Video", "Clip", onBack = onBack)
-        val joining by AppState.clipWifiNetwork.collectAsState()
-        val vpn = remember(wifi) { ClipHttp.vpnOn(ctx) }
         Group { SwitchRow("Clip Wi-Fi", if (s.clipWifi) (if (wifi == "unreachable" && vpn) "The clip joined \"$joining\" ($ip), " +
             "but a VPN on this phone blocks it. Turn the VPN off, or let it allow local network traffic." else wifiLine(wifi, ip, s, joining)) else "Needed for the list, downloads and live view", s.clipWifi) {
             s.clipWifi = it
             if (it) service()?.wifi?.retryNow() else service()?.wifi?.settingsChanged()
         } }
-        var tryMsg by remember { mutableStateOf("") }
         if (s.clipWifi && wifi in setOf("failed", "unreachable", "off", "no network saved") && ready)
             TextButton(onClick = {
                 val w = service()?.wifi ?: return@TextButton
@@ -182,7 +201,6 @@ fun VideoScreen(onBack: () -> Unit) {
         // ---- On the clip's card
         Group { ListRow("Files on the clip", sub = "Watch videos and look through the memory card", icon = KIcons.Folder) { com.kotobalens.Nav.clipView.value = "files" } }
         Title("On the clip's card")
-        val l = listing
         when {
             !ClipVideos.ready() -> Panel { Hint("The list needs the clip on Wi-Fi.") }
             l == null -> Panel { Hint(listMsg.ifEmpty { "Loading…" }) }
@@ -190,49 +208,43 @@ fun VideoScreen(onBack: () -> Unit) {
             !l.card -> Panel { Hint("No microSD card in the clip.") }
             l.files.isEmpty() -> Panel { Hint("No videos yet.") }
             else -> {
-                val done = remember(s.videoDownloaded.size, changed) { s.videoDownloaded.toSet() }
                 val got = l.files.count { it.name in done }
                 Hint("${counted(l.files.size, "video")}, $got downloaded" +
                     (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s16, bottom = K.s4))
-                for (v in l.files) Panel(Modifier.padding(vertical = K.s4)) {
-                    val downloaded = v.name in done
-                    val job = VideoJobs.rowFor(queue, v.name)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
-                        Text(if (v.takenAt > 0) dateFmt.format(Date(v.takenAt)) else v.name, style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f))
-                        Text(if (v.busy) "Recording" else if (job != null) badge(job) else if (downloaded) "Downloaded" else "Not downloaded",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (v.busy || job?.state == VideoJobs.State.FAILED) K.Red else if (job != null) K.Accent else if (downloaded) K.Green else K.Amber)
-                    }
-                    Text("${clock(v.seconds.toInt())} · ${mb(v.bytes)} · ${"%.0f".format(v.fps)} fps · ${v.width}×${v.height}",
-                        style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
-                    if (!v.busy) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
-                        Button(onClick = { making = { fps -> VideoJobs.add(ctx, VideoJobs.Job.FromClip(v, fps)) } }) { Text("Make 720p") }
-                        OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (downloaded) "Download again" else "Download") }
-                        TextButton(onClick = { confirmDelete = v }) { Text("Delete") }
-                    }
-                }
             }
         }
+      }
+      items(onClip.size) { n ->
+        val v = onClip[n]
+        Panel(Modifier.padding(vertical = K.s4)) {
+            val downloaded = v.name in done
+            val job = VideoJobs.rowFor(queue, v.name)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(K.s8)) {
+                Text(if (v.takenAt > 0) dateFmt.format(Date(v.takenAt)) else v.name, style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f))
+                Text(if (v.busy) "Recording" else if (job != null) badge(job) else if (downloaded) "Downloaded" else "Not downloaded",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (v.busy || job?.state == VideoJobs.State.FAILED) K.Red else if (job != null) K.Accent else if (downloaded) K.Green else K.Amber)
+            }
+            Text("${clock(v.seconds.toInt())} · ${mb(v.bytes)} · ${"%.0f".format(v.fps)} fps · ${v.width}×${v.height}",
+                style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+            if (!v.busy) Row(horizontalArrangement = Arrangement.spacedBy(K.s8), modifier = Modifier.padding(top = K.s8)) {
+                Button(onClick = { making = { fps -> VideoJobs.add(ctx, VideoJobs.Job.FromClip(v, fps)) } }) { Text("Make 720p") }
+                OutlinedButton(onClick = { VideoJobs.add(ctx, VideoJobs.Job.Download(v)) }, enabled = job == null || job.state == VideoJobs.State.FAILED) { Text(if (downloaded) "Download again" else "Download") }
+                TextButton(onClick = { confirmDelete = v }) { Text("Delete") }
+            }
+        }
+      }
+      item {
         if (ClipVideos.ready()) TextButton(onClick = { tick++ }, modifier = Modifier.padding(top = K.s4)) { Text("Refresh") }
 
-        // ---- On this phone
-        val local = remember(changed, tick) { VideoJobs.phoneVideos(ctx) }
-        val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) scope.launch(Dispatchers.IO) {
-                try {
-                    val f = VideoImport.add(VideoJobs.folder(ctx), uri.lastPathSegment?.substringAfterLast('/') ?: "imported") {
-                        ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("it can't be opened") }
-                    VideoJobs.lastMessage.value = "Added ${f.name}."
-                } catch (e: VideoImport.NotAVideo) { VideoJobs.lastMessage.value = "That isn't a clip video (AVI)."
-                } catch (e: Exception) { VideoJobs.lastMessage.value = "Couldn't add it: ${e.message}" }
-                VideoJobs.changed.value++
-            }
-        }
         Title("On this phone")
         if (local.isEmpty()) Panel { Hint("The clip's own files that you downloaded, and live recordings, appear here.") }
         else Hint("Only this app can show these. Make 720p puts one in your Gallery.", Modifier.padding(start = K.s16, bottom = K.s4))
-        for (f in local) Panel(Modifier.padding(vertical = K.s4)) {
+      }
+      items(local.size) { n ->
+        val f = local[n]
+        Panel(Modifier.padding(vertical = K.s4)) {
             val info by androidx.compose.runtime.produceState<AviFile?>(null, f.path, f.length()) {
                 value = withContext(Dispatchers.IO) { runCatching { AviFile.open(f) }.getOrNull() } }
             Text(f.name, style = MaterialTheme.typography.titleSmall)
@@ -249,15 +261,19 @@ fun VideoScreen(onBack: () -> Unit) {
                 TextButton(onClick = { deleteLocal = f }) { Text("Delete") }
             }
         }
+      }
+      item {
         TextButton(onClick = { import.launch(arrayOf("video/*", "application/octet-stream")) }, modifier = Modifier.padding(top = K.s4)) {
             Text("Add a clip video from the phone's files")
         }
 
         // ---- Finished MP4s
-        val made = remember(changed) { VideoJobs.made(ctx) }
         Title("Finished videos")
         if (made.isEmpty()) Panel { Hint("720p videos appear here, and in your Gallery (Movies/Kotoba Lens).") }
-        for (m in made.take(30)) Panel(Modifier.padding(vertical = K.s4)) {
+      }
+      items(minOf(made.size, 30)) { n ->
+        val m = made[n]
+        Panel(Modifier.padding(vertical = K.s4)) {
             Text(m.name, style = MaterialTheme.typography.titleSmall)
             Text("${clock(m.seconds.toInt())} · ${"%.0f".format(m.fps)} fps" + if (m.smoothed) " · AI smoothed" else "",
                 style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
@@ -274,6 +290,8 @@ fun VideoScreen(onBack: () -> Unit) {
             }
         }
 
+      }
+      item {
         // ---- Settings
         Group("Better video", footer = "Done by the phone when it makes a 720p video. The clip's original isn't changed, so you can try other choices on the same recording (keep the original file for that).") {
             Choice("Steady picture", listOf("0" to "Off", "1" to "Normal", "2" to "Strong"), s.videoSteady.toString(),
@@ -303,6 +321,7 @@ fun VideoScreen(onBack: () -> Unit) {
         // One list of networks for the clip, the same as in Settings → The clip → Wi-Fi
         com.kotobalens.ClipNetworks(s)
         Spacer(Modifier.height(K.s32))
+      }
     }
 
     making?.let { go -> MakeDialog(onClose = { making = null }) { go(it) } }

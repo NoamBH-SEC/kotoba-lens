@@ -3,6 +3,8 @@ package com.kotobalens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -125,6 +127,7 @@ fun SettingsScreen() {
     val current = ALL_PAGES.firstOrNull { it.id == page }
     if (current != null) {
         BackHandler { page = "" }
+        if (current.id == "advanced") { AdvancedPage(current, s) { page = "" }; return }
         Column(Modifier.verticalScroll(remember(page) { androidx.compose.foundation.ScrollState(0) })) {
             SubHeader(current.title, "Settings") { page = "" }
             SettingsPage(current.id, s)
@@ -308,7 +311,6 @@ private fun SettingsPage(id: String, s: Settings) {
                     s.modelLimits = Settings.DEFAULT_LIMITS; s.dailyLimit = Settings.DEFAULT_DAILY_LIMIT
                 }, danger = true) { Text("Reset") } },
                 dismissButton = { TextButton(onClick = { resetAi = false }) { Text("Cancel") } })
-            LogSection()
         }
     }
 }
@@ -371,11 +373,28 @@ private fun OfflineSection(s: Settings) {
     }
 }
 
+/** Advanced, with the activity log under it: a list that only draws the lines in view. */
 @Composable
-private fun LogSection() {
+private fun AdvancedPage(p: Page, s: Settings, onBack: () -> Unit) {
+    val log by AppState.log.collectAsState()
+    val lines = remember(log) { log.takeLast(250).reversed() }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SubHeader(p.title, "Settings", onBack = onBack); SettingsPage(p.id, s); LogHeader(lines.isEmpty()) }
+        items(lines.size) { i ->
+            val last = i == lines.lastIndex; val line = lines[i]
+            val r = androidx.compose.foundation.shape.RoundedCornerShape(0.dp, 0.dp, if (last) 20.dp else 0.dp, if (last) 20.dp else 0.dp)
+            Text(line, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.fillMaxWidth().clip(r).background(K.Panel).padding(horizontal = K.s16).padding(top = 1.dp, bottom = if (last) K.s16 else 1.dp),
+                color = if (line.contains("CRASH") || line.contains("Warning") || line.contains("restarted after")) K.Amber else K.TextMuted)
+        }
+        item { Spacer(Modifier.height(K.s32)) }
+    }
+}
+
+@Composable
+private fun LogHeader(empty: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val log by AppState.log.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { Title("Activity log") }
         TextButton(onClick = { AppLog.clear(ctx) }) { Text("Clear") }
@@ -387,11 +406,9 @@ private fun LogSection() {
                 .putExtra(Intent.EXTRA_SUBJECT, "Kotoba Lens log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the log"))
         } }) { Text("Share") }
     }
-    Panel {
-        if (log.isEmpty()) Hint("Nothing logged yet.")
-        else Hint("Sharing leaves out what you said, memories, reminders and network names.", Modifier.padding(bottom = K.s8))
-        for (line in log.takeLast(250).reversed()) Text(line, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 1.dp),
-            color = if (line.contains("CRASH") || line.contains("Warning") || line.contains("restarted after")) K.Amber else K.TextMuted)
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp, 20.dp, if (empty) 20.dp else 0.dp, if (empty) 20.dp else 0.dp))
+        .background(K.Panel).padding(start = K.s16, end = K.s16, top = K.s16, bottom = if (empty) K.s16 else K.s8)) {
+        Hint(if (empty) "Nothing logged yet." else "Sharing leaves out what you said, memories, reminders and network names.")
     }
 }
 
