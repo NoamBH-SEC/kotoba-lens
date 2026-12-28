@@ -44,7 +44,6 @@ fun ListeningSettings(s: Settings) {
             oldModel -> "The clip listens for \"${WakeWords.name(word)}\". Install the speech model below for this word"
             voice == 1 -> "Listening"
             voice == 2 -> "The clip needs its speech model. Install it below"
-            voice == 5 -> "The speech model is incomplete. Install it again below"
             voice == 3 -> "The clip is short of memory. Trying again shortly"
             voice == 4 -> "The clip restarted while listening. Turn this off and on to try again"
             !ready -> "Starts when the clip connects"
@@ -70,7 +69,7 @@ fun ListeningSettings(s: Settings) {
         val needsVad = s.neuralEndpoint && vad == 2
         // The speech model goes onto the clip over Wi-Fi (about 2 MB), only when it's missing, incomplete or older.
         // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
-        if (s.voiceCommands && (voice == 2 || voice == 5 || needsVad || (oldModel && !oldClip) || modelBusy)) GroupItem {
+        if (s.voiceCommands && (voice == 2 || needsVad || (oldModel && !oldClip) || modelBusy)) GroupItem {
             Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && canModel, loading = modelBusy) { Text("Install the speech model") }
             Hint(when {
                 modelMsg.isNotEmpty() -> modelMsg
