@@ -70,7 +70,7 @@ class NarratorService : Service(), BleClient.Listener {
         private const val RECONNECT_GRACE_MS = 60_000L
     }
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppLog.errors("the service"))
     lateinit var settings: Settings
     lateinit var store: Store
     lateinit var gemini: Gemini
@@ -155,7 +155,7 @@ class NarratorService : Service(), BleClient.Listener {
             while (true) {
                 runCatching { store.cleanUp(settings.historyDays) }
                     .onFailure { AppState.log("Couldn't clean up old history: ${it.message}") }
-                if (settings.compressAuto) runCatching { compressNow(store, settings) }
+                if (settings.compressAuto) compressNow(store, settings)
                 delay(24 * 60 * 60_000L)
             }
         }

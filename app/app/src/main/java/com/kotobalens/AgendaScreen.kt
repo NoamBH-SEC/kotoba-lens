@@ -74,7 +74,7 @@ import java.util.Locale
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 /** Outlives the screen, so a confirmation is still said if you leave right after tapping Set. */
-private val agendaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+private val agendaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppLog.errors("the agenda"))
 
 private fun dayName(d: LocalDate, today: LocalDate = LocalDate.now()): String = when (d) {
     today -> "Today"

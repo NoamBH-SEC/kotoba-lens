@@ -212,7 +212,7 @@ object VideoJobs {
 }
 
 class VideoService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.kotobalens.AppLog.errors("the video queue"))
     private var running = false                 // guarded by VideoJobs
     private var latest = 0
     private var wake: PowerManager.WakeLock? = null

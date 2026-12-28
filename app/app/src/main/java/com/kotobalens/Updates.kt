@@ -39,7 +39,7 @@ private val checkedAt = mutableStateOf("")
  * cancel the check and leave the button spinning ("Checking…") until the app restarted. They also don't need
  * the background service, which isn't running after Disconnect (the button used to do nothing then).
  */
-private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main + AppLog.errors("an update"))
 private var checkJob: Job? = null
 
 private var quietAt = 0L

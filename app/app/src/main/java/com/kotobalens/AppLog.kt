@@ -20,6 +20,11 @@ import java.util.concurrent.Executors
  * written down, with where it happened, before the app closes.
  */
 object AppLog {
+    /** For the scopes that outlive a screen: an error nobody caught is written down instead of closing the app. */
+    fun errors(where: String) = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        add("Error in $where: " + e.stackTraceToString().lines().take(8).joinToString("\n    "))
+    }
+
     // DateTimeFormatter is safe to share between threads (SimpleDateFormat is not, and lines come from many)
     private val fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.US)
     private fun stamp(ms: Long = System.currentTimeMillis()): String =

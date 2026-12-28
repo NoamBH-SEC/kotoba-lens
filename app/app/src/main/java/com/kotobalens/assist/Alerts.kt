@@ -164,7 +164,7 @@ class AlertReceiver : BroadcastReceiver() {
  * (earbuds, phone or clip speaker) when it's running, and the phone's voice when it isn't.
  */
 class AlertService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.kotobalens.AppLog.errors("a reminder"))
     private var job: Job? = null
     @Volatile private var last = 0
     private var own: Speech? = null

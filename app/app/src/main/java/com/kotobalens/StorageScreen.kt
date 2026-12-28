@@ -81,6 +81,20 @@ object StorageJobs {
     val progress = MutableStateFlow("")
     val lastVideo = MutableStateFlow<Uri?>(null)
     val changed = MutableStateFlow(0)
+    /** One of them is running: only one at a time. [progress] then says how far it is, and after that how it went. */
+    val busy = MutableStateFlow(false)
+
+    /** Runs one, starting with the text [first]. [work] returns what to say at the end; an error is said too. */
+    suspend fun run(first: String, work: suspend () -> String) {
+        if (!busy.compareAndSet(false, true)) return
+        progress.value = first
+        try { progress.value = work() }
+        catch (e: kotlinx.coroutines.CancellationException) { progress.value = ""; throw e }
+        catch (e: Throwable) {
+            AppState.log("Photos and storage ($first): $e")
+            progress.value = "That didn't work: ${e.message ?: e.javaClass.simpleName}"
+        } finally { busy.value = false }
+    }
 }
 
 private class Selection(
@@ -99,6 +113,7 @@ fun StorageScreen(onBack: () -> Unit) {
     val changed by StorageJobs.changed.collectAsState()
     val ver by s.changes.collectAsState()
     val progress by StorageJobs.progress.collectAsState()
+    val busy by StorageJobs.busy.collectAsState()
     val lastVideo by StorageJobs.lastVideo.collectAsState()
     val range = rememberRangeState("1d")
     // A photo or sentence saved while this is open moves "the last day" forward to now, so it's counted
@@ -171,14 +186,14 @@ fun StorageScreen(onBack: () -> Unit) {
         }
 
         item {
-            val busy = progress.endsWith("…")
             Group("Save", footer = "The ZIP is a backup of the photos and history.") { GroupItem { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = chosenPhotos.isNotEmpty() && !busy, onClick = {
                     val list = withTimes(chosenPhotos)
                     scope.launch(Dispatchers.IO) {
-                        StorageJobs.progress.value = "Saving to the Gallery…"
-                        val n = Exporter.toGallery(ctx, list) { StorageJobs.progress.value = "Saving to the Gallery… $it of ${list.size}…" }
-                        StorageJobs.progress.value = "Saved $n photos to the Gallery (Pictures/Kotoba Lens)."
+                        StorageJobs.run("Saving to the Gallery…") {
+                            val n = Exporter.toGallery(ctx, list) { StorageJobs.progress.value = "Saving to the Gallery… $it of ${list.size}…" }
+                            "Saved $n photos to the Gallery (Pictures/Kotoba Lens)."
+                        }
                     }
                 }) { Text("Photos to Gallery") }
                 OutlinedButton(enabled = (chosenPhotos.isNotEmpty() || !pickOne) && !busy, onClick = {
@@ -186,9 +201,10 @@ fun StorageScreen(onBack: () -> Unit) {
                     val hist = if (pickOne) emptyList() else
                         ((inRange?.talk ?: emptyList()) + (inRange?.sentences ?: emptyList())).sortedBy { it.time }
                     scope.launch(Dispatchers.IO) {
-                        StorageJobs.progress.value = "Making a ZIP…"
-                        val name = Exporter.toZip(ctx, fileLabel, list, hist) { StorageJobs.progress.value = "Making a ZIP… $it of ${list.size} photos…" }
-                        StorageJobs.progress.value = if (name != null) "Saved $name to Downloads (photos and history)." else "Couldn't save the ZIP."
+                        StorageJobs.run("Making a ZIP…") {
+                            val name = Exporter.toZip(ctx, fileLabel, list, hist) { StorageJobs.progress.value = "Making a ZIP… $it of ${list.size} photos…" }
+                            if (name != null) "Saved $name to Downloads (photos and history)." else "Couldn't save the ZIP."
+                        }
                     }
                 }) { Text("ZIP to Downloads") }
             } } }
@@ -199,20 +215,19 @@ fun StorageScreen(onBack: () -> Unit) {
             SwitchRow("Show the time in the corner", "", clock) { clock = it; s.timelapseClock = it }
             GroupItem { Button(enabled = chosenPhotos.size >= 2 && !busy, onClick = {
                 val list = withTimes(chosenPhotos)
-                scope.launch(Dispatchers.IO) {
-                    StorageJobs.progress.value = "Making the time-lapse…"
+                scope.launch(Dispatchers.IO) { StorageJobs.run("Making the time-lapse…") {
                     StorageJobs.lastVideo.value = null
                     val tmp = File(ctx.cacheDir, "timelapse.mp4")
                     val err = TimeLapse.make(list, tmp, fps, clock) { n, of ->
                         if (n % 10 == 0 || n == of) StorageJobs.progress.value = "Making the time-lapse… $n of $of frames…"
                     }
-                    if (err != null) { StorageJobs.progress.value = err; return@launch }
+                    if (err != null) { tmp.delete(); return@run err }
                     val uri = Exporter.videoToMovies(ctx, tmp, fileLabel)
                     tmp.delete()
                     StorageJobs.lastVideo.value = uri
-                    StorageJobs.progress.value = if (uri != null) "Time-lapse saved to Movies/Kotoba Lens " +
+                    if (uri != null) "Time-lapse saved to Movies/Kotoba Lens " +
                         "(${list.size} photos, ${"%.1f".format(list.size / fps.toFloat())} s)." else "Couldn't save the video."
-                }
+                } }
             }) { Text("Make a video of ${counted(chosenPhotos.size, "photo")}") }
             lastVideo?.let { uri ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = K.s8)) {
@@ -240,7 +255,7 @@ fun StorageScreen(onBack: () -> Unit) {
                     com.kotobalens.data.PhotoCompressor.countWaiting(store.photos.listFiles()?.toList() ?: emptyList(), s.compressAfterDays)
                 }
             }
-            GroupItem { OutlinedButton(enabled = waiting > 0 && !busy, loading = progress.startsWith("Compressing"), onClick = {
+            GroupItem { OutlinedButton(enabled = waiting > 0 && !busy, loading = busy && progress.startsWith("Compressing"), onClick = {
                 scope.launch(Dispatchers.IO) { compressNow(store, s) }
             }) { Text(when { waiting < 0 -> "Counting…"; waiting == 0 -> "Nothing to compress"; else -> "Compress ${counted(waiting, "photo")}" }) } } }
 
@@ -285,7 +300,7 @@ fun StorageScreen(onBack: () -> Unit) {
                     val files = chosenPhotos
                     confirm = ""
                     scope.launch(Dispatchers.IO) {
-                        StorageJobs.progress.value = when (what) {
+                        StorageJobs.run("Deleting…") { when (what) {
                             "photos" -> store.deletePhotos(files).let { (d, k) ->
                                 "Deleted $d photos" + (if (k > 0) " (kept $k on flashcards)." else ".")
                             }
@@ -294,7 +309,7 @@ fun StorageScreen(onBack: () -> Unit) {
                                 "Deleted ${store.deleteEntries(from, to, HistoryKinds.TALK)} talk history items."
                             }
                             else -> "Deleted ${store.deleteEntries(from, to, HistoryKinds.SENTENCES)} sentences."
-                        }
+                        } }
                         picked = emptySet()
                         StorageJobs.changed.value++
                     }
@@ -306,14 +321,13 @@ fun StorageScreen(onBack: () -> Unit) {
 }
 
 /** Compresses old photos (from the button, or once a day if switched on). */
-fun compressNow(store: Store, s: Settings) {
-    StorageJobs.progress.value = "Compressing old photos…"
+suspend fun compressNow(store: Store, s: Settings) = StorageJobs.run("Compressing old photos…") {
     val r = com.kotobalens.data.PhotoCompressor.compressOld(store.photos.listFiles()?.toList() ?: emptyList(),
         s.compressAfterDays, com.kotobalens.data.PhotoCompressor.level(s.compressLevel)) { n, of ->
         if (n % 20 == 0 || n == of) StorageJobs.progress.value = "Compressing old photos… $n of $of…"
     }
-    StorageJobs.progress.value = "Compressed ${r.done} photos, saving ${mb(r.savedBytes)}."
     StorageJobs.changed.value++
+    "Compressed ${r.done} photos, saving ${mb(r.savedBytes)}."
 }
 
 private fun mb(bytes: Long): String =
