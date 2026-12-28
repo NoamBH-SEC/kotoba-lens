@@ -187,15 +187,7 @@ static void camOv3660Light(sensor_t *s, uint16_t hts, uint16_t vts) {
 
 static bool vidCameraInit() {
   camera_config_t c = {};
-  c.ledc_channel = LEDC_CHANNEL_0;
-  c.ledc_timer = LEDC_TIMER_0;
-  c.pin_d0 = 15; c.pin_d1 = 17; c.pin_d2 = 18; c.pin_d3 = 16;
-  c.pin_d4 = 14; c.pin_d5 = 12; c.pin_d6 = 11; c.pin_d7 = 48;
-  c.pin_xclk = 10; c.pin_pclk = 13; c.pin_vsync = 38; c.pin_href = 47;
-  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
-  c.pin_pwdn = -1; c.pin_reset = -1;
-  c.xclk_freq_hz = 20000000;           // 20 MHz divides the chip's 80 MHz exactly
-  c.pixel_format = PIXFORMAT_JPEG;
+  cameraPins(c);
   // Also sizes the frame buffers (width x height / 5 bytes each, unless given below)
   static const framesize_t sizes[VID_RES_MAX + 1] = { FRAMESIZE_HD, FRAMESIZE_HD, FRAMESIZE_FHD, FRAMESIZE_XGA,
                                                       FRAMESIZE_VGA, FRAMESIZE_HVGA, FRAMESIZE_VGA,
@@ -205,7 +197,6 @@ static bool vidCameraInit() {
   else if (vidRes == 3) c.jpeg_buffer_size = 230 * 1024;
   c.jpeg_quality = vidQNow = vidQuality;
   c.fb_count = 3;                      // a little slack while a frame is being copied
-  c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_WHEN_EMPTY; // every frame, in order
   if (esp_camera_init(&c) != ESP_OK) return false;
   sensor_t *s = esp_camera_sensor_get();
@@ -866,6 +857,16 @@ static long cardFreeNowMb() {
   return vidRec && !recFreeGuess ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1L : (long)cardFreeMb);
 }
 
+// A video's length, frame rate and size from its header (h: room for it), as the end of its line in either list.
+static int videoInfo(File &f, uint8_t *h, char *e, size_t size) {
+  uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
+  size_t got = f.read(h, AVI_HDR_LEN);
+  aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
+  float fps = scale ? (float)rate / scale : 0;
+  bool busy = recFileBusy() && strcmp(recPath + 7, f.name()) == 0;
+  return snprintf(e, size, ",\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s", fps > 0 ? slots / fps : 0.0f, fps, w, hh, busy ? "true" : "false");
+}
+
 static esp_err_t hList(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   httpd_resp_set_type(r, "application/json");
@@ -884,16 +885,11 @@ static esp_err_t hList(httpd_req_t *r) {
   for (File f = dir ? dir.openNextFile() : File(); f && count < 300 && !cardLetGo; f = dir.openNextFile()) {
     String n = f.name();
     if (!f.isDirectory() && goodName(n.c_str())) {
-      bool busy = recFileBusy() && strcmp(recPath + 7, n.c_str()) == 0;
-      uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
-      size_t got = f.read(h, sizeof h);
-      aviReadHeader(h, got, &w, &hh, &slots, &rate, &scale);
-      float fps = scale ? (float)rate / scale : 0;
-      float secs = fps > 0 ? slots / fps : 0;
       char e[160];
-      snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"b\":%lu,\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s}", count ? "," : "",
-               n.c_str(), (unsigned long)f.size(), secs, fps, w, hh, busy ? "true" : "false");
+      int k = snprintf(e, sizeof e, "%s{\"n\":\"%s\",\"b\":%lu", count ? "," : "", n.c_str(), (unsigned long)f.size());
+      videoInfo(f, h, e + k, sizeof e - k);
       js += e;
+      js += "}";
       count++;
     }
     f.close();
@@ -966,15 +962,7 @@ static esp_err_t hDir(httpd_req_t *r) {
       if (f.isDirectory()) k = snprintf(e, eSize, "%s{\"n\":\"%s\",\"d\":1}", count ? "," : "", name);
       else {
         k = snprintf(e, eSize, "%s{\"n\":\"%s\",\"b\":%lu,\"t\":%ld", count ? "," : "", name, (unsigned long)f.size(), (long)f.getLastWrite());
-        if (videos && goodName(f.name())) {
-          uint16_t w = 0, hh = 0; uint32_t slots = 0, rate = 0, scale = 1;
-          size_t got = f.read(xb->h, sizeof xb->h);
-          aviReadHeader(xb->h, got, &w, &hh, &slots, &rate, &scale);
-          float fps = scale ? (float)rate / scale : 0;
-          bool busy = recFileBusy() && strcmp(recPath + 7, f.name()) == 0;
-          k += snprintf(e + k, eSize - k, ",\"s\":%.1f,\"f\":%.1f,\"w\":%u,\"h\":%u,\"busy\":%s", fps > 0 ? slots / fps : 0.0f, fps, w, hh,
-                        busy ? "true" : "false");
-        }
+        if (videos && goodName(f.name())) k += videoInfo(f, xb->h, e + k, eSize - k);
         k += snprintf(e + k, eSize - k, "}");
       }
       if (k > 0 && k < (int)eSize) { js += e; count++; }
@@ -995,13 +983,12 @@ static esp_err_t hDir(httpd_req_t *r) {
   return httpd_resp_send_chunk(r, nullptr, 0);
 }
 
-// Sends one file from the card, or the part of it asked for (Range).
-static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type) {
+// Sends one file from the card, or the part of it asked for (Range). saveAs: the name a browser saves it under, or null.
+static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type, const char *saveAs) {
   if (recFileBusy() && strcasecmp(path, recPath) == 0) {
     httpd_resp_set_status(r, "409 Conflict");
     return httpd_resp_sendstr(r, "Still recording: stop the video first");
   }
-  if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   CardUse use;
   if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
   File f = card().open(path);
@@ -1010,10 +997,11 @@ static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type
   char range[48];
   bool partial = httpd_req_get_hdr_value_str(r, "Range", range, sizeof range) == ESP_OK && byteRange(range, size, &start, &end);
   uint32_t left = size ? end - start + 1 : 0;
-  char hdr[260];
+  char hdr[320];
   int hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
                     partial ? "206 Partial Content" : "200 OK", type, (unsigned long)left);
   if (partial) hl += snprintf(hdr + hl, sizeof hdr - hl, "Content-Range: bytes %lu-%lu/%lu\r\n", (unsigned long)start, (unsigned long)end, (unsigned long)size);
+  if (saveAs) hl += snprintf(hdr + hl, sizeof hdr - hl, "Content-Disposition: attachment; filename=\"%s\"\r\n", saveAs);
   hl += snprintf(hdr + hl, sizeof hdr - hl, "\r\n");
   const size_t B = 16384;
   uint8_t *buf = (uint8_t *)heap_caps_malloc(B, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -1034,7 +1022,9 @@ static esp_err_t sendCardFile(httpd_req_t *r, const char *path, const char *type
 static esp_err_t hFile(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
   if (!reqPath(r) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
-  return sendCardFile(r, xb->path, "application/octet-stream");
+  if (recFileBusy() && strcasecmp(xb->path, recPath) == 0) return sendCardFile(r, xb->path, "", nullptr);      // (says it's still recording)
+  if (cardFreeBusy) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
+  return sendCardFile(r, xb->path, "application/octet-stream", nullptr);
 }
 
 // Deletes one file. Never a folder, the video being recorded, or a photo waiting to be sent: the main loop may be
@@ -1070,47 +1060,7 @@ static esp_err_t hDownload(httpd_req_t *r) {
   name[i] = 0;
   if (!goodName(name) || !sdMounted) { httpd_resp_send_404(r); return ESP_OK; }
   String path = String("/video/") + name;
-  if (recFileBusy() && path == recPath) {
-    httpd_resp_set_status(r, "409 Conflict");
-    return httpd_resp_sendstr(r, "Still recording: stop the video first");
-  }
-  CardUse use;
-  if (!use.ok) { httpd_resp_set_status(r, "503 Busy"); return httpd_resp_sendstr(r, "busy"); }
-  File f = card().open(path);
-  if (!f) { httpd_resp_send_404(r); return ESP_OK; }
-  uint32_t size = f.size(), start = 0;
-  char range[48];
-  bool partial = false;
-  if (httpd_req_get_hdr_value_str(r, "Range", range, sizeof range) == ESP_OK) {
-    unsigned long s = 0;
-    if (sscanf(range, "bytes=%lu-", &s) == 1 && s < size) { start = s; partial = true; }
-  }
-  char hdr[400];
-  int hl;
-  if (partial)
-    hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/x-msvideo\r\nContent-Length: %lu\r\n"
-                  "Content-Range: bytes %lu-%lu/%lu\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
-                  "Connection: close\r\n\r\n", (unsigned long)(size - start), (unsigned long)start, (unsigned long)(size - 1),
-                  (unsigned long)size, name);
-  else
-    hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 200 OK\r\nContent-Type: video/x-msvideo\r\nContent-Length: %lu\r\n"
-                  "Accept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"%s\"\r\nConnection: close\r\n\r\n",
-                  (unsigned long)size, name);
-  const size_t B = 16384;
-  uint8_t *buf = (uint8_t *)heap_caps_malloc(B, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (!buf) buf = (uint8_t *)ps_malloc(B);
-  bool ok = buf && sendAll(r, (const uint8_t *)hdr, hl) && f.seek(start);
-  uint32_t left = size - start;
-  while (ok && left && !webQuit && !cardLetGo) {
-    size_t n = f.read(buf, left < B ? left : B);
-    if (n == 0) break;
-    ok = sendAll(r, buf, n);
-    left -= n;
-  }
-  free(buf);
-  f.close();
-  httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
-  return ESP_OK;
+  return sendCardFile(r, path.c_str(), "video/x-msvideo", name);
 }
 
 static esp_err_t hDelete(httpd_req_t *r) {
