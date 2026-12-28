@@ -10,7 +10,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }   // AnkiDroid API
+        // Only the AnkiDroid API comes from here, and nothing else can
+        exclusiveContent {
+            forRepository { maven { url = uri("https://jitpack.io") } }
+            filter { includeGroupByRegex("com\\.github\\.ankidroid(\\..*)?") }
+        }
     }
 }
 rootProject.name = "KotobaLens"
