@@ -31,16 +31,18 @@ class Settings private constructor(ctx: Context) {
     /** Secrets that couldn't be read or saved securely, by setting name, with a message safe to show. */
     val secretProblems = MutableStateFlow<Map<String, String>>(emptyMap())
     private fun secret(k: String): String = vault.get(k)
-    private fun setSecret(k: String, v: String) {
-        if (vault.set(k, v)) secretProblems.value = secretProblems.value - k
+    private fun setSecret(k: String, v: String): Boolean {
+        val saved = vault.set(k, v)
+        if (saved) secretProblems.value = secretProblems.value - k
         changes.value = changes.value + 1
+        return saved
     }
     private fun i(k: String, d: Int) = p.getInt(k, d)
     private fun f(k: String, d: Float) = p.getFloat(k, d)
     private fun b(k: String, d: Boolean) = p.getBoolean(k, d)
 
     // ---- Gemini ----
-    var apiKey: String get() = secret("apiKey"); set(v) = setSecret("apiKey", v.trim())
+    var apiKey: String get() = secret("apiKey"); set(v) { setSecret("apiKey", v.trim()) }
     var visionModels: String
         get() = s("visionModels", DEFAULT_VISION_MODELS); set(v) = edit { putString("visionModels", v.trim()) }
     var ttsModels: String
@@ -157,11 +159,14 @@ class Settings private constructor(ctx: Context) {
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { ClipNet(it.getString("s"), it.optString("p"), it.optBoolean("h")) } }
             }.getOrDefault(emptyList())
         }
-        set(v) {
-            val a = org.json.JSONArray()
-            for (n in v.distinctBy { it.ssid }) a.put(org.json.JSONObject().put("s", n.ssid).put("p", n.pass).put("h", n.hotspot))
-            setSecret("clipNetworks", a.toString())
-        }
+        set(v) { saveNetworks(v) }
+
+    /** False if they couldn't be encrypted: then nothing was saved. */
+    private fun saveNetworks(v: List<ClipNet>): Boolean {
+        val a = org.json.JSONArray()
+        for (n in v.distinctBy { it.ssid }) a.put(org.json.JSONObject().put("s", n.ssid).put("p", n.pass).put("h", n.hotspot))
+        return setSecret("clipNetworks", a.toString())
+    }
 
     private fun migrateNetworks(): List<ClipNet> {
         val list = buildList {
@@ -170,8 +175,8 @@ class Settings private constructor(ctx: Context) {
             val hs = s("hotspotSsid", "").trim()
             if (hs.isNotEmpty() && hs != home) add(ClipNet(hs, s("hotspotPass", ""), hotspot = true))
         }
-        clipNetworks = list
-        edit { remove("homeSsid"); remove("homeWifiPass"); remove("hotspotSsid"); remove("hotspotPass"); remove("videoNetwork") }
+        // (the old ones are plain text, but the only copy until the encrypted one is saved)
+        if (saveNetworks(list)) edit { remove("homeSsid"); remove("homeWifiPass"); remove("hotspotSsid"); remove("hotspotPass"); remove("videoNetwork") }
         return list
     }
 
@@ -275,7 +280,7 @@ class Settings private constructor(ctx: Context) {
     // ---- Updates ----
     /** Your GitHub repository, like "noam/kotoba-lens". */
     var githubRepo: String get() = s("githubRepo", ""); set(v) = edit { putString("githubRepo", v.trim().removePrefix("https://github.com/").trim('/')) }
-    var githubToken: String get() = secret("githubToken"); set(v) = setSecret("githubToken", v.trim())
+    var githubToken: String get() = secret("githubToken"); set(v) { setSecret("githubToken", v.trim()) }
 
     // ---- The paired clip ----
     var deviceAddress: String get() = s("deviceAddress", ""); set(v) = edit { putString("deviceAddress", v) }
