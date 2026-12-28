@@ -209,9 +209,15 @@ class Settings private constructor(ctx: Context) {
     var flipHorizontal: Boolean get() = b("flipHorizontal", b("cameraFlip", false)); set(v) = edit { putBoolean("flipHorizontal", v) }
     /** Delete a video from the clip's card once it's safely on the phone. */
     var videoDeleteAfter: Boolean get() = b("videoDeleteAfter", false); set(v) = edit { putBoolean("videoDeleteAfter", v) }
-    /** Names of clip videos already downloaded to the phone. */
-    var videoDownloaded: Set<String> get() = p.getStringSet("videoDownloaded", emptySet()) ?: emptySet()
-        set(v) = edit { putStringSet("videoDownloaded", v.toSet()) }
+    /** Names of clip videos already downloaded to the phone, oldest first. (Before 2.0.160 a set without an order, "videoDownloaded".) */
+    val videoDownloaded: List<String> get() = p.getString("videosDownloaded", null)?.let { t ->
+        runCatching { org.json.JSONArray(t).let { a -> (0 until a.length()).map(a::getString) } }.getOrNull()
+    } ?: p.getStringSet("videoDownloaded", null)?.sorted() ?: emptyList()
+    /** Remembers one more; the oldest are forgotten past 500. */
+    fun addVideoDownloaded(name: String) = synchronized(this) {
+        val all = (videoDownloaded - name + name).takeLast(500)
+        edit { putString("videosDownloaded", org.json.JSONArray(all).toString()).remove("videoDownloaded") }
+    }
     /** Live view: scale the picture up to fill the screen (off: shown at its own size, pixel for pixel). */
     var liveUpscale: Boolean get() = b("liveUpscale", true); set(v) = edit { putBoolean("liveUpscale", v) }
     /** The clip listens for the "Hi ESP" wake word (recognised on the clip itself). */

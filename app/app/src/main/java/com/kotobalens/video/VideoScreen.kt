@@ -190,7 +190,7 @@ fun VideoScreen(onBack: () -> Unit) {
             !l.card -> Panel { Hint("No microSD card in the clip.") }
             l.files.isEmpty() -> Panel { Hint("No videos yet.") }
             else -> {
-                val done = s.videoDownloaded
+                val done = remember(s.videoDownloaded.size, changed) { s.videoDownloaded.toSet() }
                 val got = l.files.count { it.name in done }
                 Hint("${counted(l.files.size, "video")}, $got downloaded" +
                     (if (l.freeMb >= 0) ", ${"%.1f".format(l.freeMb / 1024.0)} GB free" else ""), Modifier.padding(start = K.s16, bottom = K.s4))

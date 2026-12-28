@@ -323,7 +323,7 @@ fun StorageScreen(onBack: () -> Unit) {
 /** Compresses old photos (from the button, or once a day if switched on). */
 suspend fun compressNow(store: Store, s: Settings) = StorageJobs.run("Compressing old photos…") {
     val r = com.kotobalens.data.PhotoCompressor.compressOld(store.photos.listFiles()?.toList() ?: emptyList(),
-        s.compressAfterDays, com.kotobalens.data.PhotoCompressor.level(s.compressLevel)) { n, of ->
+        s.compressAfterDays, com.kotobalens.data.PhotoCompressor.level(s.compressLevel), store::replacePhoto) { n, of ->
         if (n % 20 == 0 || n == of) StorageJobs.progress.value = "Compressing old photos… $n of $of…"
     }
     StorageJobs.changed.value++

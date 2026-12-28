@@ -30,8 +30,9 @@ object PhotoCompressor {
     /**
      * Compresses every untagged photo older than [olderThanDays]. Photos already tagged are skipped.
      * If compressing wouldn't make a photo smaller, the original is kept and just tagged.
+     * [replace] puts the smaller one in its place, and says false if the photo has been deleted meanwhile.
      */
-    fun compressOld(photos: List<File>, olderThanDays: Int, level: Level, progress: (Int, Int) -> Unit): Result {
+    fun compressOld(photos: List<File>, olderThanDays: Int, level: Level, replace: (File, ByteArray) -> Boolean, progress: (Int, Int) -> Unit): Result {
         val cutoff = System.currentTimeMillis() - olderThanDays * 86_400_000L
         val todo = photos.filter { f -> (f.name.removeSuffix(".jpg").toLongOrNull() ?: f.lastModified()) < cutoff }
             .filterNot { isCompressed(it) }
@@ -43,9 +44,7 @@ object PhotoCompressor {
                 val smaller = recompress(original, level)
                 val body = if (smaller != null && smaller.size < original.size) smaller else original
                 val tagged = withTag(body) ?: return@runCatching
-                val tmp = File(f.parentFile, f.name + ".tmp")
-                tmp.writeBytes(tagged)
-                if (tmp.renameTo(f)) { done++; saved += before - tagged.size } else tmp.delete()
+                if (replace(f, tagged)) { done++; saved += before - tagged.size }
             }
             progress(i + 1, todo.size)
         }

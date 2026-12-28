@@ -142,6 +142,13 @@ class Store(ctx: Context) {
     fun today(): String = LocalDate.now().toString()
     fun dayOf(t: Long): String = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
+    /** Puts a smaller copy in a photo's place. False if the photo is gone: one you deleted must not come back. */
+    fun replacePhoto(f: File, jpeg: ByteArray): Boolean = synchronized(lock) {
+        if (!f.exists()) return false
+        TextFiles.writeAtomically(f, jpeg)
+        true
+    }
+
     fun savePhoto(jpeg: ByteArray, time: Long): String {
         val name = "$time.jpg"
         TextFiles.writeAtomically(File(photos, name), jpeg)
