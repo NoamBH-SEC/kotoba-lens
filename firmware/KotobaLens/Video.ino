@@ -1110,6 +1110,7 @@ static esp_err_t hDelete(httpd_req_t *r) {
 // needs no USB install). Body: the srmodels.bin file; header X-Sha256: its SHA-256. Written block by
 // block, read back and checked, then the clip restarts to use it.
 volatile bool modelBusy = false;
+static volatile bool videoServersStopping = false;   // the servers are being stopped: requests under way give up
 volatile uint32_t modelRestartAt = 0;
 static esp_err_t hModel(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
@@ -1127,19 +1128,27 @@ static esp_err_t hModel(httpd_req_t *r) {
   if (len < 1024 || len > p->size || strlen(want) != 64) return fail("400 Bad Request", "Speech model: wrong size or no checksum");
   if (vidRec || otaActive) return fail("409 Conflict", "Speech model: busy (recording or updating), try again later");
   modelBusy = true;                              // voiceLoop stops voice commands (they read the old model)
-  for (int i = 0; i < 300 && voiceUsingModel(); i++) delay(50);
+  for (int i = 0; i < 300 && voiceUsingModel() && !videoServersStopping; i++) delay(50);
   if (voiceUsingModel()) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
   sendLog("Speech model: receiving from the phone");
   uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!buf) return fail("500 Internal Server Error", "Speech model: out of memory");
   size_t got = 0, erased = 0;
+  auto broke = [&]() {
+    free(buf);
+    return fail("400 Bad Request", erased ? "Speech model: the transfer broke off. The old model is already erased, so install it again"
+                                          : "Speech model: the transfer broke off; nothing was changed");
+  };
+  uint32_t lastData = millis();
   // The first 4 bytes (how many models there are) are written last: until then the partition reads as empty, so a
   // transfer cut off by anything, a power cut included, is never loaded as a model
   uint8_t head[4] = {0xFF, 0xFF, 0xFF, 0xFF};
   while (got < len) {
     int n = httpd_req_recv(r, (char *)buf, len - got < 4096 ? len - got : 4096);
-    if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
-    if (n <= 0) { free(buf); return fail("400 Bad Request", "Speech model: the transfer broke off; nothing used"); }
+    // (the phone may be gone for good, and httpd_stop waits for this)
+    if (n == HTTPD_SOCK_ERR_TIMEOUT && !videoServersStopping && millis() - lastData < 30000) continue;
+    if (n <= 0 || videoServersStopping) return broke();
+    lastData = millis();
     while (erased < got + n) {                  // erase 64 KB ahead of the writing
       size_t e = p->size - erased < 65536 ? p->size - erased : 65536;
       if (esp_partition_erase_range(p, erased, e) != ESP_OK) { free(buf); return fail("500 Internal Server Error", "Speech model: flash erase failed"); }
@@ -1263,8 +1272,10 @@ void videoServersStart() {
 }
 
 void videoServersStop() {
+  videoServersStopping = true;
   fastFilesStop();
   if (httpLive) { httpd_stop(httpLive); httpLive = nullptr; }
   if (httpFiles) { httpd_stop(httpFiles); httpFiles = nullptr; }
+  videoServersStopping = false;
   vidStreamers = 0;
 }
