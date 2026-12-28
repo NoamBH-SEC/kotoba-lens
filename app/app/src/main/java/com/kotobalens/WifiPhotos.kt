@@ -54,7 +54,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
 
     fun hasLocation(): Boolean = androidx.core.content.ContextCompat.checkSelfPermission(ctx,
         android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    private fun locationOn(): Boolean = runCatching {
+    internal fun locationOn(): Boolean = runCatching {
         ctx.getSystemService(android.location.LocationManager::class.java)?.let {
             androidx.core.location.LocationManagerCompat.isLocationEnabled(it) } ?: true
     }.getOrDefault(true)

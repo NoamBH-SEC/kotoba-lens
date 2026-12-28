@@ -1,6 +1,7 @@
 package com.kotobalens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,9 +50,12 @@ fun ClipNetworks(s: Settings) {
     val nets = s.clipNetworks
     val hasLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
+    var refused by remember { mutableStateOf(false) }
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         NarratorService.instance?.wifi?.locationAllowed(); tick++
+        refused = it.values.none { ok -> ok }
     }
+    OnResume { if (now == null) NarratorService.instance?.wifi?.locationAllowed(); tick++ }      // (back from Android's settings: look again at once)
 
     Group("Networks", footer = "The clip joins the Wi-Fi your phone is on, once it's saved here. It needs 2.4 GHz.") {
         for (n in nets) ListRow(n.ssid, sub = if (n.hotspot) "Your phone's hotspot, for when it isn't on Wi-Fi" else if (n.ssid == now) "Your phone is on it now" else "",
@@ -59,12 +63,21 @@ fun ClipNetworks(s: Settings) {
 
         // The phone's current network, ready to add with one password
         when {
-            !hasLocation || now == null -> GroupItem {
+            !hasLocation -> GroupItem {
                 Text("Android needs Location to say which Wi-Fi the phone is on.", style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = {
-                    askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }, modifier = Modifier.padding(top = K.s12)) { Text("Allow Location") }
+                    // (refused for good, Android no longer asks: only its own page can change that)
+                    if (refused) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }
+                    else askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }, modifier = Modifier.padding(top = K.s12)) { Text(if (refused) "Open the app's permissions" else "Allow Location") }
             }
+            NarratorService.instance == null -> GroupItem { Hint("Connect on Home to add the Wi-Fi the phone is on.") }
+            now == null && NarratorService.instance?.wifi?.locationOn() == false -> GroupItem {
+                Text("Location is off on this phone, so Android won't say which Wi-Fi it's on.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } },
+                    modifier = Modifier.padding(top = K.s12)) { Text("Turn on Location") }
+            }
+            now == null -> GroupItem { Hint("Android hasn't said yet which Wi-Fi the phone is on. This updates by itself.") }
             now.isEmpty() -> GroupItem { Hint("The phone isn't on Wi-Fi now" + (if (nets.any { it.hotspot }) ", so the clip uses your hotspot." else ".")) }
             nets.none { it.ssid == now } -> GroupItem {
                 var pass by remember(now) { mutableStateOf("") }
