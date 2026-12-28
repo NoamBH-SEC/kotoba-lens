@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -305,18 +306,18 @@ fun EmptyState(title: String, body: String, action: (@Composable () -> Unit)? = 
 // ============================================================================ inputs
 @Composable
 fun SwitchRow(label: String, hint: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .then(rowPadding(if (hint.isEmpty()) 4.dp else 10.dp)), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = K.s16)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             if (hint.isNotEmpty()) Hint(hint, Modifier.padding(top = 2.dp))
         }
-        KSwitch(checked, onChange, enabled)
+        KSwitch(checked, null, enabled)           // (the whole row is the switch: one thing for TalkBack, not two)
     }
 }
 
 @Composable
-fun KSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) =
+fun KSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = true) =
     Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, colors = SwitchDefaults.colors(
         checkedTrackColor = K.Accent, checkedThumbColor = K.OnAccent, checkedBorderColor = K.Accent,
         uncheckedTrackColor = K.ElementBg, uncheckedThumbColor = K.Solid, uncheckedBorderColor = K.Border))

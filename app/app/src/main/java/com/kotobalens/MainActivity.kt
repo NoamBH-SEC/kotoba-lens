@@ -116,6 +116,8 @@ class MainActivity : ComponentActivity() {
             com.kotobalens.assist.Reminders.load(this@MainActivity)
             runCatching { com.kotobalens.assist.Alerts.recover(this@MainActivity) }
         }
+        com.kotobalens.ui.K.palette = com.kotobalens.ui.paletteFor(Settings.get(this).theme, resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         setContent {
             val ver by settings.changes.collectAsState()
             ver.hashCode()

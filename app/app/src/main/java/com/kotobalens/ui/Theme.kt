@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -159,7 +160,8 @@ fun paletteFor(choice: String, systemDark: Boolean) = when (choice) {
 @Composable
 fun KotobaTheme(choice: String, content: @Composable () -> Unit) {
     val p = paletteFor(choice, isSystemInDarkTheme())
-    K.palette = p
+    // (after this frame, not in the middle of it; the first palette is set before anything is drawn: see MainActivity)
+    if (K.palette !== p) SideEffect { K.palette = p }
     MaterialTheme(colorScheme = schemeOf(p), typography = type, shapes = shapes) {
         Surface(Modifier.fillMaxSize(), color = p.AppBg, contentColor = p.Text) { content() }
     }
