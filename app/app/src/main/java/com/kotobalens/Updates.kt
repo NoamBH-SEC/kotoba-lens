@@ -86,11 +86,22 @@ private fun installApp(ctx: android.content.Context) {
     }
 }
 
-/** Sends the new firmware to the clip. Runs in the service, so leaving the screen doesn't stop it. */
-private fun installClip() {
+/**
+ * Why the clip can't be updated just now, or "". An update restarts the clip and takes its Wi-Fi, so what it is
+ * doing goes first.
+ */
+internal fun clipUpdateWaits(video: String, downloading: Boolean): String =
+    if (video.startsWith("rec")) "After the recording" else if (downloading) "After the download" else ""
+
+/**
+ * Sends [r]'s firmware to the clip: the only way to start that, so there is never more than one at a time. Runs in
+ * the service, so leaving the screen doesn't stop it.
+ */
+internal fun installClip(r: Updater.Release) {
     val svc = service() ?: return
     val b = svc.ble ?: return
-    val r = latestRelease.value ?: return
+    val wait = clipUpdateWaits(AppState.clipVideo.value, com.kotobalens.video.VideoJobs.needsClip())
+    if (wait.isNotEmpty()) { AppState.update.value = "$wait, the clip can be updated."; return }
     if (!AppState.updating.compareAndSet("", "clip")) return
     svc.scope.launch {
         AppState.update.value = try { svc.updater.updateClip(b, r) { AppState.update.value = it } }
@@ -131,8 +142,7 @@ internal fun UpdateCard() {
     if (trial.isNotEmpty()) LaunchedEffect(trial) { kotlinx.coroutines.delay(10 * 60_000L); AppState.clipTrial.value = "" }
     val step = updateStep(newest, app, fw, conn == AppState.Conn.READY, trial, updating)
     if (step.isEmpty() || (step == "app" || step == "clip") && later.value == newest) return
-    // An update restarts the clip and takes its Wi-Fi, so what it is doing goes first
-    val wait = if (step != "clip") "" else if (video.startsWith("rec")) "After the recording" else if (queue.isNotEmpty() && com.kotobalens.video.VideoJobs.needsClip()) "After the download" else ""
+    val wait = if (step != "clip") "" else clipUpdateWaits(video, queue.isNotEmpty() && com.kotobalens.video.VideoJobs.needsClip())
     Column(Modifier.fillMaxWidth().padding(top = K.s8).clip(K.panel).background(K.Panel).padding(start = K.s16, end = K.s8, top = K.s8, bottom = K.s8)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(top = K.s4, bottom = K.s4, end = K.s12)) {
@@ -152,7 +162,7 @@ internal fun UpdateCard() {
                 if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = K.TextMuted, modifier = Modifier.padding(top = 2.dp))
             }
             if (step == "app" || step == "clip") {
-                Button(onClick = { tapped = true; if (step == "app") installApp(ctx) else installClip() }, enabled = wait.isEmpty()) { Text("Update") }
+                Button(onClick = { tapped = true; if (step == "app") installApp(ctx) else latestRelease.value?.let { installClip(it) } }, enabled = wait.isEmpty()) { Text("Update") }
                 IconAction(KIcons.Close, "Not now", { later.value = newest ?: "" })
             }
         }
@@ -195,7 +205,7 @@ fun UpdatesSection(title: String = "") {
     Line("Clip firmware", fw.ifEmpty { "Connect the clip to see it" },
         when { release == null -> ""; clipOld && fw.isNotEmpty() -> "${release.version} is out"; clipOld -> ""; else -> upToDate },
         if (clipOld) ({
-            Button(onClick = { installClip() }, enabled = ready && updating.isEmpty()) { Text("Install ${release!!.version}") }
+            Button(onClick = { installClip(release!!) }, enabled = ready && updating.isEmpty()) { Text("Install ${release!!.version}") }
         }) else null)
     ListRow("Check for updates", trailing = { if (progress == "Checking…") androidx.compose.material3.CircularProgressIndicator(
         Modifier.size(18.dp), strokeWidth = 2.dp, color = K.AccentText) }) { checkForUpdates(ctx) }

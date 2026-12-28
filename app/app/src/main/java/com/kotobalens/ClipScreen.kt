@@ -55,6 +55,7 @@ fun ClipScreen() {
     val wifiState by AppState.clipWifi.collectAsState()
     val ip by AppState.clipIp.collectAsState()
     val progress by AppState.update.collectAsState()
+    val updating by AppState.updating.collectAsState()
     var older by remember { mutableStateOf<List<Updater.Release>>(emptyList()) }
     var sdMsg by remember { mutableStateOf("") }
     var confirmForget by remember { mutableStateOf(false) }
@@ -143,11 +144,7 @@ fun ClipScreen() {
                         Text(r.version, style = MaterialTheme.typography.titleSmall)
                         Text(r.date + (if (r.version == fw) ", on the clip now" else ""), style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
                     }
-                    if (r.version != fw) TextButton(onClick = {
-                        val svc = service() ?: return@TextButton
-                        val b = svc.ble ?: return@TextButton
-                        svc.scope.launch { AppState.update.value = svc.updater.updateClip(b, r) { AppState.update.value = it } }
-                    }, enabled = ready) { Text("Install") }
+                    if (r.version != fw) TextButton(onClick = { installClip(r) }, enabled = ready && updating.isEmpty()) { Text("Install") }
                 }
                 if (r.notes.isNotBlank()) Text(r.notes.replace("**", "").take(160), style = MaterialTheme.typography.bodySmall, color = K.TextMuted,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = K.s4))

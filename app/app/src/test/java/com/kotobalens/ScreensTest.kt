@@ -221,6 +221,10 @@ class ScreensTest {
         says("App update 99.0.1"); assertTrue(shown("Clip update 99.0.1").isEmpty())
         AppState.clipWentBack.value = false; latestRelease.value = null
     }
+    @Test fun aClipUpdateWaitsForWhatTheClipIsDoing() {
+        assertTrue(clipUpdateWaits("rec", false) == "After the recording" && clipUpdateWaits("rec+live", true) == "After the recording")
+        assertTrue(clipUpdateWaits("off", true) == "After the download" && clipUpdateWaits("off", false) == "" && clipUpdateWaits("live", false) == "")
+    }
     @Test fun theUpdateCardIsOnlyThereWhenItIsNeeded() {
         assertTrue(updateStep(null, "2.0.1", "2.0.1", true, "", "") == "")
         assertTrue(updateStep("2.0.9", "2.0.9", "2.0.9", true, "", "") == "")
