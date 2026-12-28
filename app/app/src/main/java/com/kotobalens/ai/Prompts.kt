@@ -268,10 +268,10 @@ object Prompts {
                 "at their level" + (if (s.polite) ", polite form" else ", casual form") + ") with its reading in " +
                 "hiragana in \"reading\"; it is spoken in a Japanese voice right after \"say\". Otherwise leave " +
                 "both empty.\n"
-            else "- Answer in the language they used.\n") +
+            else "- Answer in the language they used, and give its two-letter code in \"lang\" (en, es, ja...).\n") +
             "- Keep it short" + (if (typed == null) ": it's heard through earbuds while walking around" else "") + ".\n" +
             "\nReply only with JSON: {\"intent\": one of the names above" + (if (typed == null) ", \"heard\": string" else "") +
-            ", \"say\": string" + (if (japanese) ", \"say_ja\": string, \"reading\": string" else "") +
+            ", \"say\": string" + (if (japanese) ", \"say_ja\": string, \"reading\": string" else ", \"lang\": string") +
             "} and, only for the intents that have them, \"items\", \"target\", \"add_seconds\", \"event\", \"from\", \"to\", \"terms\", \"item\", " +
             "\"place\" and \"remember\"."
         return sys to (nowText() + "\n" + recentTalk(recent) + recentAnswers(recent.takeLast(5)) + "\n" +

@@ -27,8 +27,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 
-/** Something to say out loud. */
-class Say(val text: String, val english: Boolean)
+/** Something to say out loud. [lang]: its language ("es"), if it's neither English nor Japanese; those have [english]. */
+class Say(val text: String, val english: Boolean, val lang: String = "") {
+    companion object {
+        /** An answer in whatever language it was asked in: [code] as the AI gave it, "" or nonsense for English. */
+        fun answer(text: String, code: String): Say {
+            val lang = Locale.forLanguageTag(code.trim().replace('_', '-')).language
+            return Say(text, lang != "ja", if (lang == "en" || lang == "ja") "" else lang)
+        }
+    }
+}
 
 /**
  * Turns text into speech and plays it.
@@ -78,7 +86,9 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
 
     private suspend fun synthOnce(s: Say, slow: Boolean): Pcm? {
         val t = androidTts() ?: return null
-        t.language = if (s.english) Locale.US else Locale.JAPAN
+        // (a language this phone has no voice for: the English one, as before)
+        if (s.lang.isEmpty() || t.setLanguage(Locale.forLanguageTag(s.lang)) < TextToSpeech.LANG_AVAILABLE)
+            t.language = if (s.english) Locale.US else Locale.JAPAN
         t.setSpeechRate((if (s.english) settings.androidRate else settings.japaneseRate) * (if (slow) 0.75f else 1f))
         t.setPitch(1.0f)
         val file = File(ctx.cacheDir, "tts-${System.identityHashCode(this)}.wav")    // (its own: a reminder may be speaking too)

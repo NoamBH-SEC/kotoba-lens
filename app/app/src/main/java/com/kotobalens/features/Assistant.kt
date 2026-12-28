@@ -180,13 +180,13 @@ class Assistant(
         val say = o.str("say").trim()
         if (say.isEmpty() && ja.isEmpty()) return confirm(heard, "I don't have an answer for that.", ok = false)
         if (claims(say)) return confirm(heard, "I didn't catch what to do, so nothing was added or changed. Say it another way, like: set a timer for 10 minutes.", ok = false)
-        return tell(heard, say, ja, reading, model, aloud = !typed)
+        return tell(heard, say, ja, reading, model, aloud = !typed, lang = if (japanese) "en" else o.str("lang"))
     }
 
     // ================================================================== saying things
     /** An answer: shown, kept in History, and said (unless you typed). */
     private suspend fun tell(heard: String, say: String, ja: String = "", reading: String = "", model: String = "", aloud: Boolean = true,
-                             photo: String = "", kind: String = "voice"): String {
+                             photo: String = "", kind: String = "voice", lang: String = "en"): String {
         val sub = if (say.isNotEmpty() && ja.isNotEmpty()) ja + (if (reading.isNotEmpty() && reading != ja) "  ($reading)" else "") else ""
         AppState.talkAdd(heard, say.ifEmpty { ja }, sub, photo)
         val e = Entry(System.currentTimeMillis(), kind, ja, reading, say, "", heard, model, photo)
@@ -194,7 +194,7 @@ class Assistant(
         AppState.last.value = e
         if (aloud) {
             AppState.busy.value = "Speaking…"
-            speech.speak(listOfNotNull(Say(say, true).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
+            speech.speak(listOfNotNull(Say.answer(say, lang).takeIf { say.isNotEmpty() }, Say(ja, false).takeIf { ja.isNotEmpty() }))
         }
         return say.ifEmpty { ja }
     }
