@@ -245,6 +245,10 @@ bool talkFromLoop();
 void talkInit();
 void startRecording(uint16_t maxMs, uint8_t purpose, bool untilQuiet = false);
 
+// Speech on the clip's speaker (Audio.ino)
+void speechStep();
+void speechStop();
+
 // Full speed while video or voice commands run, and the whole time Wi-Fi is on: changing the processor
 // speed while Wi-Fi is connected made the clip drop off Wi-Fi (switching voice commands on did exactly that).
 // So the speed only ever changes while Wi-Fi is off; with Wi-Fi on it stays at full speed.
@@ -433,6 +437,7 @@ void loop() {
   voiceLoop();
   autoCheck();
   sdSendOne();
+  speechStep();
 
   if (millis() - lastBatteryMs > 60000) {
     lastBatteryMs = millis();

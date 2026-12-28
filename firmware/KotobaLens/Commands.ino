@@ -124,6 +124,7 @@ void handleCommand(const uint8_t *d, size_t n) {
       spkBuf = nullptr;
       spkLen = 0;
       break;
+    case CMD_SPK_STOP: free(spkBuf); spkBuf = nullptr; spkLen = 0; speechStop(); break;
     case CMD_BEEP: beepKind(n > 1 ? d[1] : 0); break;
     case CMD_OTA_BEGIN:
       if (n >= 37) {
@@ -132,6 +133,7 @@ void handleCommand(const uint8_t *d, size_t n) {
         memcpy(otaSha, d + 5, 32);
         const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
         if (otaSize == 0 || !next || otaSize > next->size) { sendOtaAck(0, OTA_TOO_BIG); break; }
+        speechStop();
         videoStopAll();                          // frees the video and voice memory for the update
         voiceStopAll();
         otaBuf = (uint8_t *)ps_malloc(otaSize);

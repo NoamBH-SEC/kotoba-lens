@@ -149,18 +149,25 @@ volatile bool spkBusy = false;
 volatile uint32_t spkQuietUntil = 0;
 static void spkDone() { spkQuietUntil = millis() + 600; spkBusy = false; }
 
-void playBuffer() {
-  if (!spkOk || !spkBuf || spkLen == 0) return;
-  spkBusy = true;
-  setSpkRate(spkRate);
+// Speech from the phone plays on its own task, so the clip goes on doing everything else meanwhile, and it can be
+// stopped. The main loop starts it and is the only one that beeps; the two never use the speaker at the same time.
+struct Speech { uint8_t *buf; uint32_t len; uint16_t rate; uint8_t codec; };
+static Speech spkNow = {}, spkNext = {};            // playing (the task's until spkPlaying is false), and waiting
+static std::atomic<bool> spkPlaying{false}, spkStopNow{false};
+static TaskHandle_t spkTaskH = nullptr;
+static uint8_t beepNext = 0;                        // a beep asked for while it played (its kind + 1), for after it
+
+static void playSpeech() {                           // (spkNow)
+  const Speech &p = spkNow;
+  setSpkRate(p.rate);
   const int vol = (int)(cfg.volume * 256);
   int16_t out[512];
-  size_t samples = spkCodec == CODEC_MULAW ? spkLen : spkLen / 2;
+  size_t samples = p.codec == CODEC_MULAW ? p.len : p.len / 2;
   size_t i = 0;
-  while (i < samples) {
+  while (i < samples && !spkStopNow) {
     size_t n = 0;
     while (n < 512 && i < samples) {
-      int32_t s = spkCodec == CODEC_MULAW ? muLawDecode(spkBuf[i]) : (int16_t)get16(spkBuf + 2 * i);
+      int32_t s = p.codec == CODEC_MULAW ? muLawDecode(p.buf[i]) : (int16_t)get16(p.buf + 2 * i);
       int16_t v = (int16_t)((s * vol) >> 8);
       out[n++] = v; out[n++] = v;
       i++;
@@ -170,6 +177,47 @@ void playBuffer() {
   memset(out, 0, sizeof(out));
   for (int k = 0; k < 4; k++) spk.write((const uint8_t *)out, sizeof(out));
   spkDone();
+}
+
+static void spkFinish() {
+  playSpeech();
+  free(spkNow.buf);
+  spkNow = {};
+  spkPlaying = false;                               // last: the main loop may use the speaker from here on
+}
+static void spkTask(void *) {
+  while (true) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); spkFinish(); }
+}
+
+// All of it has arrived (CMD_SPK_END): play it, after what is playing now.
+void playBuffer() {
+  if (!spkOk || !spkBuf || spkLen == 0) return;
+  free(spkNext.buf);
+  spkNext = {spkBuf, spkLen, spkRate, spkCodec};
+  spkBuf = nullptr;                                 // (it's freed when it has played)
+  speechStep();
+}
+
+// Main loop: starts what is waiting once the speaker is free.
+void speechStep() {
+  if (spkPlaying) return;
+  if (beepNext) { uint8_t k = beepNext - 1; beepNext = 0; beepKind(k); }
+  if (!spkNext.buf) return;
+  spkNow = spkNext; spkNext = {};
+  spkStopNow = false;
+  spkBusy = true;
+  spkPlaying = true;
+  // (its stack in PSRAM: ordinary memory is scarce. Made at the first speech and kept)
+  if (!spkTaskH && xTaskCreatePinnedToCoreWithCaps(spkTask, "speech", 4096, nullptr, 3, &spkTaskH, 1,
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) spkTaskH = nullptr;
+  if (spkTaskH) xTaskNotifyGive(spkTaskH);
+  else spkFinish();                                 // no memory for the task: play it here, as before
+}
+
+// Stops it within a tenth of a second, and forgets what was waiting.
+void speechStop() {
+  free(spkNext.buf); spkNext = {};
+  if (spkPlaying) spkStopNow = true;
 }
 
 void beep(int hz, int ms) {
@@ -192,6 +240,7 @@ void beep(int hz, int ms) {
 }
 
 void beepKind(uint8_t kind) {
+  if (spkPlaying) { beepNext = kind + 1; return; }   // after the speech
   switch (kind) {
     case 1: beep(660, 90); delay(50); beep(880, 120); break;    // ready / resumed
     case 2: beep(880, 90); delay(50); beep(440, 150); break;    // paused
