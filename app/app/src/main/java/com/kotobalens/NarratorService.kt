@@ -70,6 +70,7 @@ class NarratorService : Service(), BleClient.Listener {
 
         private const val NOTIFICATION_ID = 1
         private const val PRIVACY_NOTIFICATION_ID = 4101
+        private const val CANNOT_RUN_ID = 4102
         private const val RECONNECT_GRACE_MS = 60_000L
     }
 
@@ -117,7 +118,9 @@ class NarratorService : Service(), BleClient.Listener {
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
         createChannel()
-        goForeground(notification("Starting…").also { lastText = "Starting…" })
+        val shown = goForeground(notification("Starting…").also { lastText = "Starting…" })
+        if (!shown || !bluetoothAllowed()) { cannotRun(shown); return }
+        getSystemService(NotificationManager::class.java).cancel(CANNOT_RUN_ID)
         instance = this
         AppState.running.value = true
         ble = BleClient(this, scope, this).also { it.start() }
@@ -212,6 +215,7 @@ class NarratorService : Service(), BleClient.Listener {
     private var lostAt = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (stopping) return START_NOT_STICKY              // (it couldn't start: see cannotRun)
         // Android restarting the service by itself (no intent) carries on as before; anything you start doesn't
         if (!started) {
             started = true
@@ -237,12 +241,12 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.running.value = false
         ble?.stop()
         if (::wifi.isInitialized) wifi.stop()   // unregisters its network callback (it holds this service)
-        buds.stop()
-        watch.stop()
+        if (::buds.isInitialized) buds.stop()
+        if (::watch.isInitialized) watch.stop()
         speech.shutdown()
         scope.cancel()
         AppState.conn.value = Conn.OFF
-        watch.push()            // the watch would otherwise go on showing "Connected"
+        if (::watch.isInitialized) watch.push()            // the watch would otherwise go on showing "Connected"
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         super.onDestroy()
@@ -296,14 +300,34 @@ class NarratorService : Service(), BleClient.Listener {
      * Runs as a foreground service: "connected device" for the clip, plus "location" when private places are
      * set and location is allowed (so the privacy pause can check where you are with the screen off).
      */
-    fun goForeground(n: Notification) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() &&
-                com.kotobalens.privacy.PrivacyGuard.hasPermission(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            try { startForeground(NOTIFICATION_ID, n, type) }
-            catch (e: Exception) { startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
-        } else startForeground(NOTIFICATION_ID, n)
+    /** False if Android won't let it run (then it says so in the log). */
+    fun goForeground(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTIFICATION_ID, n); return true }
+        val clip = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val location = com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty() && com.kotobalens.privacy.PrivacyGuard.hasPermission(this)
+        for (type in if (location) listOf(clip or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, clip) else listOf(clip)) {
+            try { startForeground(NOTIFICATION_ID, n, type); return true }
+            catch (e: Exception) { AppState.log("Android didn't let the service run (${e.javaClass.simpleName})") }
+        }
+        return false
+    }
+
+    private fun bluetoothAllowed() = Build.VERSION.SDK_INT < 31 || listOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN)
+        .all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+
+    /** It can't run, for example because Bluetooth isn't allowed any more: says so and stops, instead of crashing. */
+    private fun cannotRun(shown: Boolean) {
+        stopping = true
+        val text = if (bluetoothAllowed()) "Android didn't let Kotoba Lens run in the background. Open the app and tap Connect."
+            else "Kotoba Lens isn't allowed to use Bluetooth. Open the app and allow Nearby devices."
+        AppState.log(text)
+        // A service that was started has to show itself for a moment before it may stop, or Android closes the app
+        if (!shown && Build.VERSION.SDK_INT >= 34) runCatching { startForeground(NOTIFICATION_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE) }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        getSystemService(NotificationManager::class.java).notify(CANNOT_RUN_ID, Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Kotoba Lens stopped").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     /** Runs work with the phone kept awake until it finishes. */
