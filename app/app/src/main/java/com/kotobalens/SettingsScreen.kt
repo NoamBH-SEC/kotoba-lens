@@ -225,7 +225,7 @@ private fun SettingsPage(id: String, s: Settings) {
         "away" -> Group(footer = "Needs a microSD card in the clip. Photos are sent when the phone is back.") {
             SwitchRow("Keep photos while the phone is away", "", s.sdQueue) { s.sdQueue = it }
             if (s.sdQueue) {
-                NumberRow("Keep going for", s.awayMin, "min", "Then the clip sleeps. 10 to 240.", Settings.ClipLimits.awayMin) { s.awayMin = it }
+                NumberRow("Keep going for", s.awayMin, "min", "Then the clip sleeps. Never sooner than 10.", Settings.ClipLimits.awayMin) { s.awayMin = it }
                 SwitchRow("Write sentences for them", "Quietly, into History", s.describeAway) { s.describeAway = it }
             }
         }

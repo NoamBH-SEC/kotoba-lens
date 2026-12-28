@@ -47,7 +47,7 @@ class Settings private constructor(ctx: Context) {
         get() = s("visionModels", DEFAULT_VISION_MODELS); set(v) = edit { putString("visionModels", v.trim()) }
     var ttsModels: String
         get() = s("ttsModels", DEFAULT_TTS_MODELS); set(v) = edit { putString("ttsModels", v.trim()) }
-    var dailyLimit: Int get() = i("dailyLimit", 3000); set(v) = edit { putInt("dailyLimit", v) }
+    var dailyLimit: Int get() = i("dailyLimit", DEFAULT_DAILY_LIMIT); set(v) = edit { putInt("dailyLimit", v) }
     /** On: when a model's free allowance runs out, use the next one (most free calls). Off: only the first model. */
     var modelSwitching: Boolean get() = b("modelSwitching", true); set(v) = edit { putBoolean("modelSwitching", v) }
     /** Space out automatic sentences so the free calls left last until bedtime. */
@@ -115,14 +115,14 @@ class Settings private constructor(ctx: Context) {
 
     // ---- When the clip looks (sent to the clip) ----
     var autoMode: Boolean get() = b("autoMode", true); set(v) = edit { putBoolean("autoMode", v) }
-    var checkSec: Int get() = i("checkSec", 4); set(v) = edit { putInt("checkSec", v) }
-    var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v) }
-    var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v) }
-    var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v) }
+    var checkSec: Int get() = i("checkSec", 4); set(v) = edit { putInt("checkSec", v.coerceIn(ClipLimits.checkSec)) }
+    var minGapSec: Int get() = i("minGapSec", 20); set(v) = edit { putInt("minGapSec", v.coerceIn(ClipLimits.minGapSec)) }
+    var maxQuietSec: Int get() = i("maxQuietSec", 180); set(v) = edit { putInt("maxQuietSec", v.coerceIn(ClipLimits.maxQuietSec)) }
+    var threshold: Int get() = i("threshold", 14); set(v) = edit { putInt("threshold", v.coerceIn(ClipLimits.threshold)) }
     /** Nothing changed for this many minutes (the clip isn't being worn): rest. 0 = never. */
-    var restMin: Int get() = i("restMin", 5); set(v) = edit { putInt("restMin", v.coerceIn(0, 120)) }
+    var restMin: Int get() = i("restMin", 5); set(v) = edit { putInt("restMin", v.coerceIn(ClipLimits.restMin)) }
     /** While resting, look this often (minutes), and go back to normal on a change. */
-    var restCheckMin: Int get() = i("restCheckMin", 10); set(v) = edit { putInt("restCheckMin", v.coerceIn(1, 120)) }
+    var restCheckMin: Int get() = i("restCheckMin", 10); set(v) = edit { putInt("restCheckMin", v.coerceIn(ClipLimits.restCheckMin)) }
     var camSleep: Boolean get() = b("camSleep", true); set(v) = edit { putBoolean("camSleep", v) }
     /** Take 3 photos each time and send the sharpest (helps while walking; a little more battery). */
     var burstPhotos: Boolean get() = b("burstPhotos", false); set(v) = edit { putBoolean("burstPhotos", v) }
@@ -131,7 +131,7 @@ class Settings private constructor(ctx: Context) {
     /** Keep photos on the clip's microSD card while the phone is away, and send them when it's back. */
     var sdQueue: Boolean get() = b("sdQueue", true); set(v) = edit { putBoolean("sdQueue", v) }
     /** How long the clip keeps taking photos without the phone before it sleeps (only with a card in). */
-    var awayMin: Int get() = i("awayMin", 30); set(v) = edit { putInt("awayMin", v.coerceIn(10, 240)) }
+    var awayMin: Int get() = i("awayMin", 30); set(v) = edit { putInt("awayMin", v.coerceIn(ClipLimits.awayMin)) }
     /** Write sentences (silently) for photos taken while away, so they appear in History and the recap. */
     var describeAway: Boolean get() = b("describeAway", true); set(v) = edit { putBoolean("describeAway", v) }
 
@@ -343,6 +343,7 @@ class Settings private constructor(ctx: Context) {
         const val DEFAULT_VISION_MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it"
         const val DEFAULT_LIMITS = "gemini-3.1-flash-lite=500, gemini-3.5-flash-lite=500, gemma-4-31b-it=1500, gemma-4-26b-a4b-it=1500, " +
             "gemini-3.8-flash-tts=10, gemini-3.8-flash-lite-tts=10, gemini-3.1-flash-tts-preview=10"
+        const val DEFAULT_DAILY_LIMIT = 3000
         const val DEFAULT_TTS_MODELS = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts,gemini-3.1-flash-tts-preview"
 
         @Volatile private var instance: Settings? = null
