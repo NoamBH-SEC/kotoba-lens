@@ -1,6 +1,7 @@
 package com.kotobalens.features
 
 import android.content.Context
+import com.kotobalens.AppLog
 import com.kotobalens.AppState
 import com.kotobalens.Settings
 import com.kotobalens.ai.AiResult
@@ -412,7 +413,7 @@ class Pipeline(
         }
         val intent = o.optString("intent")
         val heard = o.optString("heard")
-        AppState.log("Heard: \"$heard\" → $intent")
+        AppState.log("Heard: \"${AppLog.hide(heard)}\" → $intent")
         // Not for practice after all (a timer, the calendar, where something is): the assistant takes it, and says what it did
         if (assistant.setIfClear(heard)) return
         if (intent == "assistant") { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = true); return }
@@ -423,7 +424,7 @@ class Pipeline(
         val remember = o.optString("remember").trim()
         if (remember.isNotEmpty()) {
             store.addMemory(remember)
-            AppState.log("Remembered: $remember")
+            AppState.log("Remembered: ${AppLog.hide(remember)}")
         }
         val now = System.currentTimeMillis()
         val ja = o.optString("say_ja").trim()

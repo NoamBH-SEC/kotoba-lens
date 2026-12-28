@@ -197,7 +197,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
             if (AppState.clipWifi.value == "unreachable") AppState.clipWifi.value = "ready"
             AppState.log("Wi-Fi photos on (clip at $ip)")
         } else {
-            AppState.log("The phone can't reach the clip at $ip on \"${AppState.clipWifiNetwork.value}\"" +
+            AppState.log("The phone can't reach the clip at $ip on \"${AppLog.hide(AppState.clipWifiNetwork.value)}\"" +
                 (if (com.kotobalens.video.ClipHttp.vpnOn(ctx)) ": a VPN is on on this phone and blocks it."
                 else " (some routers keep devices apart, a guest network, or a VPN on the phone).") +
                 " Photos keep going over Bluetooth.")
@@ -247,7 +247,7 @@ class WifiPhotos(private val ctx: Context, private val scope: CoroutineScope, pr
         if (b.write(m)) {
             sentCreds = key
             if (!net.hotspot) s.lastClipSsid = name
-            AppState.log("Wi-Fi: asked the clip to use \"$name\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
+            AppState.log("Wi-Fi: asked the clip to use \"${AppLog.hide(name)}\"" + (if (net.hotspot) " (the phone's hotspot)" else " (the phone's Wi-Fi)"))
         }
     }
 

@@ -36,8 +36,24 @@ object AppLog {
     private const val MAX_BYTES = 1_000_000L
     private const val SHOWN = 400
 
+    /**
+     * Marks part of a line as private (what was heard, memories, reminders, network names). You see it in the app; it is
+     * left out when the log is shared, and of Android's own log in the released app.
+     */
+    fun hide(s: String) = "$MARK${s.replace(MARK, "")}$MARK"
+    private const val MARK = "\u2063"             // (an invisible character)
+    private const val LEFT_OUT = "(left out)"
+    private val marked = Regex("$MARK[^$MARK]*$MARK")
+    /** The same for lines written before there were marks. */
+    private val old = listOf(Regex("(Heard: \").*(\" →)"), Regex("((?:Remembered|Going off|Confirmed|Not done): )(?!$MARK).+()"),
+        Regex("(couldn't say \").*(\")"), Regex("(Private place \").*(\":)"), Regex("((?:Wi-Fi: |can't reach the clip at ).*?\")[^\"]+(\")"))
+    fun redact(text: String): String = old.fold(marked.replace(text, LEFT_OUT)) { t, r -> r.replace(t, "$1$LEFT_OUT$2") }
+    /** A line from the clip: network names in it are private. */
+    fun fromClip(s: String) = if ("Wi-Fi" in s) Regex("\"([^\"]+)\"").replace(s) { "\"${hide(it.groupValues[1])}\"" } else s
+    @Volatile private var debug = false
+
     fun add(s: String) {
-        android.util.Log.i("KotobaLens", s)
+        android.util.Log.i("KotobaLens", if (debug) s else redact(s))
         val line = stamp() + "  " + s
         // update() retries if another thread logged at the same moment, so no line is lost
         AppState.log.update { (it + line).takeLast(SHOWN) }
@@ -64,6 +80,7 @@ object AppLog {
         AppState.log.update { (earlier + it).takeLast(SHOWN) }
         file = f
         val app = ctx.applicationContext
+        debug = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
         val am = app.getSystemService(ActivityManager::class.java)
         add("—— App started: version $version, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} " +
@@ -118,12 +135,12 @@ object AppLog {
         }
     }
 
-    /** Both log files as one text file to share (newest last). */
+    /** Both log files as one text file to share (newest last), without the private parts. */
     fun exportFile(ctx: Context): File? = runCatching { synchronized(fileLock) {
         val dir = File(ctx.filesDir, "logs")
         val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "kotoba-lens-log.txt")
         out.writeText("")
-        for (name in listOf("log.1.txt", "log.txt")) File(dir, name).takeIf { it.exists() }?.let { out.appendText(it.readText()) }
+        for (name in listOf("log.1.txt", "log.txt")) File(dir, name).takeIf { it.exists() }?.let { out.appendText(redact(it.readText())) }
         out
     } }.getOrNull()
 

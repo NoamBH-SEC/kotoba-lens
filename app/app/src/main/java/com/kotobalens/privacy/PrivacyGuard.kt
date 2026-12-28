@@ -163,7 +163,7 @@ class PrivacyGuard(private val ctx: Context, private val scope: CoroutineScope, 
     }
 
     private fun act(what: PlaceRules.Do, place: String) = when (what) {
-        PlaceRules.Do.PAUSE -> { AppState.log("Private place \"$place\": paused"); setPaused(true) }
+        PlaceRules.Do.PAUSE -> { AppState.log("Private place \"${com.kotobalens.AppLog.hide(place)}\": paused"); setPaused(true) }
         PlaceRules.Do.RESUME -> { AppState.log("Left the private place: resumed"); setPaused(false) }
         PlaceRules.Do.NOTHING -> {}
     }

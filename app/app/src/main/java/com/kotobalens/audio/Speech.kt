@@ -351,7 +351,7 @@ class Speech(private val ctx: Context, private val gemini: Gemini, private val b
             try {
                 val p = synthAndroid(Say(text, false))
                 preparing.value = false
-                if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"$text\""); return@launch }
+                if (p == null) { AppState.log("Voice: the phone's voice couldn't say \"${com.kotobalens.AppLog.hide(text)}\""); return@launch }
                 play(p, since)
             } finally {
                 if (nowPlaying.value == id) { nowPlaying.value = null; preparing.value = false }

@@ -216,7 +216,7 @@ class AlertService : Service() {
         else startForeground(Alerts.RINGING_ID, n)
         if (now.isEmpty()) { quit(); return START_NOT_STICKY }
         if (due.isEmpty()) return START_NOT_STICKY            // already being said
-        AppState.log("Going off: " + due.joinToString("; ") { if (it.timer) Spoken.timerName(it) else it.text })
+        AppState.log("Going off: " + com.kotobalens.AppLog.hide(due.joinToString("; ") { if (it.timer) Spoken.timerName(it) else it.text }))
         // (again for each one, so a second reminder in the middle gets its full time too)
         (wake ?: getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:reminder")
             .apply { setReferenceCounted(false) }.also { wake = it }).acquire(5 * 60_000L)

@@ -376,6 +376,7 @@ private fun LogSection() {
     }
     Panel {
         if (log.isEmpty()) Hint("Nothing logged yet.")
+        else Hint("Sharing leaves out what you said, memories, reminders and network names.", Modifier.padding(bottom = K.s8))
         for (line in log.takeLast(250).reversed()) Text(line, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(vertical = 1.dp),
             color = if (line.contains("CRASH") || line.contains("Warning") || line.contains("restarted after")) K.Amber else K.TextMuted)
     }

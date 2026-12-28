@@ -1,6 +1,7 @@
 package com.kotobalens.features
 
 import android.content.Context
+import com.kotobalens.AppLog
 import com.kotobalens.AppState
 import com.kotobalens.Settings
 import com.kotobalens.ai.Gemini
@@ -116,7 +117,7 @@ class Assistant(
         if (o == null) return failed(r.noConnection, r.error, typed)
         val intent = o.str("intent")
         val heard = typed ?: o.str("heard").trim()
-        AppState.log("Heard: \"$heard\" → $intent")
+        AppState.log("Heard: \"${AppLog.hide(heard)}\" → $intent")
         return try { act(intent, heard, o, japanese, r.model, now, typed != null) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
@@ -203,7 +204,7 @@ class Assistant(
      * can't be heard (a call, the volume at zero), it's shown as a notification that buzzes, and the clip beeps.
      */
     private suspend fun confirm(heard: String, text: String, ok: Boolean = true, photo: String = ""): String {
-        AppState.log((if (ok) "Confirmed: " else "Not done: ") + text)
+        AppState.log((if (ok) "Confirmed: " else "Not done: ") + AppLog.hide(text))
         AppState.talkAdd(heard, text, "", photo)
         val e = Entry(System.currentTimeMillis(), "voice", "", "", text, "", heard, "", photo)
         keep(e)
