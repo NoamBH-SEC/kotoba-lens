@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import com.kotobalens.AppLog
 import com.kotobalens.AppState
+import com.kotobalens.trying
 import com.kotobalens.MainActivity
 import com.kotobalens.NarratorService
 import com.kotobalens.R
@@ -235,7 +236,7 @@ class AlertService : Service() {
             val list = Alerts.ringing.value
             if (list.isEmpty()) return
             val text = list.joinToString(" ") { Spoken.due(it, System.currentTimeMillis(), ZoneId.systemDefault()) }
-            val heard = runCatching { speech.speak(listOf(Say(text, true)), online = false, alert = true) }.getOrDefault(false) && !speech.volumeOff(alert = true)
+            val heard = trying { speech.speak(listOf(Say(text, true)), online = false, alert = true) }.getOrDefault(false) && !speech.volumeOff(alert = true)
             currentCoroutineContext().ensureActive()            // answered while it was speaking: nothing more to show
             if (!heard) {
                 AppState.log("Reminder couldn't be spoken (a call, or the volume is off): sounding the notification again")
@@ -277,7 +278,7 @@ object Voice {
         val running = NarratorService.instance?.speech
         val speech = running ?: Speech(app, Gemini(app)) { null }
         try {
-            val heard = runCatching { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            val heard = trying { speech.speak(listOf(Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
             if (!heard) Alerts.confirmation(app, text)
         } finally { if (running == null) speech.shutdown() }
     }

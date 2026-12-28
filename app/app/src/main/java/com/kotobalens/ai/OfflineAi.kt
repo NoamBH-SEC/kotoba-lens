@@ -32,6 +32,7 @@ class OfflineAi {
             FeatureStatus.DOWNLOADING -> "downloading"
             else -> "unavailable"
         }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e
     } catch (e: Exception) {
         "unavailable"
     }
@@ -47,6 +48,7 @@ class OfflineAi {
                     else -> onText("Offline model ready")
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) {
             onText("Download failed: ${e.message}")
         }

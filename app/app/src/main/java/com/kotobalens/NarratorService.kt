@@ -466,7 +466,7 @@ class NarratorService : Service(), BleClient.Listener {
         AppState.talkStepTo(shown)
         work {
             val text = "I didn't get that. Nothing was added. Try again."
-            val heard = runCatching { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
+            val heard = trying { speech.speak(listOf(com.kotobalens.audio.Say(text, true)), online = false) }.getOrDefault(false) && !speech.volumeOff()
             if (!heard) com.kotobalens.assist.Alerts.confirmation(this, text)
         }
     }
