@@ -51,17 +51,32 @@ class Updater(private val ctx: Context) {
         const val FIRMWARE_ASSET = "firmware-ota.bin"
         const val FIRMWARE_SHA_ASSET = "firmware-ota.bin.sha256"
         const val APK_ASSET = "KotobaLens.apk"
+        /** The size of each of the clip's two firmware slots (app0 and app1 in firmware/KotobaLens/partitions.csv). */
+        const val MAX_FIRMWARE = 0x260000
 
-        /** Compares versions like 2.0.14 and 2.0.9 by number. */
-        fun newer(a: String, b: String): Boolean {
-            val x = a.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            val y = b.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            for (i in 0 until maxOf(x.size, y.size)) {
-                val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
-                if (d != 0) return d > 0
-            }
-            return false
+        /** "v2.0.14-probe" as its numbers and the label of a test build ("probe", or ""). */
+        private fun parse(v: String): Pair<List<Int>, String> {
+            val t = v.trim().removePrefix("v")
+            return t.substringBefore('-').split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 } to t.substringAfter('-', "")
         }
+
+        private fun compareNumbers(a: List<Int>, b: List<Int>): Int {
+            for (i in 0 until maxOf(a.size, b.size)) {
+                val d = a.getOrElse(i) { 0 }.compareTo(b.getOrElse(i) { 0 })
+                if (d != 0) return d
+            }
+            return 0
+        }
+
+        /** Compares versions like 2.0.14 and 2.0.9 by number. With the same numbers, a real release is newer than a test build of it. */
+        fun newer(a: String, b: String): Boolean {
+            val x = parse(a); val y = parse(b)
+            val d = compareNumbers(x.first, y.first)
+            return if (d != 0) d > 0 else x.second.isEmpty() && y.second.isNotEmpty()
+        }
+
+        /** The same build: a test release is called 2.0.14-probe, but its firmware says 2.0.14. */
+        fun sameBuild(a: String, b: String) = compareNumbers(parse(a).first, parse(b).first) == 0
 
         fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
@@ -264,10 +279,11 @@ class Updater(private val ctx: Context) {
     }
 
     private suspend fun updateClipInner(ble: BleClient, r: Release, progress: (String) -> Unit): String {
+        if ((r.asset(FIRMWARE_ASSET)?.size ?: 0) > MAX_FIRMWARE) return "Firmware file is too big for the clip."
         // Checked against the size and fingerprint published with it; nothing unchecked goes to the clip
         val bin = downloadChecked(r, FIRMWARE_ASSET, FIRMWARE_SHA_ASSET, progress).getOrElse { return it.message ?: "Download failed" }
         val sha = sha256(bin)
-        if (bin.size > 0x300000) return "Firmware file is too big for the clip."
+        if (bin.size > MAX_FIRMWARE) return "Firmware file is too big for the clip."
 
         finalState = -1
         resendFrom = -1

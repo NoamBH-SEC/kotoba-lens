@@ -84,6 +84,11 @@ jobs:
           B=firmware/KotobaLens/build/esp32.esp32.XIAO_ESP32S3
           ls -la $B
           cp $B/KotobaLens.ino.bin out/firmware-ota.bin            # sent to the clip over Bluetooth
+          # It has to fit the clip's update slot (partitions.csv), or no clip could take this update
+          SLOT=$(($(grep -E '^app0,' firmware/KotobaLens/partitions.csv | cut -d, -f5 | tr -d ' ')))
+          SIZE=$(stat -c%s out/firmware-ota.bin)
+          echo "Firmware: $SIZE of $SLOT bytes"
+          [ "$SIZE" -le "$SLOT" ] || { echo "::error::The firmware ($SIZE bytes) is bigger than its slot ($SLOT)"; exit 1; }
           cp $B/KotobaLens.ino.merged.bin out/firmware-full.bin    # first install with the web flasher
           cp $B/KotobaLens.ino.elf out/firmware.elf                # symbols, to read crash reports
           (cd out && sha256sum firmware-ota.bin | cut -d' ' -f1 > firmware-ota.bin.sha256)

@@ -108,7 +108,7 @@ object AppState {
     fun trialRuns(version: String) {
         val t = clipTrial.value
         if (t.isEmpty() || version.isEmpty()) return
-        if (version == t) trialSeen = true
+        if (com.kotobalens.ota.Updater.sameBuild(version, t)) trialSeen = true
         else if (trialSeen) { clipTrial.value = ""; clipWentBack.value = true; log("Update: the clip went back to $version; it was switched off before it had kept $t") }
     }
     val running = MutableStateFlow(false)
