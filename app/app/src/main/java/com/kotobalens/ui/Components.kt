@@ -426,6 +426,7 @@ fun TextSetting(label: String, value: String, hint: String = "", secret: Boolean
     OutlinedTextField(
         value = text, onValueChange = { text = it; onChange(it) }, label = { Text(label) }, singleLine = true, shape = K.control,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text),
         colors = fieldColors(), modifier = Modifier.fillMaxWidth().padding(vertical = K.s4),
     )
     if (hint.isNotEmpty()) Hint(hint, Modifier.padding(bottom = K.s4))
