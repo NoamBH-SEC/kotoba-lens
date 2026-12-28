@@ -51,6 +51,8 @@ class AssistantTest {
         assertTrue(Gemini.countsAsCall(503))
         assertFalse(Gemini.countsAsCall(429))     // turned away
         assertFalse(Gemini.countsAsCall(-1))      // no connection
+        assertTrue("sent, but no answer in time", Gemini.countsAsCall(-2, sent = true))
+        assertFalse("never reached Google", Gemini.countsAsCall(-2))
     }
 
     @Test fun aCutOffAnswerIsNoticed() {
