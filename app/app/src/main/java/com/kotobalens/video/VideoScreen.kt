@@ -220,12 +220,12 @@ fun VideoScreen(onBack: () -> Unit) {
         val local = remember(changed, tick) { VideoJobs.phoneVideos(ctx) }
         val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) scope.launch(Dispatchers.IO) {
-                val name = (uri.lastPathSegment?.substringAfterLast('/') ?: "imported").replace(Regex("[^A-Za-z0-9_.-]"), "_")
-                    .let { if (it.endsWith(".avi", true)) it else "$it.avi" }
-                runCatching {
-                    ctx.contentResolver.openInputStream(uri)!!.use { i -> File(VideoJobs.folder(ctx), name).outputStream().use { i.copyTo(it) } }
-                    AviFile.open(File(VideoJobs.folder(ctx), name))
-                }.onFailure { File(VideoJobs.folder(ctx), name).delete(); VideoJobs.lastMessage.value = "That isn't a clip video (AVI)." }
+                try {
+                    val f = VideoImport.add(VideoJobs.folder(ctx), uri.lastPathSegment?.substringAfterLast('/') ?: "imported") {
+                        ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("it can't be opened") }
+                    VideoJobs.lastMessage.value = "Added ${f.name}."
+                } catch (e: VideoImport.NotAVideo) { VideoJobs.lastMessage.value = "That isn't a clip video (AVI)."
+                } catch (e: Exception) { VideoJobs.lastMessage.value = "Couldn't add it: ${e.message}" }
                 VideoJobs.changed.value++
             }
         }
