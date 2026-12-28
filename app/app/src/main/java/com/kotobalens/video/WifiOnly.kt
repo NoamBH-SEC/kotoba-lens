@@ -27,7 +27,9 @@ object WifiOnly {
     internal var startMs = 30_000L                       // (this too is changed only by tests)
 
     // What it needs from the rest of the app. (Changed only by tests, which stand in for the clip.)
-    internal var ask: () -> Boolean = { service()?.ble?.takeIf { it.ready }?.let { b -> runBlocking { b.command(Protocol.CMD_VIDEO, Protocol.VIDEO_WIFI_ONLY.toByte()) } } == true }
+    internal var ask: () -> Boolean = {
+        service()?.ble?.takeIf { it.ready }?.let { b -> runBlocking { b.command(Protocol.CMD_VIDEO, Protocol.VIDEO_WIFI_ONLY.toByte()) } } == true
+    }
     internal var bluetooth: (Boolean) -> Unit = { on -> service()?.let { if (on) { it.wifi.onDisconnected(); it.ble?.resume() } else it.ble?.hold() } }
 
     private val answer = ArrayBlockingQueue<Int>(1)
@@ -64,7 +66,9 @@ object WifiOnly {
         AppState.log("Download: the clip restarts with only Wi-Fi on")
         bluetooth(false)
         while (now() - t0 < startMs && !cancelled()) {
-            val mode = runCatching { ClipHttp.get(ctx, ClipVideos.ip(), ClipVideos.port, "/api/mode?k=${ClipVideos.key()}", readMs = 3000, max = 64, connectMs = 1500) }.getOrNull()
+            val mode = runCatching {
+                ClipHttp.get(ctx, ClipVideos.ip(), ClipVideos.port, "/api/mode?k=${ClipVideos.key()}", readMs = 3000, max = 64, connectMs = 1500)
+            }.getOrNull()
             if (mode?.first == 200 && String(mode.second) == "wifi") {
                 AppState.log("Download: the clip is back with only Wi-Fi on, after ${(now() - t0) / 1000} s")
                 return true

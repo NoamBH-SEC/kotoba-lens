@@ -72,9 +72,11 @@ fun ClipScreen() {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (!running) "Not connected" else if (sending) "Sending a video" else when (conn) { Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
+                    Text(if (!running) "Not connected" else if (sending) "Sending a video" else when (conn) {
+                        Conn.READY -> "Connected"; Conn.PAIRING -> "Pairing"; Conn.CONNECTING -> "Connecting"
                         Conn.SCANNING -> "Looking for the clip"; Conn.OFF -> "Bluetooth is off" }, style = MaterialTheme.typography.titleLarge)
-                    Text(if (ready) "Firmware $fw" else if (sending) "With only Wi-Fi on. It's back when that's done" else "Press the clip's button to wake it", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
+                    Text(if (ready) "Firmware $fw" else if (sending) "With only Wi-Fi on. It's back when that's done"
+                        else "Press the clip's button to wake it", style = MaterialTheme.typography.bodySmall, color = K.TextMuted)
                 }
                 if (battery >= 0 && ready) Column(horizontalAlignment = Alignment.End) {
                     Text("$battery%", style = MaterialTheme.typography.titleLarge, color = if (battery <= 15) K.Red else K.Text)

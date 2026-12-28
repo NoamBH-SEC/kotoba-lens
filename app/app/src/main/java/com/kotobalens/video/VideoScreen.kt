@@ -191,7 +191,8 @@ fun VideoScreen(onBack: () -> Unit) {
                     "frames may be skipped." else ""
             }, Modifier.padding(top = K.s8))
         }
-        ListRow("Watch live", sub = if (sending) "After the download" else if (ClipVideos.ready()) "" else "Needs the clip on Wi-Fi", enabled = ClipVideos.ready() && !sending) { live = true }
+        ListRow("Watch live", sub = if (sending) "After the download" else if (ClipVideos.ready()) "" else "Needs the clip on Wi-Fi",
+            enabled = ClipVideos.ready() && !sending) { live = true }
         }
 
         // ---- Downloading, and making MP4s
@@ -314,7 +315,8 @@ fun VideoScreen(onBack: () -> Unit) {
             Choice("Quality", listOf("16" to "Smaller files", "10" to "Normal", "8" to "Best"), s.videoQuality.toString()) { s.videoQuality = it.toInt(); service()?.pushClipConfig() }
             SwitchRow("Keep it smooth in dim light", "Darker and grainier, but not slower", s.videoDim) { s.videoDim = it; service()?.pushClipConfig() }
             Choice("New file every", listOf("5" to "5 min", "10" to "10 min", "15" to "15 min"), s.videoSegMin.toString()) { s.videoSegMin = it.toInt(); service()?.pushClipConfig() }
-            SwitchRow("Faster downloads", "The clip restarts with only Wi-Fi on while it sends. Until it's done it can't take photos, listen or record", s.videoWifiOnly) { s.videoWifiOnly = it }
+            SwitchRow("Faster downloads",
+                "The clip restarts with only Wi-Fi on while it sends. Until it's done it can't take photos, listen or record", s.videoWifiOnly) { s.videoWifiOnly = it }
             SwitchRow("Delete from the clip after downloading", "As soon as the whole file is on the phone", s.videoDeleteAfter) { s.videoDeleteAfter = it }
             SwitchRow("Keep the original file", "The clip's AVI, after the MP4 is made", s.videoKeepAvi) { s.videoKeepAvi = it }
             FlipSwitches(s)

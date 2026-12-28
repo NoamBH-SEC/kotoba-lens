@@ -358,7 +358,8 @@ class NarratorService : Service(), BleClient.Listener {
             (AppState.battery.value.takeIf { it >= 0 }?.let { ", clip battery $it%" } ?: "")
         Conn.PAIRING -> "Pairing…"
         Conn.CONNECTING -> "Connecting to the clip…"
-        Conn.SCANNING -> (if (com.kotobalens.video.WifiOnly.on.value) "The clip is sending a video" else "Looking for the clip…") + (if (AppState.paused.value) " (paused)" else "")
+        Conn.SCANNING -> (if (com.kotobalens.video.WifiOnly.on.value) "The clip is sending a video" else "Looking for the clip…") +
+            (if (AppState.paused.value) " (paused)" else "")
         Conn.OFF -> "Bluetooth is off"
     }
 
@@ -469,7 +470,8 @@ class NarratorService : Service(), BleClient.Listener {
         // These need the clip. Pressed on the widget or the earbuds, silence would look like a broken button
         if (id in CLIP_ACTIONS && AppState.conn.value != Conn.READY) {
             tell(if (com.kotobalens.video.WifiOnly.on.value) "The clip is sending a video. It's back when that's done"
-                else if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached" else "The clip isn't connected yet. Try again in a moment")
+                else if (AppState.connDetail.value == "Bluetooth is off") "Bluetooth is off, so the clip can't be reached"
+                else "The clip isn't connected yet. Try again in a moment")
             return
         }
         when (id) {

@@ -345,7 +345,8 @@ class VideoService : Service() {
         FastWifi.hold(this)
         try {
             // (watched while it comes over: that has to start at once)
-            val only = !inOrder && WifiOnly.enter(this, bytes + VideoJobs.waitingBytes(), { update(t, "Getting the clip ready to send fast\u2026", 0f) }) { t.cancelled }
+            val starting = { update(t, "Getting the clip ready to send fast\u2026", 0f) }
+            val only = !inOrder && WifiOnly.enter(this, bytes + VideoJobs.waitingBytes(), starting) { t.cancelled }
             if (!only) waitForWifi(t, 150)                 // (it may have been restarting for nothing)
             try { once() } catch (e: java.io.IOException) {
                 if (!only || t.cancelled || !WifiOnly.retry(e)) throw e

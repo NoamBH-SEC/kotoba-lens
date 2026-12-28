@@ -66,7 +66,8 @@ fun ListeningSettings(s: Settings) {
         // The speech model goes onto the clip over Wi-Fi (about 2 MB), only when it's missing, incomplete or older.
         // Firmware 2.0.77 and later take it over Wi-Fi (they report protocol 2 from 2.0.85 on)
         if (s.voiceCommands && (voice == 2 || needsVad || (oldModel && !oldClip) || modelBusy)) GroupItem {
-            Button(onClick = { service()?.installSpeechModel() }, enabled = !modelBusy && ClipVideos.ready() && conn == AppState.Conn.READY && canModel, loading = modelBusy) { Text("Install the speech model") }
+            Button(onClick = { service()?.installSpeechModel() },
+                enabled = !modelBusy && ClipVideos.ready() && ready && canModel, loading = modelBusy) { Text("Install the speech model") }
             Hint(when {
                 modelMsg.isNotEmpty() -> modelMsg
                 !canModel -> "Update the clip first, on the Clip tab."
