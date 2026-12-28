@@ -34,7 +34,6 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     /** Scale the picture up to the screen (sharp GPU upscaling), or show it at its own size. */
     @Volatile var upscale = true
         set(v) { field = v; gl.post { redraw() } }
-    private var shown: Bitmap? = null
 
     private val glThread = HandlerThread("live-gl").apply { start() }
     private val gl = Handler(glThread.looper)

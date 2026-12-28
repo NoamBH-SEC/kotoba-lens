@@ -1,0 +1,18 @@
+# What detekt checks in the Checks workflow (.github/scripts/detekt.sh): rules that find real mistakes, and line
+# length. The long lines from before this check are listed in detekt-baseline.xml: shorten one when you change it, and
+# it goes off the list the next time that is written (detekt.sh --create-baseline).
+style:
+  active: true
+  MaxLineLength: { active: true, maxLineLength: 160, excludeCommentStatements: true }
+  UnusedImports: { active: true }
+  UnusedPrivateMember: { active: true }
+  UnusedPrivateProperty: { active: true, allowedNames: '_|i|attempt|serialVersionUID' }
+  UnusedPrivateClass: { active: true }
+potential-bugs: { active: true }
+coroutines: { active: true }
+empty-blocks: { active: false }
+exceptions: { active: false }
+naming: { active: false }
+complexity: { active: false }
+comments: { active: false }
+performance: { active: false }

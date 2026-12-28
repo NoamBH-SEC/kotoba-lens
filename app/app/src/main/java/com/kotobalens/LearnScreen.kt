@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.kotobalens.anki.AnkiExport
-import com.kotobalens.audio.Say
 import com.kotobalens.data.Store
 import kotlinx.coroutines.launch
 import java.util.Locale

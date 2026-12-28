@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.kotobalens.ui.*
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 
 /** Settings > Privacy: places where the clip pauses itself, and face blurring. */

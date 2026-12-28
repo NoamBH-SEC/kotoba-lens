@@ -1,6 +1,5 @@
 package com.kotobalens
 
-import com.kotobalens.assist.Reminder
 import com.kotobalens.assist.ReminderList
 import com.kotobalens.assist.Spoken
 import com.kotobalens.assist.TimeWords

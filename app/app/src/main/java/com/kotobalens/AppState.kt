@@ -2,8 +2,6 @@ package com.kotobalens
 
 import com.kotobalens.data.Entry
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.text.SimpleDateFormat
-import java.util.Locale
 
 /** What the screens show. The background service fills these in. */
 object AppState {
@@ -113,8 +111,6 @@ object AppState {
     val running = MutableStateFlow(false)
     val log = MutableStateFlow(listOf<String>())
     val modelUsed = MutableStateFlow("")
-
-    private val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
 
     /** Adds a line to the activity log (Settings → Advanced), which is also kept in a file. */
     fun log(s: String) = AppLog.add(s)
