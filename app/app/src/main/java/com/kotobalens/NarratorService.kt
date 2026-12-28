@@ -630,8 +630,7 @@ class NarratorService : Service(), BleClient.Listener {
             Protocol.EV_CAPTURE -> if (arg == 1) {
                 // "Kotoba start capturing Japanese": the same as Home → Start capturing, in Japanese mode
                 settings.mode = "narrate"
-                if (AppState.paused.value) AppState.paused.value = false
-                setCapturing(true)
+                setCapturing(true)                    // (un-pauses too, as a choice of yours that a private place respects)
                 AppState.log("Voice: start capturing (Japanese)")
             } else {
                 // "Kotoba stop capturing Japanese" (clip firmware 2.0.98): a pause, like Home → Pause.
