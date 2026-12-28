@@ -170,6 +170,15 @@ uint64_t cardFreeBytes() {
   if (!sdMounted) return 0;
   return sdIsMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
 }
+// The web server's requests that have a file or folder of the card open. The card is only let go of when there are
+// none (sdUnmount): closing it under an open file crashes the clip. The fast file server counts its own.
+std::atomic<int> webCardUsers{0};
+std::atomic<bool> cardLetGo{false};
+struct CardUse {
+  bool ok;                         // false: there is no card, or it is about to be let go of
+  CardUse() { webCardUsers++; ok = sdMounted && !cardLetGo; }
+  ~CardUse() { webCardUsers--; }
+};
 uint32_t sdRetryAt = 0;
 volatile bool sdMountRequest = false;   // the web server asks; only the main loop mounts the card
 // The web server found that the card doesn't answer any more: 1 asks the main loop to let go of it, 2 while it does.
@@ -275,6 +284,8 @@ uint16_t maxPayload() {
 
 
 // Shared with the parts in the other .ino files (they come after this one when the sketch is joined)
+bool recFileBusy();                 // Video.ino
+bool cardCounting();                // Video.ino
 void cardFreeRefresh();             // Video.ino
 void sendLogNow(const char *text);   // Messages.ino (declared by hand: the tools skip functions declared before use)
 int lastBleReason = -1;       // why Bluetooth last dropped (reported when the phone is back)

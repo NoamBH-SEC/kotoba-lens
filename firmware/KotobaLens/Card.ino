@@ -9,10 +9,15 @@
 //  so a card can be added or removed at any time.
 // ---------------------------------------------------------------------
 void sdUnmount() {
-  fastFilesRelease();                // nothing may still be reading from it
+  // Nothing may still be using it: that crashes the clip
+  while (cardCounting()) delay(20);  // (always ends: at the latest when a read fails)
+  cardLetGo = true;
+  for (int i = 0; i < 2000 && webCardUsers > 0; i++) delay(10);
+  fastFilesRelease();
   if (sdIsMmc) SD_MMC.end(); else SD.end();
   sdIsMmc = false;
   sdMounted = false;
+  cardLetGo = false;
   fastFilesResume();
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, HIGH);       // LED off
@@ -21,7 +26,7 @@ void sdUnmount() {
 bool sdReady() {
   if (sdMounted) {
     if (cardType() != CARD_NONE) return true;
-    if (vidRec) return false;        // a write error during a recording is handled there
+    if (recFileBusy()) return false; // a write error during a recording is handled there
     sdUnmount();                     // card was taken out
   }
   if ((int32_t)(millis() - sdRetryAt) < 0) return false;
@@ -142,7 +147,7 @@ bool sdAnswers() {
 // "Check microSD card now" in the app.
 void sdCheckNow() {
   sdRetryAt = millis();
-  if (sdMounted && !vidRec && cardType() == CARD_NONE) sdUnmount();
+  if (sdMounted && !recFileBusy() && cardType() == CARD_NONE) sdUnmount();
   bool ok = sdReady();
   char msg[80];
   if (ok) snprintf(msg, sizeof msg, "microSD card found, %u photos waiting", (unsigned)sdQueued);
