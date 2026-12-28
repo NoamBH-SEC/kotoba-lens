@@ -17,6 +17,15 @@ object Decode {
         return sample
     }
 
+    /** A photo file at a reduced size: its longest side is at least [atLeast] pixels, if the photo has that many. Null if it can't be read. */
+    fun file(f: java.io.File, atLeast: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(o.outWidth, o.outHeight, atLeast); inPreferredConfig = config })
+    }
+
     /**
      * A JPEG decoded with its longest side at most [maxSide] (decoded at a reduced size first, then scaled).
      * Null if it can't be decoded. The caller owns the result and should recycle it.

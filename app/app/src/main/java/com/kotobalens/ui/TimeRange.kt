@@ -142,53 +142,10 @@ fun TimeRangePicker(state: RangeState, label: String = "Time", allowAll: Boolean
     fun current() = if (editing.startsWith("from")) state.customFrom else state.customTo
     fun set(v: Long) { if (editing.startsWith("from")) state.customFrom = v else state.customTo = v }
 
-    if (editing.endsWith("Date")) {
-        val local = Instant.ofEpochMilli(current()).atZone(zone)
-        // The date picker works in UTC midnights
-        val picker = rememberDatePickerState(
-            initialSelectedDateMillis = local.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { editing = "" },
-            confirmButton = {
-                TextButton(onClick = {
-                    picker.selectedDateMillis?.let { utc ->
-                        val d = Instant.ofEpochMilli(utc).atZone(ZoneOffset.UTC).toLocalDate()
-                        set(d.atTime(local.toLocalTime()).atZone(zone).toInstant().toEpochMilli())
-                    }
-                    editing = ""
-                }) { Text("Set") }
-            },
-            dismissButton = { TextButton(onClick = { editing = "" }) { Text("Cancel") } },
-            colors = DatePickerDefaults.colors(containerColor = K.Panel),
-        ) {
-            DatePicker(picker, colors = DatePickerDefaults.colors(
-                containerColor = K.Panel, selectedDayContainerColor = K.Accent, selectedDayContentColor = K.OnAccent,
-                todayDateBorderColor = K.Accent, todayContentColor = K.AccentText,
-            ))
-        }
-    } else if (editing.endsWith("Time")) {
-        val local = Instant.ofEpochMilli(current()).atZone(zone)
-        val picker = rememberTimePickerState(local.hour, local.minute, is24Hour = true)
-        AlertDialog(
-            onDismissRequest = { editing = "" },
-            containerColor = K.Panel,
-            title = { Text(if (editing.startsWith("from")) "From" else "To") },
-            text = {
-                TimePicker(picker, colors = TimePickerDefaults.colors(
-                    clockDialColor = K.ElementBg, selectorColor = K.Accent,
-                    timeSelectorSelectedContainerColor = K.AccentSubtle, timeSelectorSelectedContentColor = K.AccentText,
-                    timeSelectorUnselectedContainerColor = K.ElementBg, containerColor = K.Panel,
-                ))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    set(local.toLocalDate().atTime(LocalTime.of(picker.hour, picker.minute)).atZone(zone).toInstant().toEpochMilli())
-                    editing = ""
-                }) { Text("Set") }
-            },
-            dismissButton = { TextButton(onClick = { editing = "" }) { Text("Cancel") } },
-        )
-    }
+    val local = Instant.ofEpochMilli(current()).atZone(zone)
+    if (editing.endsWith("Date")) DayDialog(local.toLocalDate(), "Set", { editing = "" }) { set(it.atTime(local.toLocalTime()).atZone(zone).toInstant().toEpochMilli()) }
+    else if (editing.endsWith("Time")) TimeDialog(local.toLocalTime(), if (editing.startsWith("from")) "From" else "To", "Set", { editing = "" }) {
+        set(local.toLocalDate().atTime(it).atZone(zone).toInstant().toEpochMilli()) }
 }
 
 /**
@@ -214,28 +171,40 @@ fun DayPicker(day: String, onDay: (String) -> Unit) {
             .clip(K.control).clickable(onClickLabel = "Pick a day") { open = true }.padding(vertical = 10.dp))
         IconAction(KIcons.ChevronRight, "Day after", { onDay(date.plusDays(1).toString()) }, enabled = date < today)
     }
-    if (open) {
-        val todayUtc = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val picker = rememberDatePickerState(
-            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            selectableDates = object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
-            })
-        DatePickerDialog(
-            onDismissRequest = { open = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    picker.selectedDateMillis?.let { onDay(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
-                    open = false
-                }) { Text("Show") }
-            },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
-            colors = DatePickerDefaults.colors(containerColor = K.Panel),
-        ) {
-            DatePicker(picker, colors = DatePickerDefaults.colors(
-                containerColor = K.Panel, selectedDayContainerColor = K.Accent, selectedDayContentColor = K.OnAccent,
-                todayDateBorderColor = K.Accent, todayContentColor = K.AccentText,
-            ))
-        }
+    if (open) DayDialog(date, "Show", { open = false }, allowed = { it <= today }) { onDay(it.toString()) }
+}
+
+/** Picks a day. [allowed]: which ones can be chosen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DayDialog(day: LocalDate, ok: String, onClose: () -> Unit, allowed: (LocalDate) -> Boolean = { true }, onDay: (LocalDate) -> Unit) {
+    // (the date picker works in UTC midnights)
+    val picker = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = allowed(Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate())
+        })
+    DatePickerDialog(onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = {
+            picker.selectedDateMillis?.let { onDay(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+            onClose()
+        }) { Text(ok) } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        colors = DatePickerDefaults.colors(containerColor = K.Panel)) {
+        DatePicker(picker, colors = DatePickerDefaults.colors(containerColor = K.Panel, selectedDayContainerColor = K.Accent,
+            selectedDayContentColor = K.OnAccent, todayDateBorderColor = K.Accent, todayContentColor = K.AccentText))
     }
+}
+
+/** Picks a time of day. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimeDialog(time: LocalTime, title: String, ok: String, onClose: () -> Unit, onTime: (LocalTime) -> Unit) {
+    val picker = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
+    AlertDialog(onDismissRequest = onClose, shape = K.floating, containerColor = K.Panel,
+        title = if (title.isEmpty()) null else ({ Text(title) }),
+        text = { TimePicker(picker, colors = TimePickerDefaults.colors(clockDialColor = K.ElementBg, selectorColor = K.Accent,
+            timeSelectorSelectedContainerColor = K.AccentSubtle, timeSelectorSelectedContentColor = K.AccentText,
+            timeSelectorUnselectedContainerColor = K.ElementBg, containerColor = K.Panel)) },
+        confirmButton = { TextButton(onClick = { onTime(LocalTime.of(picker.hour, picker.minute)); onClose() }) { Text(ok) } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
 }

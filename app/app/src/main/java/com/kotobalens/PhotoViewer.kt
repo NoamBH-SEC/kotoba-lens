@@ -1,6 +1,5 @@
 package com.kotobalens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,11 +35,7 @@ fun PhotoViewer(file: File, onClose: () -> Unit) {
     // Read in the background: null while loading, then the photo, or a failure if it's gone
     val loaded by androidx.compose.runtime.produceState<Result<androidx.compose.ui.graphics.ImageBitmap>?>(null, file.path) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, o)
-            var sample = 1
-            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1800) sample *= 2
-            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })!!.asImageBitmap()
+            Decode.file(file, 1800)!!.asImageBitmap()
         } }
     }
     val photo = loaded?.getOrNull()

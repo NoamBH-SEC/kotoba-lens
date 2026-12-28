@@ -273,23 +273,6 @@ private fun ReminderDialog(old: Reminder?, onClose: () -> Unit, onSet: (TimeWord
             onSet(TimeWords.Request.Reminder(if (future) at else TimeWords.nextAfter(at, repeat, LocalDateTime.now()), text.trim(), repeat))
         }, enabled = text.isNotBlank() && (future || repeat.isNotEmpty())) { Text("Set") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
-    if (pick == "date") {
-        val today = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val st = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today })
-        DatePickerDialog(onDismissRequest = { pick = "" }, colors = DatePickerDefaults.colors(containerColor = K.Panel),
-            confirmButton = { TextButton(onClick = { st.selectedDateMillis?.let { date = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; pick = "" }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pick = "" }) { Text("Cancel") } }) {
-            DatePicker(st, colors = DatePickerDefaults.colors(containerColor = K.Panel, selectedDayContainerColor = K.Accent, selectedDayContentColor = K.OnAccent,
-                todayDateBorderColor = K.AccentText, todayContentColor = K.AccentText))
-        }
-    }
-    if (pick == "time") {
-        val st = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
-        AlertDialog(onDismissRequest = { pick = "" }, shape = K.floating, containerColor = K.Panel, text = { TimePicker(st, colors = TimePickerDefaults.colors(
-            clockDialColor = K.ElementBg, selectorColor = K.Accent, timeSelectorSelectedContainerColor = K.AccentSubtle, timeSelectorSelectedContentColor = K.AccentText,
-            timeSelectorUnselectedContainerColor = K.ElementBg, containerColor = K.Panel)) },
-            confirmButton = { TextButton(onClick = { time = LocalTime.of(st.hour, st.minute); pick = "" }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { pick = "" }) { Text("Cancel") } })
-    }
+    if (pick == "date") DayDialog(date, "OK", { pick = "" }, allowed = { it >= LocalDate.now() }) { date = it }
+    if (pick == "time") TimeDialog(time, "", "OK", { pick = "" }) { time = it }
 }

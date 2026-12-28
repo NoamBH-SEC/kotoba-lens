@@ -94,7 +94,7 @@ class GlUpscaler {
     private val uTex: Int
 
     init {
-        program = link(VERTEX, FRAGMENT)
+        program = linkProgram(VERTEX, FRAGMENT)
         uSrc = GLES30.glGetUniformLocation(program, "srcSize")
         uSharp = GLES30.glGetUniformLocation(program, "sharp")
         uTex = GLES30.glGetUniformLocation(program, "tex")
@@ -147,27 +147,6 @@ class GlUpscaler {
     fun release() {
         GLES30.glDeleteTextures(1, intArrayOf(tex), 0)
         GLES30.glDeleteProgram(program)
-    }
-
-    private fun link(vs: String, fs: String): Int {
-        fun compile(type: Int, src: String): Int {
-            val s = GLES30.glCreateShader(type)
-            GLES30.glShaderSource(s, src)
-            GLES30.glCompileShader(s)
-            val ok = IntArray(1)
-            GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-            check(ok[0] != 0) { "Shader: " + GLES30.glGetShaderInfoLog(s) }
-            return s
-        }
-        val p = GLES30.glCreateProgram()
-        GLES30.glAttachShader(p, compile(GLES30.GL_VERTEX_SHADER, vs))
-        GLES30.glAttachShader(p, compile(GLES30.GL_FRAGMENT_SHADER, fs))
-        GLES30.glBindAttribLocation(p, 0, "pos")
-        GLES30.glLinkProgram(p)
-        val ok = IntArray(1)
-        GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
-        check(ok[0] != 0) { "Shader link: " + GLES30.glGetProgramInfoLog(p) }
-        return p
     }
 
     companion object {
