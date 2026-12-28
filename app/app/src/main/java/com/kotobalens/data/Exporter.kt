@@ -102,11 +102,24 @@ object Exporter {
         return writeAtomically(p) { o -> file.inputStream().use { it.copyTo(o) } }.first
     }
 
+    /** A name for each photo, by when it was taken. Two from the same second get different names. */
+    internal fun photoNames(times: List<Long>): List<String> {
+        val fmt = nameFmt; val used = HashSet<String>()
+        return times.map { t ->
+            val base = fmt.format(Date(t))
+            var name = base; var n = 2
+            while (!used.add(name)) name = "${base}_${n++}"
+            name
+        }
+    }
+
     /** Saves photos to the Gallery (Pictures/Kotoba Lens). Returns how many. */
     fun toGallery(ctx: Context, photos: List<Pair<File, Long>>, progress: (Int) -> Unit): Int {
         var n = 0
-        for ((f, time) in photos) {
-            val name = "KotobaLens_${nameFmt.format(Date(time))}.jpg"
+        val names = photoNames(photos.map { it.second })
+        for ((i, photo) in photos.withIndex()) {
+            val (f, time) = photo
+            val name = "KotobaLens_${names[i]}.jpg"
             val ok = runCatching { saveFile(ctx, "pictures", f, name, "image/jpeg", time) }.getOrNull() != null
             if (!ok) { com.kotobalens.AppState.log("Couldn't save ${f.name} to the Gallery"); continue }
             n++
@@ -119,24 +132,25 @@ object Exporter {
     fun toZip(ctx: Context, label: String, photos: List<Pair<File, Long>>, history: List<Entry>, progress: (Int) -> Unit): String? {
         val name = "KotobaLens_$label.zip"
         val p = create(ctx, "downloads", name, "application/zip") ?: return null
-        writeAtomically(p) { os ->
-            val zip = ZipOutputStream(os.buffered())
-            if (history.isNotEmpty()) {
-                zip.putNextEntry(ZipEntry("history.jsonl"))
-                for (e in history) zip.write((e.toJson().toString() + "\n").toByteArray())
-                zip.closeEntry()
-            }
-            var n = 0
-            for ((f, time) in photos) {
-                zip.putNextEntry(ZipEntry("photos/${nameFmt.format(Date(time))}.jpg"))
-                f.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-                n++
-                progress(n)
-            }
-            zip.close()   // writes the directory and frees the compressor; the stream underneath closes too
-        }
+        writeAtomically(p) { os -> writeZip(os, photos, history, progress) }
         return name
+    }
+
+    internal fun writeZip(os: OutputStream, photos: List<Pair<File, Long>>, history: List<Entry>, progress: (Int) -> Unit) {
+        val zip = ZipOutputStream(os.buffered())
+        if (history.isNotEmpty()) {
+            zip.putNextEntry(ZipEntry("history.jsonl"))
+            for (e in history) zip.write((e.toJson().toString() + "\n").toByteArray())
+            zip.closeEntry()
+        }
+        val names = photoNames(photos.map { it.second })
+        for ((i, photo) in photos.withIndex()) {
+            zip.putNextEntry(ZipEntry("photos/${names[i]}.jpg"))
+            photo.first.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+            progress(i + 1)
+        }
+        zip.close()   // writes the directory and frees the compressor; the stream underneath closes too
     }
 
     /** Copies a finished video into Movies/Kotoba Lens. Returns its address for opening or sharing. */
