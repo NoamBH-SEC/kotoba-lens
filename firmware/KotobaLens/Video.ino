@@ -1192,7 +1192,6 @@ static esp_err_t hStream(httpd_req_t *r) {
   if (!buf) { httpd_resp_send_500(r); return ESP_OK; }
   httpd_resp_set_type(r, "multipart/x-mixed-replace;boundary=kotobaframe");
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-  httpd_resp_set_hdr(r, "Access-Control-Allow-Origin", "*");
   char vs[24];
   snprintf(vs, sizeof vs, "%ux%u", vidW, vidH);
   vidStreamers = vidStreamers + 1;
