@@ -93,7 +93,7 @@ jobs:
 
       - name: Compile, unit tests and screens
         working-directory: app
-        run: ./gradlew :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug :wear:lintDebug --continue --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :wear:compileDebugKotlin :app:lintDebug :wear:lintDebug :app:minifyReleaseWithR8 --continue --stacktrace
 
       - name: Print what lint found
         if: always()
