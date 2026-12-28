@@ -95,8 +95,10 @@ fun LearnScreen() {
     val ver by s.changes.collectAsState()
     val store = remember { Store(ctx) }
     var cards by remember { mutableStateOf(emptyList<com.kotobalens.data.Card>()) }
-    LaunchedEffect(Unit) { cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() } }
-    var recap by remember { mutableStateOf<Pipeline.Recap?>(null) }
+    val saved by Store.changes.collectAsState()
+    LaunchedEffect(saved) { cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() } }
+    val recap = AiJobs.recap.value
+    val making = jobState("recap")
     var ankiMsg by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var hasAnkiPerm by remember {
@@ -143,15 +145,15 @@ fun LearnScreen() {
                     color = K.TextMuted, modifier = Modifier.padding(bottom = K.s12))
                 OutlinedButton(onClick = {
                     val svc = service() ?: run { message = "Connect on Home first."; return@OutlinedButton }
-                    message = "Making the recap…"
-                    scope.launch {
+                    message = ""
+                    AiJobs.run(svc.scope, "recap", "Making the recap…") {
                         val made = svc.pipeline.dailyRecap(store.today())
-                        recap = made
-                        message = if (made.error.isNotEmpty()) made.error else if (made.cards == 1) "1 new flashcard." else "${made.cards} new flashcards."
-                        cards = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.cards() }
+                        if (made.error.isEmpty()) AiJobs.recap.value = made
+                        if (made.error.isNotEmpty()) made.error else if (made.cards == 1) "1 new flashcard." else "${made.cards} new flashcards."
                     }
-                }, loading = message == "Making the recap…") { Text(if (recap == null) "Make today's recap" else "Make it again") }
-                if (message.isNotEmpty() && message != "Making the recap…") Hint(message, Modifier.padding(top = K.s8))
+                }, loading = making?.running == true) { Text(if (recap == null) "Make today's recap" else "Make it again") }
+                val said = message.ifEmpty { making?.takeIf { !it.running }?.text ?: "" }
+                if (said.isNotEmpty()) Hint(said, Modifier.padding(top = K.s8))
             }
         }
 

@@ -124,7 +124,8 @@ fun HistoryScreen() {
     var part by Nav.historyPart
     val last by AppState.last.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(day, last) { summary = withContext(Dispatchers.IO) { store.summary(day) } }
+    val summing = jobState("summary:$day")
+    LaunchedEffect(day, last, summing?.running) { summary = withContext(Dispatchers.IO) { store.summary(day) } }
     // Anything new moves "the last day" forward to now, so it shows up. Read once the range has moved, so the
     // new line is inside it (a read keyed on the old range could miss it).
     LaunchedEffect(saved, last) { if (!range.isAll && range.preset != "custom") range.now = System.currentTimeMillis() }
@@ -168,13 +169,15 @@ fun HistoryScreen() {
             when (part) {
                 "journal" -> JournalSection(day, store)
                 "summary" -> Panel(Modifier.padding(top = K.s8)) {
-                    if (summary.isNotEmpty() && summary != "Working…") MarkdownText(summary)
-                    else Text(if (summary.isEmpty()) "No summary for this day yet." else "Writing it…", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
+                    if (summary.isNotEmpty()) MarkdownText(summary)
+                    else Text(if (summing?.running == true) "Writing it…" else "No summary for this day yet.", style = MaterialTheme.typography.bodyMedium, color = K.TextMuted)
                     OutlinedButton(onClick = {
                         val svc = service() ?: return@OutlinedButton
-                        summary = "Working…"
-                        scope.launch { summary = svc.pipeline.summarise(day) }
-                    }, loading = summary == "Working…", modifier = Modifier.padding(top = K.s16)) { Text(if (summary.isEmpty() || summary == "Working…") "Write a summary" else "Write it again") }
+                        val d = day
+                        // (what it says is shown from where it was saved; anything else is why there is none)
+                        AiJobs.run(svc.scope, "summary:$d", "Writing it…") { svc.pipeline.summarise(d).let { if (it == svc.store.summary(d)) "" else it } }
+                    }, loading = summing?.running == true, modifier = Modifier.padding(top = K.s16)) { Text(if (summary.isEmpty()) "Write a summary" else "Write it again") }
+                    if (summing != null && !summing.running && summing.text.isNotEmpty()) Hint(summing.text, Modifier.padding(top = K.s8))
                 }
                 "saved" -> SavedSection(store)
                 else -> if (entries.isEmpty()) EmptyState("Nothing in ${range.label}", "Choose a longer time above.")
@@ -185,7 +188,7 @@ fun HistoryScreen() {
                 val svc = service() ?: run { asked = "Connect on Home first to ask."; return@TextButton }
                 asked = "…"
                 val q = query
-                svc.scope.launch { val a = runCatching { svc.pipeline.askTyped(q) }.getOrElse { "That didn't work: ${it.message}" }; if (query == q) asked = a }
+                svc.scope.launch { val a = trying { svc.pipeline.askTyped(q) }.getOrElse { "That didn't work: ${it.message}" }; if (query == q) asked = a }
             }, icon = KIcons.Chat, modifier = Modifier.padding(top = K.s4)) { Text("Ask about this") }
             else Panel(Modifier.padding(top = K.s12)) { if (asked == "…") BusyLine("Looking through your history…") else Text(asked, style = MaterialTheme.typography.bodyLarge) }
             found?.let { l -> if (l.isEmpty()) EmptyState("No matches", "Try another word, in English or Japanese.")

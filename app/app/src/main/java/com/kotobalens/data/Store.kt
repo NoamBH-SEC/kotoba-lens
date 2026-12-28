@@ -207,6 +207,7 @@ class Store(ctx: Context) {
         TextFiles.writeAtomically(memoriesFile, keep.joinToString("") {
             JSONObject().put("time", it.time).put("text", it.text).toString() + "\n"
         })
+        changed()
     }
 
     // ---- Where things are ----
@@ -260,10 +261,12 @@ class Store(ctx: Context) {
     fun addCard(c: Card): Boolean = synchronized(lock) {
         if (cards().any { it.word == c.word }) return false
         cardsFile.appendText(c.toJson().toString() + "\n")
+        changed()
         true
     }
     fun saveCards(all: List<Card>) = synchronized(lock) {
         TextFiles.writeAtomically(cardsFile, all.joinToString("") { it.toJson().toString() + "\n" })
+        changed()
     }
     // Each change reads and rewrites the file under the lock, so two changes at once can't lose one another
     fun deleteCard(id: Long) = synchronized(lock) { saveCards(cards().filter { it.id != id }) }
