@@ -98,7 +98,7 @@ fun PrivacySettings(s: Settings) {
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         msg = if (com.kotobalens.privacy.PrivacyGuard.hasPermission(ctx)) "Location allowed. Tap Pause here again." else "Location wasn't allowed."
     }
-    Group { SwitchRow("Blur faces", "On the phone, before a photo is sent or saved", s.blurFaces) { s.blurFaces = it } }
+    Group { SwitchRow("Blur faces", "In photos, before they are sent or saved. Not in videos", s.blurFaces) { s.blurFaces = it } }
     val problem by AppState.privacyProblem.collectAsState()
     if (problem.isNotEmpty()) Panel(Modifier.padding(top = K.s12)) { Text(problem, style = MaterialTheme.typography.bodyMedium, color = K.Red) }
     Group("Private places", footer = "The clip pauses there by itself and resumes when you leave, unless you paused it. Places stay on this phone.") {
