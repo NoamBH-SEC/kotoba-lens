@@ -116,6 +116,7 @@ object ClipFiles {
     }
 
     // ---- Small pictures of the videos: their first frame, kept in the app's cache
+    private const val THUMB_BYTES = 10_000_000L
     private fun thumbFile(ctx: Context, e: Entry) = File(File(ctx.cacheDir, "clipthumbs").apply { mkdirs() }, "${e.name}_${e.bytes}.jpg")
 
     fun cachedThumb(ctx: Context, e: Entry): File? = thumbFile(ctx, e).takeIf { it.length() > 0 }
@@ -138,7 +139,9 @@ object ClipFiles {
         val bmp = android.graphics.BitmapFactory.decodeByteArray(head, off, n, o) ?: return null
         val part = File(out.path + ".part")
         part.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
-        return if (part.renameTo(out)) out else null
+        if (!part.renameTo(out)) return null
+        com.kotobalens.data.CacheDir.prune(out.parentFile!!, THUMB_BYTES, keep = out)          // (the oldest go: they were never cleared)
+        return out
     }
 
     /** The first whole JPEG in the start of an AVI: where it begins and its size. */
