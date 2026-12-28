@@ -105,6 +105,7 @@ fun LearnScreen() {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, AnkiExport.PERMISSION) == PackageManager.PERMISSION_GRANTED)
     }
     val askAnki = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasAnkiPerm = it }
+    OnResume { hasAnkiPerm = ContextCompat.checkSelfPermission(ctx, AnkiExport.PERMISSION) == PackageManager.PERMISSION_GRANTED }
     val busy by AppState.busy.collectAsState()
     val scope = rememberCoroutineScope()
     ver.hashCode()

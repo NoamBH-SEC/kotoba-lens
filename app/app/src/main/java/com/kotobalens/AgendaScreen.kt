@@ -202,7 +202,7 @@ private fun CalendarSection(s: Settings) {
     val said by AppState.last.collectAsState()                  // an event was just added by voice
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); tick++ } }
-    LaunchedEffect(allowed) { while (!allowed) { delay(1000); allowed = CalendarBook.allowed(ctx) } }       // allowed in the phone's settings meanwhile
+    OnResume { allowed = CalendarBook.allowed(ctx); tick++ }       // (allowed in the phone's settings, or the calendar changed, meanwhile)
     if (!allowed) {
         Group("Calendar") { GroupItem {
             Text("See what's next, and add events by voice", style = MaterialTheme.typography.bodyMedium)
