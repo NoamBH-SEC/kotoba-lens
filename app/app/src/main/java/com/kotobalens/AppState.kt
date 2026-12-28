@@ -49,6 +49,8 @@ object AppState {
     val speechModelBusy = MutableStateFlow(false)
     /** New firmware is being sent to the clip (its Wi-Fi stays off meanwhile). */
     val clipUpdating = MutableStateFlow(false)
+    /** Why the automatic pause in private places doesn't work now, or "". */
+    val privacyProblem = MutableStateFlow("")
     val paused = MutableStateFlow(false)
     /** Making automatic sentences. Off = only connected to the clip (updates, video, settings, presses). */
     val capturing = MutableStateFlow(false)

@@ -98,6 +98,7 @@ fun HomeScreen() {
         ScreenHeader("Kotoba Lens")
         ClipLine(conn, running)
         if (running) RecordingLine(conn)
+        PrivacyLine()
         UpdateCard()
         Spacer(Modifier.height(K.s12))
         Segments(listOf("narrate" to "Japanese", "assistant" to "Assistant"), s.mode) { s.mode = it }
@@ -164,6 +165,19 @@ private fun RecordingLine(conn: Conn) {
         OutlinedButton(onClick = { service()?.let { stopping = true; it.videoCommand(Protocol.VIDEO_STOP) } }, enabled = !stopping, danger = true) {
             Text(if (stopping) "Stopping…" else "Stop recording")
         }
+    }
+}
+
+/** Private places are set but can't work now: says why, and opens Privacy. */
+@Composable
+private fun PrivacyLine() {
+    val problem by AppState.privacyProblem.collectAsState()
+    if (problem.isEmpty()) return
+    Row(Modifier.fillMaxWidth().padding(top = K.s8).clip(K.panel).background(K.Panel).clickable(onClickLabel = "Open Privacy") { Nav.openSettings("privacy") }
+        .padding(horizontal = K.s16, vertical = K.s12), verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(K.Red)
+        Spacer(Modifier.width(10.dp))
+        Text(problem, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

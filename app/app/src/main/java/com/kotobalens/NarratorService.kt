@@ -28,7 +28,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -67,6 +69,7 @@ class NarratorService : Service(), BleClient.Listener {
         }
 
         private const val NOTIFICATION_ID = 1
+        private const val PRIVACY_NOTIFICATION_ID = 4101
         private const val RECONNECT_GRACE_MS = 60_000L
     }
 
@@ -134,6 +137,19 @@ class NarratorService : Service(), BleClient.Listener {
         scope.launch {
             settings.changes.collectLatest {
                 if (com.kotobalens.privacy.PrivacyGuard.places(settings).isNotEmpty()) privacy.start() else privacy.stop()
+            }
+        }
+        // Said in a notification too: with the phone in your pocket you wouldn't see it on Home
+        scope.launch {
+            AppState.privacyProblem.map { it.isNotEmpty() }.distinctUntilChanged().collect { bad ->
+                val nm = getSystemService(NotificationManager::class.java)
+                if (!bad) { nm.cancel(PRIVACY_NOTIFICATION_ID); return@collect }
+                nm.createNotificationChannel(NotificationChannel("privacy", "Private places", NotificationManager.IMPORTANCE_DEFAULT))
+                val open = PendingIntent.getActivity(this@NarratorService, 0, Intent(this@NarratorService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                val text = AppState.privacyProblem.value
+                nm.notify(PRIVACY_NOTIFICATION_ID, Notification.Builder(this@NarratorService, "privacy").setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("The clip may not pause in private places").setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
             }
         }
         buds = com.kotobalens.media.BudsControl(this) { action(it) }
