@@ -5,7 +5,7 @@
 // Why not the web server on port 81: the network library lets each connection have under 6 KB on its way at a time,
 // so one connection is slow however good the Wi-Fi is, and that server handles only one request at once. Here one
 // task feeds several connections side by side (the app fetches a file in parts), reads the card in big pieces, and
-// never waits for a slow one. The list on port 81 keeps answering meanwhile.
+// never waits for a slow one. tcp_push.h keeps each moving when packets get lost. The list on port 81 keeps answering meanwhile.
 //
 //   GET /file?k=KEY&p=PATH            a file, or the part in the Range header
 //   GET /play?k=KEY&p=PATH&s=S&c=C&n=N   C pictures of a recording from picture S on: every Nth one, and all the sound.
@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "lwip/sockets.h"
+#include "tcp_push.h"
 
 #define FAST_CONNS 5
 #define FAST_BUF 32768
@@ -30,6 +31,8 @@ struct FastConn {
   uint32_t left = 0;               // of the file (or of the current chunk, when watching)
   uint32_t lastAt = 0;
   bool watching = false, pad = false, ended = false;
+  bool closing = false;            // all handed over: only waiting for the phone to have it
+  TcpPush push;
   WatchPlan plan;
   uint32_t size = 0, idxPos = 0, entry = 0, idxHave = 0, idxUsed = 0;
   uint8_t idxBuf[4096];
@@ -45,6 +48,10 @@ static TaskHandle_t fastTask = nullptr;
 static volatile bool fastQuit = false, fastDone = true, fastLetGo = false;
 static volatile uint32_t fastBusyAt = 0;
 static SemaphoreHandle_t fastMux = nullptr;  // held while a file is opened, or checked and deleted
+// What was sent since the last quiet moment, for the log.
+static uint64_t fastBytes = 0;
+static uint32_t fastAgain = 0, fastFrom = 0, fastRtt = 0;
+static size_t fastLowest = 0;
 
 // Files on the card open right now. The card is only let go of when there are none (fastFilesRelease).
 static std::atomic<int> fastOpen{0};
@@ -60,7 +67,7 @@ static bool fastDmaGet() {
   if (fastDma && !(small && fastDmaLen > 4096)) return true;
   fastDmaFree();
   size_t free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  size_t len = small || free < 36000 ? 4096 : free < 52000 ? 8192 : FAST_READ;
+  size_t len = small || free < 36000 ? 4096 : free < 70000 ? 8192 : FAST_READ;   // (what is left goes to packets on their way)
   for (; !fastDma && len >= 2048; len /= 2) {
     fastDma = (uint8_t *)heap_caps_aligned_alloc(64, len, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (fastDma) { fastDmaLen = len; break; }
@@ -74,9 +81,12 @@ void fastFilesMakeRoom() {
 
 bool fastFilesBusy() { return fastBusyAt && millis() - fastBusyAt < 3000; }
 
-static void fastClose(FastConn &c) {
+static void fastCloseFiles(FastConn &c) {
   if (c.file >= 0) { close(c.file); c.file = -1; fastOpen--; }
   if (c.idx >= 0) { close(c.idx); c.idx = -1; fastOpen--; }
+}
+static void fastClose(FastConn &c) {
+  fastCloseFiles(c);
   if (c.fd >= 0) { close(c.fd); c.fd = -1; }
   c.path[0] = 0;
 }
@@ -244,11 +254,45 @@ static bool fastPump(FastConn &c) {
     }
     int n = send(c.fd, c.buf + c.sent, c.have - c.sent, MSG_DONTWAIT);
     if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK;
-    c.sent += n;
+    c.sent += n; fastBytes += n;
     c.lastAt = millis(); fastBusyAt = c.lastAt | 1;
     if (c.sent < c.have) return true;
   }
   return true;
+}
+
+// Every 10 ms while something is being sent: sends lost packets again, and ends the connections that are finished.
+static void fastPush() {
+  size_t free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (free < fastLowest) fastLowest = free;
+  static PushRoom room;
+  int busy = 0;
+  for (int i = 0; i < FAST_CONNS; i++) if (fast[i].fd >= 0 && fast[i].asked) busy++;
+  int packets = room.each(free, busy, recFileBusy());
+  bool done[FAST_CONNS] = {};
+  uint32_t now = millis();
+  LOCK_TCPIP_CORE();
+  for (int i = 0; i < FAST_CONNS; i++) if (fast[i].fd >= 0) done[i] = fast[i].push.step(83, now, packets);
+  UNLOCK_TCPIP_CORE();
+  for (int i = 0; i < FAST_CONNS; i++) {
+    FastConn &c = fast[i];
+    if (c.fd < 0) continue;
+    fastAgain += c.push.again; c.push.again = 0;
+    if (c.push.rtt) fastRtt = c.push.rtt;
+    if (c.closing && (done[i] || now - c.lastAt > 5000)) fastClose(c);
+  }
+}
+
+static void fastTell() {
+  uint32_t ms = fastBusyAt - fastFrom;
+  if (fastBytes > 3000000 && ms) {
+    char m[170];
+    snprintf(m, sizeof m, "Files: sent %.1f MB in %lu s (%.2f MB/s), %lu packets sent again, answers in %lu ms, memory at least %u KB, signal %d dBm",
+             fastBytes / 1e6, (unsigned long)(ms / 1000), fastBytes / 1e3 / ms, (unsigned long)fastAgain, (unsigned long)fastRtt,
+             (unsigned)(fastLowest / 1024), (int)WiFi.RSSI());
+    sendLog(m);
+  }
+  fastBytes = 0; fastAgain = 0; fastFrom = 0;
 }
 
 static void fastLoop(void *) {
@@ -262,6 +306,9 @@ static void fastLoop(void *) {
     if (fastLetGo) for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
     bool sending = false;
     for (int i = 0; i < FAST_CONNS; i++) if (fast[i].fd >= 0) sending = true;
+    static uint32_t pushAt = 0;
+    if (sending && millis() - pushAt >= 10) { pushAt = millis(); fastPush(); }
+    if (!sending && fastFrom && !fastFilesBusy()) fastTell();
     if (!sending) fastDmaFree();
     else if (!fastDmaGet()) {                                 // no memory for it at the moment: the phone tries again
       for (int i = 0; i < FAST_CONNS; i++) fastClose(fast[i]);
@@ -273,24 +320,28 @@ static void fastLoop(void *) {
       FastConn &c = fast[i];
       if (c.fd < 0) { spare = i; continue; }
       if (millis() - c.lastAt > (c.asked ? FAST_IDLE_MS : 5000)) { fastClose(c); spare = i; continue; }
+      if (c.closing) continue;                                // (fastPush ends it)
       if (c.asked) FD_SET(c.fd, &wr); else FD_SET(c.fd, &rd);
       if (c.fd > top) top = c.fd;
     }
     if (spare >= 0 && !fastLetGo) FD_SET(ls, &rd);
-    timeval tv = {0, 100000};
+    timeval tv = {0, sending ? 10000 : 100000};
     if (select(top + 1, &rd, &wr, nullptr, &tv) <= 0) continue;
     if (spare >= 0 && FD_ISSET(ls, &rd)) {
-      int fd = accept(ls, nullptr, nullptr);
+      sockaddr_in who = {}; socklen_t len = sizeof who;
+      int fd = accept(ls, (sockaddr *)&who, &len);
       if (fd >= 0) {
         FastConn &c = fast[spare];
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         if (!fastDmaGet()) { close(fd); continue; }
         c.fd = fd; c.askLen = 0; c.asked = false; c.have = c.sent = 0; c.lastAt = millis();
+        c.closing = false; c.push.start(ntohs(who.sin_port));
+        if (!fastFrom) { fastFrom = c.lastAt | 1; fastLowest = SIZE_MAX; }
       }
     }
     for (int i = 0; i < FAST_CONNS; i++) {
       FastConn &c = fast[i];
-      if (c.fd < 0) continue;
+      if (c.fd < 0 || c.closing) continue;
       if (!c.asked && FD_ISSET(c.fd, &rd)) {
         int n = recv(c.fd, c.ask + c.askLen, sizeof c.ask - 1 - c.askLen, MSG_DONTWAIT);
         if (n <= 0) { fastClose(c); continue; }
@@ -298,7 +349,7 @@ static void fastLoop(void *) {
         if (strstr(c.ask, "\r\n\r\n")) fastAnswer(c);
         else if (c.askLen >= (int)sizeof c.ask - 1) fastSay(c, "431 Too Large");
       } else if (c.asked && FD_ISSET(c.fd, &wr)) {
-        if (!fastPump(c)) fastClose(c);
+        if (!fastPump(c)) { fastCloseFiles(c); c.closing = true; }        // (the last packets may still need sending again)
         if (vidRec) vTaskDelay(pdMS_TO_TICKS(8));             // the recording's own writing comes first
       }
     }

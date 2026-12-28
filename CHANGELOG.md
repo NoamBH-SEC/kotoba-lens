@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.161
+
+Only the clip changed.
+
+- **Much faster video downloads when the connection isn't perfect.** The clip shares one antenna between Wi-Fi and Bluetooth, so some packets get lost on the way. After each lost one it waited a second or more, and then started again slowly. It now notices within a fraction of a second, sends that packet again and keeps going. In tests against a link that loses 5% of the packets, a download went from about 0.1 to 1.6 MB/s. Watching a video straight from the clip uses the same connections.
+- It also watches its own memory while sending, and holds back when there is little left or a recording is running.
+- After a download the activity log says how fast it was, how many packets were sent again and how good the signal was.
+
 ## 2.0.160
 
 The app, the watch app and the clip all changed: update the app first, then the clip. This is the result of a review of all the code.
