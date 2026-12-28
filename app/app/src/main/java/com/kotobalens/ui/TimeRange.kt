@@ -64,7 +64,7 @@ class RangeState(preset: String = "1d") {
 
     val label: String get() = when (preset) {
         "all" -> "everything"
-        "custom" -> "${fmt.format(Date(from))} to ${fmt.format(Date(to))}"
+        "custom" -> customLabel(from, to)
         else -> "the " + (PRESETS.firstOrNull { it.id == preset }?.name ?: "last day").lowercase()
     }
     val fileLabel: String get() = when (preset) {
@@ -81,6 +81,22 @@ class RangeState(preset: String = "1d") {
             Preset("1d", "Last day", 86_400_000L), Preset("1w", "Last week", 7 * 86_400_000L),
             Preset("1mo", "Last month", 30 * 86_400_000L),
         )
+        /** Whole days by their dates ("5 Dec 2026", "5 Dec 2026 to 7 Dec 2026"), anything else with the times. */
+        fun customLabel(from: Long, to: Long): String {
+            val a = Instant.ofEpochMilli(from).atZone(ZoneId.systemDefault()); val b = Instant.ofEpochMilli(to).atZone(ZoneId.systemDefault())
+            if (from < to && a.toLocalTime() == LocalTime.MIDNIGHT && b.toLocalTime() == LocalTime.MIDNIGHT) {
+                val day = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+                val last = b.toLocalDate().minusDays(1)
+                return a.format(day) + if (last == a.toLocalDate()) "" else " to " + last.format(day)
+            }
+            return "${fmt.format(Date(from))} to ${fmt.format(Date(to))}"
+        }
+        /** The whole day that [at] is in: from its midnight up to the next one, which isn't part of it. */
+        fun wholeDay(at: Long): Pair<Long, Long> {
+            val d = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
+            fun midnight(d: LocalDate) = d.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            return midnight(d) to midnight(d.plusDays(1))
+        }
         private val fmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
         private val file = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US)
         fun startOfToday() = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -116,9 +132,7 @@ fun TimeRangePicker(state: RangeState, label: String = "Time", allowAll: Boolean
         }
         Row(horizontalArrangement = Arrangement.spacedBy(K.s8)) {
             TextButton(onClick = {   // the whole of the "From" day
-                val d = Instant.ofEpochMilli(state.customFrom).atZone(ZoneId.systemDefault()).toLocalDate()
-                state.customFrom = d.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                state.customTo = d.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() - 60_000
+                RangeState.wholeDay(state.customFrom).let { state.customFrom = it.first; state.customTo = it.second }
             }) { Text("Whole day") }
             TextButton(onClick = { state.customTo = System.currentTimeMillis() }) { Text("To now") }
         }
