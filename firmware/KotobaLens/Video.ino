@@ -1110,7 +1110,7 @@ static esp_err_t hDelete(httpd_req_t *r) {
 // needs no USB install). Body: the srmodels.bin file; header X-Sha256: its SHA-256. Written block by
 // block, read back and checked, then the clip restarts to use it.
 volatile bool modelBusy = false;
-static volatile bool videoServersStopping = false;   // the servers are being stopped: requests under way give up
+static volatile bool webQuit = false;   // the servers are being stopped: requests under way give up
 volatile uint32_t modelRestartAt = 0;
 static esp_err_t hModel(httpd_req_t *r) {
   if (!keyOk(r)) return deny(r);
@@ -1128,7 +1128,7 @@ static esp_err_t hModel(httpd_req_t *r) {
   if (len < 1024 || len > p->size || strlen(want) != 64) return fail("400 Bad Request", "Speech model: wrong size or no checksum");
   if (vidRec || otaActive) return fail("409 Conflict", "Speech model: busy (recording or updating), try again later");
   modelBusy = true;                              // voiceLoop stops voice commands (they read the old model)
-  for (int i = 0; i < 300 && voiceUsingModel() && !videoServersStopping; i++) delay(50);
+  for (int i = 0; i < 300 && voiceUsingModel() && !webQuit; i++) delay(50);
   if (voiceUsingModel()) return fail("409 Conflict", "Speech model: voice commands didn't stop, try again");
   sendLog("Speech model: receiving from the phone");
   uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -1146,8 +1146,8 @@ static esp_err_t hModel(httpd_req_t *r) {
   while (got < len) {
     int n = httpd_req_recv(r, (char *)buf, len - got < 4096 ? len - got : 4096);
     // (the phone may be gone for good, and httpd_stop waits for this)
-    if (n == HTTPD_SOCK_ERR_TIMEOUT && !videoServersStopping && millis() - lastData < 30000) continue;
-    if (n <= 0 || videoServersStopping) return broke();
+    if (n == HTTPD_SOCK_ERR_TIMEOUT && !webQuit && millis() - lastData < 30000) continue;
+    if (n <= 0 || webQuit) return broke();
     lastData = millis();
     while (erased < got + n) {                  // erase 64 KB ahead of the writing
       size_t e = p->size - erased < 65536 ? p->size - erased : 65536;
@@ -1272,10 +1272,10 @@ void videoServersStart() {
 }
 
 void videoServersStop() {
-  videoServersStopping = true;
+  webQuit = true;
   fastFilesStop();
   if (httpLive) { httpd_stop(httpLive); httpLive = nullptr; }
   if (httpFiles) { httpd_stop(httpFiles); httpFiles = nullptr; }
-  videoServersStopping = false;
+  webQuit = false;
   vidStreamers = 0;
 }

@@ -77,13 +77,13 @@ void sdSave(camera_fb_t *fb) {
 // Sends one waiting photo from the card (called from the loop while connected).
 void sdSendOne() {
   static uint32_t lastTry = 0;
-  if (!secured || paused || otaActive || talking() || vidRec || millis() - lastTry < 300) return;   // paused: they wait
+  if (!secured || paused || otaActive || talking() || vidRec || (int32_t)(millis() - lastTry) < 300) return;   // paused: they wait
   lastTry = millis();
   if (sdQueued == 0) return;                    // (photos from before are counted whenever a card is mounted)
   if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
   File dir = card().open("/kotoba");
-  if (!dir) { sdQueued = 0; return; }
+  if (!dir) { lastTry = millis() + 10000; return; }   // (the photos are still there: look again in 10 s)
   File f = dir.openNextFile();
   while (f && f.isDirectory()) { f.close(); f = dir.openNextFile(); }
   if (!f) { dir.close(); sdQueued = 0; return; }
