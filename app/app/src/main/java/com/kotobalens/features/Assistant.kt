@@ -21,7 +21,6 @@ import com.kotobalens.audio.Say
 import com.kotobalens.audio.Speech
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
-import com.kotobalens.data.Thing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray

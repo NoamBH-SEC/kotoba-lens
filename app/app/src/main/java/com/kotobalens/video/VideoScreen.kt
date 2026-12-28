@@ -1,7 +1,5 @@
 package com.kotobalens.video
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.view.TextureView

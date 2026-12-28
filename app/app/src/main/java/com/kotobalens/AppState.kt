@@ -3,7 +3,6 @@ package com.kotobalens
 import com.kotobalens.data.Entry
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /** What the screens show. The background service fills these in. */
