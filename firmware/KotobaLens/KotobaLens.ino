@@ -120,6 +120,7 @@ bool owned = false;               // a phone has paired (kept in settings)
 uint32_t disconnectedAt = 0;
 bool wasSecured = false;
 QueueHandle_t rxQueue;
+std::atomic<uint32_t> rxLost{0};  // messages from the phone thrown away because the queue was full (said in loop())
 
 ClipConfig cfg;
 bool paused = false;

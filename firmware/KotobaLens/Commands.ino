@@ -187,6 +187,13 @@ void handleCommand(const uint8_t *d, size_t n) {
 }
 
 void processRx() {
+  static uint32_t toldAt = 0;
+  if (rxLost && millis() - toldAt > 5000) {        // (it goes to the app's log)
+    toldAt = millis();
+    char m[110];
+    snprintf(m, sizeof m, "Warning: %lu messages from the phone were lost (the clip was busy); try that again", (unsigned long)rxLost.exchange(0));
+    sendLog(m);
+  }
   RxMsg m;
   int handled = 0;
   while (handled < 32 && xQueueReceive(rxQueue, &m, 0) == pdTRUE) {
