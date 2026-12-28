@@ -9,6 +9,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.kotobalens.assist.Reminder
 import com.kotobalens.assist.Reminders
@@ -265,6 +266,21 @@ class ScreensTest {
     @Test @Config(qualifiers = "w400dp-h1200dp-xhdpi") fun settingsAi() = page("ai")
     @Test @Config(qualifiers = "w400dp-h1100dp-xhdpi") fun settingsVoice() = page("voice")
     @Test fun settingsTips() = page("tips")
+    @Test fun settingsAdvanced() {
+        repeat(30) { AppState.log("Line $it: Warning, for the picture".takeIf { _ -> it % 9 == 0 } ?: "Line $it of the activity log") }
+        page("advanced"); says("Reset these"); says("Line 29")
+    }
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun journal() {
+        val st = Store(ctx)
+        st.saveJournal(st.today(), org.json.JSONObject().put("ja", "今日は公園へ行きました。").put("reading", "きょうはこうえんへいきました。").put("en", "I went to the park today.")
+            .put("mine", "今日は公園に行きた。").put("edited", true).put("notes", org.json.JSONArray().put("行きた → 行きました: the polite past")))
+        tab(Nav.HISTORY); Nav.historyPart.value = "journal"
+        shoot("journal") { HistoryScreen() }
+        says("What you wrote"); says("the polite past")
+        // "Write again" asks first, because this entry is yours
+        rule.onAllNodes(androidx.compose.ui.test.hasText("Write again"))[0].performClick(); frames(); says("Replace your diary?")
+        Nav.historyPart.value = "said"
+    }
     @Test fun settingsWifi() = page("wifi")
     @Test fun settingsPrivacy() = page("privacy")
     @Test @Config(qualifiers = "w400dp-h2200dp-xhdpi") fun video() { tab(Nav.CLIP); shoot("video") { com.kotobalens.video.VideoScreen({}) } }
