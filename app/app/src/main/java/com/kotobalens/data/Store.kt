@@ -114,6 +114,8 @@ class Store(ctx: Context) {
          */
         val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
         private fun changed() { changes.update { it + 1 } }
+        private val keptFacts = HashMap<String, Kept<Stats.Facts>>()
+        private val keptLines = HashMap<String, java.lang.ref.SoftReference<Kept<List<Line>>>>()
         /** How the photo of where something was put is named. */
         private const val THING = "thing_"
     }
@@ -171,6 +173,33 @@ class Store(ctx: Context) {
         val f = File(history, "$day.jsonl")
         if (!f.exists()) return emptyList()
         f.readLines().mapNotNull { runCatching { Entry.from(JSONObject(it)) }.getOrNull() }
+    }
+
+    /** What was worked out from one day's file, good for as long as the file is as it was then ([size], [at]). */
+    private class Kept<T>(val size: Long, val at: Long, val value: T) { fun fits(f: File) = f.length() == size && f.lastModified() == at }
+
+    /** One day for the numbers in Learn. Only days that changed since the last time are read again. */
+    fun facts(day: String): Stats.Facts = synchronized(lock) {
+        val f = File(history, "$day.jsonl")
+        if (!f.exists()) return Stats.NOTHING
+        keptFacts[f.path]?.takeIf { it.fits(f) }?.let { return it.value }
+        val size = f.length(); val at = f.lastModified()
+        Stats.facts(entries(day)).also { keptFacts[f.path] = Kept(size, at, it) }
+    }
+
+    /** A line of history, ready to be searched. */
+    private class Line(val entry: Entry, val doc: com.kotobalens.assist.Search.Doc)
+
+    /** One day's lines for searching, kept between letters typed (Android may take them back when memory is short). */
+    private fun lines(day: String): List<Line> = synchronized(lock) {
+        val f = File(history, "$day.jsonl")
+        if (!f.exists()) return emptyList()
+        keptLines[f.path]?.get()?.takeIf { it.fits(f) }?.let { return it.value }
+        val size = f.length(); val at = f.lastModified()
+        val l = entries(day).map { e -> Line(e, com.kotobalens.assist.Search.Doc(0, e.time,
+            listOf(e.ja, e.reading, e.en, e.note, e.heard, e.seen, wordForms(e.words)).joinToString(" "))) }
+        keptLines[f.path] = java.lang.ref.SoftReference(Kept(size, at, l))
+        l
     }
 
     /** The last [n] lines of today's history, read from the end of the file (not the whole day). */
@@ -258,10 +287,10 @@ class Store(ctx: Context) {
     /** The lines of history that best match any of [terms], best first. Read a day at a time, off the main thread. */
     fun search(terms: List<String>, from: Long, to: Long, max: Int): List<Entry> {
         if (terms.isEmpty()) return emptyList()
-        val all = daysBetween(from, to).flatMap { entries(it) }.filter { it.time in from until to }
-        val docs = all.mapIndexed { i, e -> com.kotobalens.assist.Search.Doc(i, e.time,
-            listOf(e.ja, e.reading, e.en, e.note, e.heard, e.seen, wordForms(e.words)).joinToString(" ")) }
-        return com.kotobalens.assist.Search.rank(docs, terms, max).map { all[it.index] }
+        val all = daysBetween(from, to).flatMap { lines(it) }.filter { it.entry.time in from until to }
+        val best = com.kotobalens.assist.Search.rank(all.map { it.doc }, terms, max)
+        val place = best.withIndex().associate { (i, d) -> d to i }
+        return all.filter { it.doc in place }.sortedBy { place[it.doc] }.map { it.entry }
     }
 
     /** The dictionary forms and meanings in a sentence's word breakdown, so 飾る and "decorate" find 飾って. */
