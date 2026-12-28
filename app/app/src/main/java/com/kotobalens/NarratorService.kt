@@ -47,7 +47,6 @@ class NarratorService : Service(), BleClient.Listener {
         /** Run a named action (extra "what"), from the widget or the watch. */
         const val ACTION_DO = "do"
         const val EXTRA_CAPTURE = "capture"
-        private const val CHANNEL = "narrator"
 
         @Volatile var instance: NarratorService? = null
             private set
@@ -96,7 +95,7 @@ class NarratorService : Service(), BleClient.Listener {
     @Volatile private var stopping = false
     private var lastText = ""
     private var lastButtons = ""
-    private val startedAt = System.currentTimeMillis()
+    private val notice = ServiceNotice(this)
     private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -118,7 +117,7 @@ class NarratorService : Service(), BleClient.Listener {
         updater = Updater(this)
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KotobaLens:work")
-        createChannel()
+        notice.createChannel()
         val shown = goForeground(notification("Starting…").also { lastText = "Starting…" })
         if (!shown || !bluetoothAllowed()) { cannotRun(shown); return }
         getSystemService(NotificationManager::class.java).cancel(CANNOT_RUN_ID)
@@ -256,48 +255,9 @@ class NarratorService : Service(), BleClient.Listener {
     }
 
     // ------------------------------------------------------------ helpers
-    private fun createChannel() {
-        val ch = NotificationChannel(CHANNEL, "Kotoba Lens", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "Shows that the narrator is running"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-    }
-
     fun currentNotification(): Notification = notification(lastText.ifEmpty { statusText(AppState.conn.value) })
 
-    private fun notification(text: String): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val pause = PendingIntent.getService(this, 1,
-            Intent(this, NarratorService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 2,
-            Intent(this, NarratorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val capture = PendingIntent.getService(this, 3,
-            Intent(this, NarratorService::class.java).setAction(ACTION_CAPTURE), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Kotoba Lens")
-            .setContentText(text)
-            .setContentIntent(open)
-            .setOngoing(true)
-            // One fixed time and sort key, silent updates: the notification stays put in the shade
-            // instead of jumping around and re-expanding whenever it (or another notification) updates.
-            .setWhen(startedAt)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setSortKey("kotobalens")
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .apply {
-                // The same choices as the Home screen: while capturing, Pause/Resume and Stop capturing;
-                // otherwise Start capturing. Only with the clip connected. Disconnect always.
-                if (AppState.conn.value == Conn.READY) {
-                    val capturing = AppState.capturing.value
-                    if (capturing) addAction(Notification.Action.Builder(null,
-                        if (AppState.paused.value) "Resume" else "Pause", pause).build())
-                    addAction(Notification.Action.Builder(null, if (capturing) "Stop capturing" else "Start capturing", capture).build())
-                }
-                addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
-            }
-            .build()
-    }
+    private fun notification(text: String): Notification = notice.build(text)
 
     /**
      * Runs as a foreground service: "connected device" for the clip, plus "location" when private places are
@@ -327,7 +287,7 @@ class NarratorService : Service(), BleClient.Listener {
         // A service that was started has to show itself for a moment before it may stop, or Android closes the app
         if (!shown && Build.VERSION.SDK_INT >= 34) runCatching { startForeground(NOTIFICATION_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE) }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        getSystemService(NotificationManager::class.java).notify(CANNOT_RUN_ID, Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification)
+        getSystemService(NotificationManager::class.java).notify(CANNOT_RUN_ID, Notification.Builder(this, ServiceNotice.CHANNEL).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Kotoba Lens stopped").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

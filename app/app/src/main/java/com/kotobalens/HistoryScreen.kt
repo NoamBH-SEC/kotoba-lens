@@ -134,7 +134,7 @@ fun HistoryScreen() {
                         val svc = service() ?: return@OutlinedButton
                         val d = day
                         // (what it says is shown from where it was saved; anything else is why there is none)
-                        AiJobs.run(svc.scope, "summary:$d", "Writing it…") { svc.pipeline.summarise(d).let { if (it == svc.store.summary(d)) "" else it } }
+                        AiJobs.run(svc.scope, "summary:$d", "Writing it…") { svc.pipeline.day.summarise(d).let { if (it == svc.store.summary(d)) "" else it } }
                     }, loading = summing?.running == true, modifier = Modifier.padding(top = K.s16)) { Text(if (summary.isEmpty()) "Write a summary" else "Write it again") }
                     if (summing != null && !summing.running && summing.text.isNotEmpty()) Hint(summing.text, Modifier.padding(top = K.s8))
                 }
@@ -306,7 +306,7 @@ fun JournalSection(day: String, store: Store) {
     fun write() {
         val svc = service() ?: run { problem = "Start the app on the Home tab first."; return }
         problem = ""
-        AiJobs.run(svc.scope, "journal:$day", "Writing…") { svc.pipeline.writeJournal(day).second }
+        AiJobs.run(svc.scope, "journal:$day", "Writing…") { svc.pipeline.day.writeJournal(day).second }
     }
     Spacer(Modifier.height(K.s8))
     if (e == null) Hint("A short diary entry for this day in Japanese, at your level. Rewrite it in your own words and have it checked.",
@@ -338,10 +338,10 @@ fun JournalSection(day: String, store: Store) {
             save()
             val t = text
             AiJobs.run(svc.scope, "journal:$day", "Checking…") {
-                svc.pipeline.checkJournal(day, t).let { (o, err) -> if (o != null) "Checked: corrections are listed above." else err } }
+                svc.pipeline.day.checkJournal(day, t).let { (o, err) -> if (o != null) "Checked: corrections are listed above." else err } }
         }, enabled = !busy && text.isNotBlank(), loading = job?.text == "Checking…") { Text("Check my changes") }
         if (e != null) IconAction(KIcons.Play, "Read the diary aloud", {
-            service()?.let { svc -> svc.scope.launch { svc.pipeline.speakJapanese(text) } }
+            service()?.let { svc -> svc.scope.launch { svc.pipeline.day.speakJapanese(text) } }
         })
     }
     val msg = problem.ifEmpty { job?.takeIf { !it.running }?.text ?: "" }

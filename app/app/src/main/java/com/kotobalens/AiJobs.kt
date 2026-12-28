@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
-import com.kotobalens.features.Pipeline
+import com.kotobalens.features.Recap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -20,7 +20,7 @@ internal object AiJobs {
 
     val all = MutableStateFlow<Map<String, Job>>(emptyMap())
     /** The last recap made, for Learn. */
-    val recap = mutableStateOf<Pipeline.Recap?>(null)
+    val recap = mutableStateOf<Recap?>(null)
 
     /** Starts [block], unless the job called [key] is already running. It returns what to say at the end. */
     fun run(scope: CoroutineScope, key: String, doing: String, block: suspend () -> String) {

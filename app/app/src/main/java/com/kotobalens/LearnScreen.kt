@@ -94,7 +94,7 @@ fun LearnScreen() {
                 val r = recap
                 if (r != null && r.ja.isNotEmpty()) {
                     Row { Text(r.ja, fontSize = 18.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f))
-                        IconAction(KIcons.Play, "Listen", { service()?.let { svc -> svc.scope.launch { svc.pipeline.speakRecap(r) } } }) }
+                        IconAction(KIcons.Play, "Listen", { service()?.let { svc -> svc.scope.launch { svc.pipeline.day.speakRecap(r) } } }) }
                     Hint(r.reading, Modifier.padding(top = K.s4))
                     Text(r.en, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = K.s8, bottom = K.s12))
                 } else Text("Your day as a short story in easy Japanese, with its best words as flashcards.", style = MaterialTheme.typography.bodyMedium,
@@ -103,7 +103,7 @@ fun LearnScreen() {
                     val svc = service() ?: run { message = "Connect on Home first."; return@OutlinedButton }
                     message = ""
                     AiJobs.run(svc.scope, "recap", "Making the recap…") {
-                        val made = svc.pipeline.dailyRecap(store.today())
+                        val made = svc.pipeline.day.dailyRecap(store.today())
                         if (made.error.isEmpty()) AiJobs.recap.value = made
                         if (made.error.isNotEmpty()) made.error else if (made.cards == 1) "1 new flashcard." else "${made.cards} new flashcards."
                     }
