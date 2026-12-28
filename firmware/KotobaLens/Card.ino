@@ -95,6 +95,11 @@ void sdSendOne() {
   String name = String("/kotoba/") + f.name();
   size_t len = f.size();
   uint8_t *buf = (len > 0 && len < SD_PHOTO_MAX) ? (uint8_t *)ps_malloc(len) : nullptr;
+  if (!buf && len > 0 && len < SD_PHOTO_MAX) {   // no memory for it now: try again in 10 s, not three times a second
+    f.close(); dir.close();
+    lastTry = millis() + 10000;
+    return;
+  }
   bool ok = buf && f.read(buf, len) == len;
   bool unreadable = buf && !ok;
   f.close();
