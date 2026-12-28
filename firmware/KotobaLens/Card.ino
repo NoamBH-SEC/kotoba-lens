@@ -79,7 +79,7 @@ void sdSendOne() {
   static uint32_t lastTry = 0;
   if (!secured || paused || otaActive || talking() || vidRec || millis() - lastTry < 300) return;   // paused: they wait
   lastTry = millis();
-  if (!sdMounted && sdQueued == 0) return;
+  if (sdQueued == 0) return;                    // (photos from before are counted whenever a card is mounted)
   if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
   File dir = card().open("/kotoba");
