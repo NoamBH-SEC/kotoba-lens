@@ -9,7 +9,6 @@ import com.kotobalens.ble.BleClient
 import com.kotobalens.ble.Protocol
 import com.kotobalens.ble.put32
 import com.kotobalens.trying
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -211,25 +210,10 @@ class Updater(private val ctx: Context) {
     }
 
     // ------------------------------------------------------------ the clip
-    private var ack: CompletableDeferred<Pair<Long, Int>>? = null
-    @Volatile private var resendFrom = -1L
-    @Volatile private var finalState = -1
+    @Volatile private var sender: OtaSender? = null
 
     /** The service passes the clip's replies here. */
-    fun onOtaAck(offset: Long, state: Int) {
-        when (state) {
-            Protocol.OTA_RESEND -> resendFrom = offset
-            Protocol.OTA_RECEIVING -> {}
-            else -> finalState = state
-        }
-        ack?.complete(offset to state)
-    }
-
-    private suspend fun waitAck(ms: Long): Pair<Long, Int>? {
-        val d = CompletableDeferred<Pair<Long, Int>>()
-        ack = d
-        return withTimeoutOrNull(ms) { d.await() }
-    }
+    fun onOtaAck(offset: Long, state: Int) { sender?.onAck(offset, state) }
 
     /**
      * Installs the voice commands speech model on the clip over Wi-Fi (no USB): downloads srmodels.bin from
@@ -266,13 +250,12 @@ class Updater(private val ctx: Context) {
         AppState.log("Update: sending firmware ${r.version} to the clip (it has ${AppState.clipFirmware.value.ifEmpty { "?" }})")
         val t0 = System.currentTimeMillis()
         try {
-            finalState = -1
             val result = updateClipInner(ble, r, progress)
-            if (finalState == Protocol.OTA_VERIFIED) AppState.trialStarts(r.version)
             AppState.log("Update: $result (${(System.currentTimeMillis() - t0) / 1000} s)")
             return result
         }
         finally {
+            sender = null
             AppState.clipUpdating.value = false
             com.kotobalens.NarratorService.instance?.wifi?.retryNow()   // the clip's Wi-Fi back on
         }
@@ -285,18 +268,20 @@ class Updater(private val ctx: Context) {
         val sha = sha256(bin)
         if (bin.size > MAX_FIRMWARE) return "Firmware file is too big for the clip."
 
-        finalState = -1
-        resendFrom = -1
+        val out = OtaSender(object : OtaSender.Link {
+            override val ready get() = ble.ready
+            override val chunkSize get() = ble.chunkSize
+            override suspend fun write(data: ByteArray, fast: Boolean) = ble.write(data, fast)
+        }, bin, progress) { AppState.log(it) }
+        sender = out
         val begin = ByteArray(1 + 4 + 32)
         begin[0] = Protocol.CMD_OTA_BEGIN.toByte()
         put32(begin, 1, bin.size.toLong())
         System.arraycopy(sha, 0, begin, 5, 32)
-        val wait = CompletableDeferred<Pair<Long, Int>>()
-        ack = wait
         // The clip may have dropped Bluetooth during the download (or be restarting): wait for it.
         // Its Wi-Fi goes off for the update: Wi-Fi and Bluetooth share one radio, and Wi-Fi trying to join
         // a network leaves Bluetooth little time. Then a few tries to start.
-        var first: Pair<Long, Int>? = null
+        var first: Int? = null
         for (attempt in 1..4) {
             var waited = 0
             while (!ble.ready && waited < 30_000) {
@@ -306,81 +291,26 @@ class Updater(private val ctx: Context) {
             if (attempt == 1) { progress("Getting the clip ready…"); ble.command(Protocol.CMD_WIFI, 0); delay(1500) }
             progress("Starting the update" + (if (attempt > 1) " (try $attempt)…" else "…"))
             if (ble.write(begin)) {
-                first = withTimeoutOrNull(6000) { wait.await() }
+                first = withTimeoutOrNull(6000) { out.answered.await() }
                 if (first != null) break
             }
             delay(2000)
         }
         if (first == null) return "Couldn't start the update: the clip didn't answer over Bluetooth. Keep the phone " +
             "next to the clip and try again; if it keeps failing, turn Voice commands off first."
-        if (first.second == Protocol.OTA_TOO_BIG) return "The clip says the firmware is too big or it's out of memory."
+        if (first == Protocol.OTA_TOO_BIG) return "The clip says the firmware is too big or it's out of memory."
 
-        val size = ble.chunkSize
-        var off = 0L
-        val t0 = System.currentTimeMillis()
-        var lastShown = 0L
-        while (off < bin.size) {
-            if (!ble.ready) return "Bluetooth disconnected during the update. Nothing was changed; try again."
-            if (resendFrom >= 0) { off = resendFrom; resendFrom = -1; delay(50) }
-            val n = minOf(size.toLong(), bin.size - off).toInt()
-            val m = ByteArray(5 + n)
-            m[0] = Protocol.CMD_OTA_CHUNK.toByte()
-            put32(m, 1, off)
-            System.arraycopy(bin, off.toInt(), m, 5, n)
-            if (!ble.write(m, fast = true)) { delay(100); continue }
-            off += n
-            if (off - lastShown > 8192 || off == bin.size.toLong()) {
-                lastShown = off
-                val pct = off * 100 / bin.size
-                val secs = (System.currentTimeMillis() - t0) / 1000
-                progress("Sending to clip: $pct% (${secs}s)")
-            }
-        }
-        // Let the clip catch up, then finish
-        delay(300)
-        if (resendFrom >= 0) return updateClipResume(ble, bin, progress)
-        progress("Clip is checking the file…")
-        ble.write(byteArrayOf(Protocol.CMD_OTA_END.toByte()))
-        var waited = 0
-        while (finalState < 0 && waited < 30000) {
-            if (resendFrom >= 0) return updateClipResume(ble, bin, progress)
-            delay(100); waited += 100
-        }
-        return when (finalState) {
-            Protocol.OTA_VERIFIED -> "Checked and installed. The clip is restarting into firmware ${r.version}. " +
+        val end = out.send()
+        if (end == OtaSender.End.VERIFIED) AppState.trialStarts(r.version)
+        return when (end) {
+            OtaSender.End.VERIFIED -> "Checked and installed. The clip is restarting into firmware ${r.version}. " +
                 "Leave it on and near the phone for 3 minutes, or it goes back to the old version."
-            Protocol.OTA_BAD_CHECKSUM -> "The clip rejected the file (fingerprint didn't match). Nothing was changed."
-            Protocol.OTA_FLASH_ERROR -> "The clip couldn't write the new firmware. Nothing was changed."
-            else -> "No answer from the clip. If it restarted, check the firmware version after it reconnects."
+            OtaSender.End.BAD_CHECKSUM -> "The clip rejected the file (fingerprint didn't match). Nothing was changed."
+            OtaSender.End.FLASH_ERROR -> "The clip couldn't write the new firmware. Nothing was changed."
+            OtaSender.End.TOO_BIG -> "The clip says the firmware is too big or it's out of memory."
+            OtaSender.End.DISCONNECTED -> "Bluetooth disconnected during the update. Nothing was changed; try again."
+            OtaSender.End.STUCK -> "The update didn't finish. Nothing was changed; try again."
+            OtaSender.End.NO_ANSWER -> "No answer from the clip. If it restarted, check the firmware version after it reconnects."
         }
-    }
-
-    /** Sends the rest after the clip asked for a missing piece. */
-    private suspend fun updateClipResume(ble: BleClient, bin: ByteArray, progress: (String) -> Unit): String {
-        var tries = 0
-        while (resendFrom >= 0 && tries < 20) {
-            tries++
-            var off = resendFrom
-            resendFrom = -1
-            AppState.log("Clip asked to resend from $off")
-            while (off < bin.size) {
-                val n = minOf(ble.chunkSize.toLong(), bin.size - off).toInt()
-                val m = ByteArray(5 + n)
-                m[0] = Protocol.CMD_OTA_CHUNK.toByte(); put32(m, 1, off)
-                System.arraycopy(bin, off.toInt(), m, 5, n)
-                if (!ble.write(m, fast = true)) return "Bluetooth problem during the update. Try again."
-                off += n
-                if (resendFrom >= 0) break
-            }
-            delay(300)
-            if (resendFrom < 0) {
-                progress("Clip is checking the file…")
-                ble.write(byteArrayOf(Protocol.CMD_OTA_END.toByte()))
-                var waited = 0
-                while (finalState < 0 && resendFrom < 0 && waited < 30000) { delay(100); waited += 100 }
-            }
-        }
-        return if (finalState == Protocol.OTA_VERIFIED) "Checked and installed. The clip is restarting."
-        else "The update didn't finish. Nothing was changed; try again."
     }
 }
