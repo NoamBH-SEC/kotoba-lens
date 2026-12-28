@@ -410,12 +410,9 @@ void voiceApplyConfig(const CfgDoc &doc) {
   if (!nv && vadBlocked) { vadBlocked = false; prefs.putBool("nvadx", false); }
 }
 
-void voiceStatusJson(char *out, size_t n) {
-  char more[24] = "";
-  size_t k = 0;
-  if (vadState) k = snprintf(more, sizeof more, ",\"vv\":%u", vadState);
-  if (voice.on() && wordUsed) snprintf(more + k, sizeof more - k, ",\"ww\":%u", wordUsed);   // (missing: "Hi ESP")
-  snprintf(out, n, ",\"vc\":%u%s}", voiceCode, more);
+void voiceStatus(StatusInfo &i) {
+  i.vc = voiceCode; i.vv = vadState;
+  i.ww = voice.on() ? wordUsed : 0;              // (missing: "Hi ESP")
 }
 
 // While the phone is away nothing could understand the words, so listening pauses: microphone off, processor slow.

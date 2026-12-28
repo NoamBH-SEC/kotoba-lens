@@ -61,6 +61,7 @@
 #include "config.h"
 #include "protocol.h"
 #include "helpers.h"
+#include "status_json.h"
 #include "avi.h"
 #include "config_parse.h"
 #include "rec_lifecycle.h"
@@ -220,7 +221,7 @@ void videoStopAll();
 bool videoLatestPhoto(uint8_t **buf, size_t *len);
 void videoServersStart();
 void videoServersStop();
-void videoStatusJson(char *out, size_t n);
+void videoStatus(StatusInfo &i);
 void videoLoadPrefs();
 void videoApplyConfig(const CfgDoc &doc);
 void videoNewPageKey();
@@ -233,7 +234,7 @@ const char *voiceWordName();
 void voiceLoop();
 void voiceLoadPrefs();
 void voiceApplyConfig(const CfgDoc &doc);
-void voiceStatusJson(char *out, size_t n);
+void voiceStatus(StatusInfo &i);
 void voiceFeed(const int16_t *pcm, size_t samples);
 void voiceStopAll();
 bool voiceWakePending();

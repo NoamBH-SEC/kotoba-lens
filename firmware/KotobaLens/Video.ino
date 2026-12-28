@@ -158,14 +158,12 @@ void videoApplyConfig(const CfgDoc &doc) {
   if (seg != vidSegMin) { vidSegMin = seg; prefs.putUShort("vseg", seg); }
 }
 
-void videoStatusJson(char *out, size_t n) {
-  const char *mode = vidRec ? (vidStreamers > 0 ? "rec+live" : "rec") : (vidStreamers > 0 ? "live" : "off");
-  int32_t freeMb = vidRec && !recFreeGuess ? (int32_t)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1 : cardFreeMb);
-  snprintf(out, n, ",\"vid\":\"%s\",\"vs\":%lu,\"vf\":%d,\"vd\":%lu,\"vw\":%u,\"vh\":%u,\"vq\":%u,\"vdim\":%s,"
-           "\"vseg\":%u,\"vfree\":%ld,\"vcam\":\"%s\",\"vmmc\":%s,\"pk\":\"%s\"}",
-           mode, vidRec ? (unsigned long)((millis() - recStartMs) / 1000) : 0UL, (int)(vidFps * 10),
-           (unsigned long)recDrops, vidW, vidH, vidQuality, vidDim ? "true" : "false", vidSegMin, (long)freeMb,
-           vidSensor, sdIsMmc ? "true" : "false", pageKey);
+void videoStatus(StatusInfo &i) {
+  i.vid = vidRec ? (vidStreamers > 0 ? "rec+live" : "rec") : (vidStreamers > 0 ? "live" : "off");
+  i.vs = vidRec ? (unsigned long)((millis() - recStartMs) / 1000) : 0UL;
+  i.vf = (int)(vidFps * 10); i.vd = recDrops; i.vw = vidW; i.vh = vidH; i.vq = vidQuality; i.vdim = vidDim; i.vseg = vidSegMin;
+  i.vfree = vidRec && !recFreeGuess ? (long)((recFreeStart - recFileBytes) / 1048576ULL) : (vidRec ? -1L : (long)cardFreeMb);
+  i.vcam = vidSensor; i.vmmc = sdIsMmc; i.pk = pageKey;
 }
 
 // ---------------------------------------------------------------------
