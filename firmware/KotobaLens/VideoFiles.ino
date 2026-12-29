@@ -52,6 +52,7 @@ static SemaphoreHandle_t fastMux = nullptr;  // held while a file is opened, or 
 static uint64_t fastBytes = 0;
 static uint32_t fastAgain = 0, fastFrom = 0, fastRtt = 0;
 static size_t fastLowest = 0;
+static int fastMostAll = 0;                  // the most packets on their way at once
 
 // Files on the card open right now. The card is only let go of when there are none (fastFilesRelease).
 static std::atomic<int> fastOpen{0};
@@ -268,7 +269,8 @@ static void fastPush() {
   static PushRoom room;
   int busy = 0;
   for (int i = 0; i < FAST_CONNS; i++) if (fast[i].fd >= 0 && fast[i].asked) busy++;
-  int packets = room.each(free, busy, recFileBusy());
+  int packets = room.each(free, busy, recFileBusy(), wifiOnly);
+  if (room.all > fastMostAll) fastMostAll = room.all;
   bool done[FAST_CONNS] = {};
   uint32_t now = millis();
   LOCK_TCPIP_CORE();
@@ -286,13 +288,13 @@ static void fastPush() {
 static void fastTell() {
   uint32_t ms = fastBusyAt - fastFrom;
   if (fastBytes > 3000000 && ms) {
-    char m[170];
-    snprintf(m, sizeof m, "Files: sent %.1f MB in %lu s (%.2f MB/s), %lu packets sent again, answers in %lu ms, memory at least %u KB, signal %d dBm",
-             fastBytes / 1e6, (unsigned long)(ms / 1000), fastBytes / 1e3 / ms, (unsigned long)fastAgain, (unsigned long)fastRtt,
+    char m[200];
+    snprintf(m, sizeof m, "Files: sent %.1f MB in %lu s (%.2f MB/s), %lu packets sent again, up to %d at once, answers in %lu ms, memory at least %u KB, signal %d dBm",
+             fastBytes / 1e6, (unsigned long)(ms / 1000), fastBytes / 1e3 / ms, (unsigned long)fastAgain, fastMostAll, (unsigned long)fastRtt,
              (unsigned)(fastLowest / 1024), (int)WiFi.RSSI());
     sendLog(m);
   }
-  fastBytes = 0; fastAgain = 0; fastFrom = 0;
+  fastBytes = 0; fastAgain = 0; fastFrom = 0; fastMostAll = 0;
 }
 
 static void fastLoop(void *) {
