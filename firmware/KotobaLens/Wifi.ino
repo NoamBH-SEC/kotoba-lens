@@ -30,6 +30,7 @@ void webPhoto() {
   web->setContentLength(readyLen);
   web->send(200, "image/jpeg", "");
   web->sendContent((const char *)readyBuf, readyLen);
+  readyAt = millis();                           // fetched: the phone now gets the same time again to store and confirm it
 }
 
 void webPing() {
@@ -131,6 +132,14 @@ void wifiStep() {
 
 // The phone has saved the photo: free it, and delete it from the card if it came from there.
 void photoDone(uint8_t id) {
+  if (sentSdPath.length() && id == sentSdId) {  // one sent over Bluetooth
+    if (sdMounted) {
+      card().remove(sentSdPath);
+      if (sdQueued) sdQueued--;
+    }
+    sentSdPath = ""; sentSdTries = 0;
+    return;
+  }
   if (!readyBuf || id != readyId) return;
   if (readySdPath.length() && sdMounted) {
     card().remove(readySdPath);

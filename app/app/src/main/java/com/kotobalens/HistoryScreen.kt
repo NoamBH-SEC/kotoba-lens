@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import com.kotobalens.audio.Say
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
+import com.kotobalens.data.str
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -235,7 +236,7 @@ fun parseWords(json: String): List<Word> = runCatching {
     val a = org.json.JSONArray(json)
     (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
-        Word(o.optString("w"), o.optString("r"), o.optString("m"), o.optString("d"), o.optString("dr"))
+        Word(o.str("w"), o.str("r"), o.str("m"), o.str("d"), o.str("dr"))
     }.filter { it.w.isNotBlank() }
 }.getOrDefault(emptyList())
 
@@ -288,7 +289,7 @@ fun JournalSection(day: String, store: Store) {
         if (busy && entry != null) return@LaunchedEffect
         val e = withContext(journalSaves.coroutineContext.minusKey(kotlinx.coroutines.Job)) { store.journal(day) }     // (after any save still waiting)
         entry = e
-        text = e?.let { it.optString("draft").ifEmpty { it.optString("ja") } } ?: ""
+        text = e?.let { it.str("draft").ifEmpty { it.str("ja") } } ?: ""
         saved = text
     }
     fun save() {
@@ -296,7 +297,7 @@ fun JournalSection(day: String, store: Store) {
         val t = text
         if (t == saved) return
         saved = t
-        journalSaves.launch { store.saveJournalDraft(day, t, e.optString("ja")) }
+        journalSaves.launch { store.saveJournalDraft(day, t, e.str("ja")) }
     }
     LaunchedEffect(text) { kotlinx.coroutines.delay(800); save() }
     androidx.compose.runtime.DisposableEffect(day) { onDispose { save() } }
@@ -314,23 +315,23 @@ fun JournalSection(day: String, store: Store) {
     else {
         OutlinedTextField(text, { text = it }, label = { Text("Your diary") }, shape = K.control, colors = fieldColors(), readOnly = busy,
             modifier = Modifier.fillMaxWidth())
-        if (e.optString("reading").isNotBlank()) Hint(e.optString("reading"))
-        if (e.optString("en").isNotBlank()) Text(e.optString("en"), style = MaterialTheme.typography.bodySmall)
+        if (e.str("reading").isNotBlank()) Hint(e.str("reading"))
+        if (e.str("en").isNotBlank()) Text(e.str("en"), style = MaterialTheme.typography.bodySmall)
         e.optJSONArray("notes")?.let { notes ->
-            for (i in 0 until notes.length()) Row(Modifier.padding(top = K.s4), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (i in 0 until notes.length()) if (!notes.isNull(i)) Row(Modifier.padding(top = K.s4), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(KIcons.Edit, null, Modifier.size(14.dp).padding(top = 2.dp), tint = K.AccentText)
                 Text(notes.optString(i), style = MaterialTheme.typography.bodySmall)
             }
         }
-        val mine = e.optString("mine")
-        if (mine.isNotBlank() && mine != e.optString("ja")) {
+        val mine = e.str("mine")
+        if (mine.isNotBlank() && mine != e.str("ja")) {
             Text("What you wrote", style = MaterialTheme.typography.labelMedium, color = K.TextMuted, modifier = Modifier.padding(top = K.s12))
             Text(mine, style = MaterialTheme.typography.bodySmall)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // (asks first when there is something of yours in it)
-        Button(onClick = { if (e != null && (e.optBoolean("edited") || text != e.optString("ja"))) replace = true else write() },
+        Button(onClick = { if (e != null && (e.optBoolean("edited") || text != e.str("ja"))) replace = true else write() },
             enabled = !busy, loading = job?.text == "Writing…") { Text(if (e == null) "Write the entry" else "Write again") }
         if (e != null) OutlinedButton(onClick = {
             val svc = service() ?: run { problem = "Start the app on the Home tab first."; return@OutlinedButton }

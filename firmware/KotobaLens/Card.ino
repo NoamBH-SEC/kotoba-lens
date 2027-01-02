@@ -84,6 +84,12 @@ void sdSendOne() {
   static uint32_t lastTry = 0;
   if (!secured || paused || otaActive || talking() || vidRec || (int32_t)(millis() - lastTry) < 300) return;   // paused: they wait
   lastTry = millis();
+  if (!phoneListens && millis() - securedAt < 15000) return;   // (the app is still setting the connection up)
+  if (sentSdPath.length()) {                    // the phone hasn't said yet that it has the last one
+    if (millis() - sentSdAt < cardAckWaitMs(sentSdTries)) return;
+    sentSdPath = "";                            // send it again
+    if (sentSdTries < 255) sentSdTries++;
+  }
   if (sdQueued == 0) return;                    // (photos from before are counted whenever a card is mounted)
   if (wifiPhotos() && readyBuf) return;         // one at a time over Wi-Fi
   if (!sdReady()) return;
@@ -131,6 +137,10 @@ void sdSendOne() {
     ok = sendBlob(MSG_PHOTO_BEGIN, MSG_PHOTO_CHUNK, MSG_PHOTO_END, photoId, buf, len, extra, 6);
   }
   free(buf);
+  if (ok && phoneAcks) {                        // deleted once the phone confirms (photoDone)
+    sentSdPath = name; sentSdId = photoId; sentSdAt = millis();
+    return;
+  }
   if (ok || len == 0 || len >= SD_PHOTO_MAX) {
     card().remove(name);
     if (sdQueued) sdQueued--;

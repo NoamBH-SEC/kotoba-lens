@@ -67,14 +67,14 @@ data class Card(
         /** Reads a card from the AI's JSON. Returns null if it has no word. */
         fun fromAi(o: JSONObject?, photo: String = ""): Card? {
             if (o == null) return null
-            val word = o.optString("word").trim()
+            val word = o.str("word").trim()
             if (word.isEmpty()) return null
             return Card(
                 System.currentTimeMillis(), word,
-                o.optString("word_furigana").ifBlank { word },
-                o.optString("word_reading"), o.optString("word_meaning"),
-                o.optString("sentence"), o.optString("sentence_furigana").ifBlank { o.optString("sentence") },
-                o.optString("sentence_meaning"), photo,
+                o.str("word_furigana").ifBlank { word },
+                o.str("word_reading"), o.str("word_meaning"),
+                o.str("sentence"), o.str("sentence_furigana").ifBlank { o.str("sentence") },
+                o.str("sentence_meaning"), photo,
             )
         }
     }

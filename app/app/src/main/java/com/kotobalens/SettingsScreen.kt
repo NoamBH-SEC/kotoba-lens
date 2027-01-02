@@ -234,6 +234,8 @@ private fun SettingsPage(id: String, s: Settings) {
         "hardware" -> Group(footer = "Turn these on only after soldering the part. The clip restarts to use it.") {
             SwitchRow("Speaker", "Amplifier and speaker, step 8 of the guide", s.speakerFitted) { s.speakerFitted = it }
             SwitchRow("Battery wires", "Two resistors, step 10. Shows the battery level", s.batteryFitted) { s.batteryFitted = it }
+            if (s.batteryFitted) SwitchRow("Warn when the battery is low",
+                "At ${BatteryWatch.LOW}% and ${BatteryWatch.VERY_LOW}%, out loud and in a notification", s.batteryWarning) { s.batteryWarning = it }
         }
         "ai" -> {
             Group("Gemini", footer = "Free, from aistudio.google.com/apikey. Stored encrypted on this phone.") {
@@ -272,7 +274,7 @@ private fun SettingsPage(id: String, s: Settings) {
             }
         }
         "privacy" -> PrivacySettings(s)
-        "history" -> Group(footer = "Flashcards, the journal and where things are stay until you delete them.") {
+        "history" -> Group(footer = "Flashcards, the journal, day summaries and where things are stay until you delete them.") {
             NumberRow("Keep history for", s.historyDays, "days", "0: forever.", 0..36_500) { s.historyDays = it }
             SwitchRow("Save photos", "The photo each sentence was about", s.savePhotos) { s.savePhotos = it }
             SwitchRow("Keep every photo", "For time-lapses. Uses much more space", s.keepAllPhotos) { s.keepAllPhotos = it }

@@ -36,7 +36,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
     interface Listener {
         fun onReady()
         /** takenAt: when the clip took it (Unix seconds), or 0 if the clip doesn't know. */
-        fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long)
+        fun onPhoto(id: Int, jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long)
         /** Wi-Fi photo mode: a photo is waiting on the clip, to fetch over Wi-Fi. */
         fun onPhotoReady(id: Int, len: Int, reason: Int, diff: Int, takenAt: Long)
         fun onMic(data: ByteArray, rate: Int, codec: Int, purpose: Int)
@@ -432,7 +432,7 @@ class BleClient(private val ctx: Context, private val scope: CoroutineScope, pri
         when (v[0].toInt() and 0xFF) {
             Protocol.MSG_PHOTO_BEGIN, Protocol.MSG_PHOTO_CHUNK, Protocol.MSG_PHOTO_END,
             Protocol.MSG_MIC_BEGIN, Protocol.MSG_MIC_CHUNK, Protocol.MSG_MIC_END -> when (val d = blobs.onMessage(v)) {
-                is BlobAssembler.Done.Photo -> listener.onPhoto(d.jpeg, d.reason, d.diff, d.takenAt)
+                is BlobAssembler.Done.Photo -> listener.onPhoto(d.id, d.jpeg, d.reason, d.diff, d.takenAt)
                 is BlobAssembler.Done.Mic -> listener.onMic(d.data, d.rate, d.codec, d.purpose)
                 null -> {}
             }

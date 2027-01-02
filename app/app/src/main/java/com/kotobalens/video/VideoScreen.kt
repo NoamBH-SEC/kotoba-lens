@@ -359,6 +359,7 @@ private fun LiveScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val player = remember { LivePlayer(ctx).also { it.start() } }
     DisposableEffect(Unit) { onDispose { player.close() } }
+    OnAway { player.setAway(it) }
     val status by player.status.collectAsState()
     val fps by player.fps.collectAsState()
     val size by player.size.collectAsState()

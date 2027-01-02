@@ -395,6 +395,7 @@ private fun VideoView(v: ClipVideos.Item) {
         player.start()
         onDispose { from = player.at to player.playing.value; player.close(); VideoJobs.stopWatching(v) }
     }
+    OnAway { away -> if (away) player.pause() }          // (its sound would go on without the picture)
     val cut by player.cutShort.collectAsState()
     if (cut) LaunchedEffect(player) { inOrder = true }
     val shown by player.shown.collectAsState()

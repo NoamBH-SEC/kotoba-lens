@@ -42,7 +42,10 @@ import java.util.Locale
 object VideoJobs {
     sealed class Job(val label: String) {
         /** Download from the clip, then make the MP4. */
-        class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job(whenMade(item))
+        class FromClip(val item: ClipVideos.Item, val smoothFps: Int) : Job(whenMade(item)) {
+            /** The phone's copy was fetched only for this, so it goes afterwards. Not if you had downloaded it yourself. */
+            @Volatile var ownCopy = false
+        }
         /** Download from the clip, keep that file in the app, and put an MP4 as filmed in the Gallery (which can't show the clip's own files). */
         class Download(val item: ClipVideos.Item) : Job(whenMade(item))
         /** A recording that was cut short, watched while it comes over from its start: the clip keeps its copy, whatever "Delete after downloading" says. */
@@ -182,6 +185,11 @@ object VideoJobs {
         return if (part.length() > 0) part to false else null
     }
 
+    /** You asked for this file itself: making a video of it must not remove it. */
+    @Synchronized internal fun keepCopy(name: String) {
+        rows.value.forEach { r -> (r.job as? Job.FromClip)?.let { if (it.item.name == name) it.ownCopy = false } }
+    }
+
     /** What an unfinished download left on the phone goes too. */
     fun forgetPart(ctx: Context, name: String) { for (end in listOf(".part", ".parts", ".have")) File(folder(ctx), name + end).delete() }
 
@@ -298,8 +306,8 @@ class VideoService : Service() {
                     when (job) {
                         is VideoJobs.Job.Convert -> convert(t, f, job.smoothFps, job.takenAt)
                         is VideoJobs.Job.FromClip -> convert(t, f, job.smoothFps, job.item.takenAt).also {
-                            // The AVI goes only if the clip still has its own copy, or you chose not to keep it
-                            if (!Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
+                            // The AVI goes only if it came over just for this, and the clip still has its own copy
+                            if (job.ownCopy && !Settings.get(this).videoKeepAvi && !Settings.get(this).videoDeleteAfter) f.delete()
                         }
                         is VideoJobs.Job.Download -> convert(t, f, 0, job.item.takenAt)
                         else -> null
@@ -322,10 +330,17 @@ class VideoService : Service() {
 
     /** Gets a file from the clip. Null: it still has to be made into a video. */
     private fun get(t: VideoJobs.Task): String? = when (val job = t.job) {
-        is VideoJobs.Job.Download -> { t.file = download(t, job.item); null }
-        is VideoJobs.Job.Watch -> { download(t, job.item, watch = true); "Got ${job.label}. It's also under Video, On this phone." }
+        is VideoJobs.Job.Download -> { VideoJobs.keepCopy(job.item.name); t.file = download(t, job.item); null }
+        is VideoJobs.Job.Watch -> {
+            VideoJobs.keepCopy(job.item.name)
+            download(t, job.item, watch = true)
+            "Got ${job.label}. It's also under Video, On this phone."
+        }
         is VideoJobs.Job.SaveFile -> saveFile(t, job.entry)
-        is VideoJobs.Job.FromClip -> { t.file = download(t, job.item); null }
+        is VideoJobs.Job.FromClip -> {
+            if (VideoJobs.localCopy(this, job.item)?.second != true) job.ownCopy = true
+            t.file = download(t, job.item); null
+        }
         is VideoJobs.Job.Convert -> null
     }
 

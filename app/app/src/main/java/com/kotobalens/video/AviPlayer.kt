@@ -208,6 +208,7 @@ class AviPlayer(private val source: WatchSource) {
         if (!playing.value && complete.value && position.value >= length.value - 0.2) seekTo = 0.0
         playing.value = !playing.value
     }
+    fun pause() { playing.value = false }
     fun close() { closed = true; thread.interrupt() }
 
     private fun run() {

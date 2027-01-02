@@ -21,6 +21,7 @@ import com.kotobalens.audio.Say
 import com.kotobalens.audio.Speech
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
+import com.kotobalens.data.str
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -28,9 +29,6 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
-
-/** A text field of the AI's answer. An explicit null is nothing, not the word "null" (which Android's optString gives). */
-private fun JSONObject.str(key: String): String = if (isNull(key)) "" else optString(key)
 
 /**
  * Answers what you say or type, and does what you ask: timers, reminders, where you put things, finding something in

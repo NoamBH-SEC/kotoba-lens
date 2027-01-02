@@ -2,6 +2,30 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
+## 2.0.162
+
+The app and the clip changed: update the app first, then the clip.
+
+**New**
+
+- **Low battery warning.** At 15% and again at 5% the app says it out loud and shows a notification. It stays quiet (only the notification) while you're paused or not capturing. Needs the battery wires. The switch is in Settings, Fitted parts.
+- **Full backup and restore**, in History, Photos and storage: history, photos, flashcards, memories, saved things, reminders, the diary, summaries and settings in one file, saved where you choose. Restoring only adds what isn't on the phone. Not in it: videos, your Gemini key, Wi-Fi passwords and the GitHub repository. The file isn't encrypted.
+
+**Fixed on the clip**
+
+- **Holding the button for 2 seconds pauses it also when the phone is away.** It only gave the error beep, and with a memory card in, it went on taking photos. Another hold resumes, but only after a pause made that way: if the phone had paused it, the first hold keeps it paused.
+- **Photos from the card are deleted only when the app says it has them**, and are sent only once the app is listening. The first one after a reconnect could get lost.
+
+**Fixed in the app**
+
+- **A photo taken while the phone was away is kept when there is no sentence for it** (no internet, or the free calls are used up).
+- The word "null" could be said, shown or saved when the AI left something empty.
+- Japanese mode doesn't say much the same sentence again when nothing changed, unless it's time for "Speak at least every".
+- A question asked while paused doesn't send the last photo from before the pause.
+- Leaving the app pauses a clip video (its sound went on) and stops the live view, unless you're recording it on the phone.
+- "Make 720p" keeps the clip's file if you had downloaded it yourself.
+- Deleting history also deletes the summaries of those days, and web pictures of deleted flashcards go after a day. The automatic clean-up of old history keeps summaries.
+
 ## 2.0.161
 
 Only the clip changed.

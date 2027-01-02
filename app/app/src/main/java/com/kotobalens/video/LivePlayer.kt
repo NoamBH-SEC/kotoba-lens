@@ -52,6 +52,12 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
     @Volatile private var writer: AviWriter? = null
     @Volatile private var recFile: File? = null
     @Volatile private var recStartTs = 0L
+    @Volatile private var away = false
+
+    /** The app is out of sight, so nobody is watching: the clip stops sending, unless it's being recorded here. */
+    fun setAway(v: Boolean) { away = v; restIfAway() }
+
+    private fun restIfAway() { if (away && writer == null) stream?.stop() }
 
     fun start() {
         gl.post {
@@ -65,9 +71,11 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
         var lastTs = 0L
         var tries = 0
         while (!closed) {
+            if (away && writer == null) { fps.value = 0f; lastTs = 0; Thread.sleep(200); continue }
             val s = LiveStream(ctx)
             stream = s
             if (closed) break                 // (closed just before this one could be told to stop)
+            if (away && writer == null) continue
             try {
                 status.value = "Connecting…"
                 s.run { buf, len, ts ->
@@ -94,6 +102,7 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
                 }
             } catch (e: Exception) {
                 if (closed) break
+                if (away && writer == null) continue       // (stopped on purpose)
                 status.value = if (++tries > 2) "Can't reach the clip's live video (${e.message}). Retrying…" else "Reconnecting…"
                 Thread.sleep(1500)
             }
@@ -155,6 +164,7 @@ class LivePlayer(private val ctx: Context) : TextureView.SurfaceTextureListener 
             recFile = null
         }
         recording.value = false
+        restIfAway()
         if (why.isNotEmpty()) recProblem.value = why
         Thread({
             val ok = runCatching { w.close() }.onFailure { com.kotobalens.AppState.log("Live recording: couldn't finish the file: ${it.message}") }.isSuccess

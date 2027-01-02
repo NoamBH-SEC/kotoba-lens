@@ -2,6 +2,8 @@ package com.kotobalens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +47,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
+import com.kotobalens.data.Backup
 import com.kotobalens.data.Exporter
 import com.kotobalens.data.Store
 import com.kotobalens.media.TimeLapse
@@ -72,6 +75,9 @@ object StorageJobs {
     val changed = MutableStateFlow(0)
     /** One of them is running: only one at a time. [progress] then says how far it is, and after that how it went. */
     val busy = MutableStateFlow(false)
+
+    /** For a backup, which must go on when you leave the screen, also when the clip's service isn't running. */
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + AppLog.errors("a backup"))
 
     /** Runs one, starting with the text [first]. [work] returns what to say at the end; an error is said too. */
     suspend fun run(first: String, work: suspend () -> String) {
@@ -120,6 +126,13 @@ fun StorageScreen(onBack: () -> Unit) {
     val label = if (pickOne) "chosen photos from ${range.label}" else range.label
     val fileLabel = range.fileLabel + if (pickOne) "_chosen" else ""
     val all = range.isAll && !pickOne
+
+    // Saving and opening a backup, wherever you choose (asked for here: a row that scrolls away would lose the answer)
+    var restoring by remember { mutableStateOf<Uri?>(null) }
+    val saveTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) StorageJobs.scope.launch { StorageJobs.run("Making the backup…") { makeBackup(ctx.applicationContext, store, uri) } }
+    }
+    val openFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoring = it }
 
     // What's in the chosen time (loaded off the main thread)
     val inRange by produceState<Selection?>(null, from, to, changed, saved) {
@@ -175,7 +188,8 @@ fun StorageScreen(onBack: () -> Unit) {
         }
 
         item {
-            Group("Save", footer = "The ZIP is a backup of the photos and history.") { GroupItem { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Group("Save", footer = "The ZIP has the photos and history of the chosen time.") { GroupItem {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = chosenPhotos.isNotEmpty() && !busy, onClick = {
                     val list = withTimes(chosenPhotos)
                     scope.launch(Dispatchers.IO) {
@@ -235,6 +249,17 @@ fun StorageScreen(onBack: () -> Unit) {
                 if (busy) BusyLine(progress) else Hint(progress, Modifier.padding(start = K.s16, top = K.s8))
             }
 
+            Group("Backup", footer = "All of it in one file, for a new phone: history, photos, flashcards, memories, saved things, reminders, the diary " +
+                "and settings. Not in it: videos, your Gemini key, Wi-Fi passwords and the GitHub repository. " +
+                "The file isn't encrypted, so keep it somewhere private.") {
+                ListRow("Back up everything", sub = "Choose where to save it", enabled = !busy) {
+                    saveTo.launch("KotobaLens_backup_${java.time.LocalDate.now()}.zip")
+                }
+                ListRow("Restore a backup", sub = "Adds what isn't on this phone. Nothing here is removed", enabled = !busy) {
+                    openFrom.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                }
+            }
+
             Group("Compress old photos") {
                 Choice("How much", listOf("gentle" to "Looks the same", "strong" to "Smallest"), s.compressLevel) { s.compressLevel = it }
                 NumberRow("Older than", s.compressAfterDays, "days", range = 1..365) { s.compressAfterDays = it }
@@ -262,6 +287,26 @@ fun StorageScreen(onBack: () -> Unit) {
         }
     }
 
+    restoring?.let { uri ->
+        var withSettings by remember(uri) { mutableStateOf(true) }
+        AlertDialog(shape = K.floating, containerColor = K.Panel,
+            onDismissRequest = { restoring = null },
+            title = { Text("Restore this backup?") },
+            text = { androidx.compose.foundation.layout.Column {
+                Text("What isn't on this phone yet is added, also what you deleted here since the backup.")
+                SwitchRow("Settings too", "They replace the ones here", withSettings) { withSettings = it }
+            } },
+            confirmButton = {
+                Button(onClick = {
+                    restoring = null
+                    val settings = withSettings
+                    StorageJobs.scope.launch { StorageJobs.run("Restoring the backup…") { restoreBackup(ctx.applicationContext, store, uri, settings) } }
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { restoring = null }) { Text("Cancel") } },
+        )
+    }
+
     if (confirm.isNotEmpty()) {
         val sel = inRange
         val onCards by androidx.compose.runtime.produceState(emptySet<String>(), confirm) { value = withContext(Dispatchers.IO) { store.photosOnWaitingCards() } }
@@ -274,10 +319,10 @@ fun StorageScreen(onBack: () -> Unit) {
                     " This can't be undone.")
             }
             "talk" -> "Delete ${counted(sel?.talk?.size ?: 0, "answer")}?" to ("From $label: what you said to the " +
-                "clip, its answers, and conversation practice. Photos, sentences, words and flashcards stay. " +
+                "clip, its answers, and conversation practice. Summaries of those days go too. Photos, sentences, words and flashcards stay. " +
                 "This can't be undone.")
-            else -> "Delete ${counted(sel?.sentences?.size ?: 0, "sentence")}?" to ("From $label, with their word breakdowns. " +
-                "Photos, talk history, flashcards, Anki and your journal stay. This can't be undone.")
+            else -> "Delete ${counted(sel?.sentences?.size ?: 0, "sentence")}?" to ("From $label, with their word " +
+                "breakdowns and the summaries of those days. Photos, talk history, flashcards, Anki and your journal stay. This can't be undone.")
         }
         AlertDialog(shape = K.floating, containerColor = K.Panel,
             onDismissRequest = { confirm = "" },
@@ -307,6 +352,29 @@ fun StorageScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Cancel") } },
         )
     }
+}
+
+/** Writes a backup to the place you chose. A half-written one is removed. Returns what to say. */
+private fun makeBackup(ctx: android.content.Context, store: Store, uri: Uri): String {
+    var done = false
+    try {
+        val out = ctx.contentResolver.openOutputStream(uri) ?: return "Couldn't write there. Choose another place."
+        val photos = Backup.write(ctx, store, out) { n, of -> StorageJobs.progress.value = "Making the backup… $n of $of photos…" }
+        done = true
+        AppState.log("Backup saved ($photos photos)")
+        return "Backup saved, with ${counted(photos, "photo")}."
+    } finally {
+        if (!done) runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+    }
+}
+
+/** Returns what to say. */
+private fun restoreBackup(ctx: android.content.Context, store: Store, uri: Uri, settings: Boolean): String {
+    val input = ctx.contentResolver.openInputStream(uri) ?: return "That file can't be opened."
+    return try {
+        Backup.read(ctx, store, input, settings) { StorageJobs.progress.value = "Restoring the backup… $it photos…" }.text()
+            .also { AppState.log("Backup: $it") }
+    } catch (e: Backup.NotABackup) { e.message ?: "This isn't a Kotoba Lens backup." } finally { StorageJobs.changed.value++ }
 }
 
 /** Compresses old photos (from the button, or once a day if switched on). */

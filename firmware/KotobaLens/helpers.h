@@ -11,6 +11,16 @@
 // wraps round, so after 24.8 days an old one would look like it is still ahead.
 static bool limitActive(uint32_t now, uint32_t until) { return until != 0 && (int32_t)(now - until) < 0; }
 
+// ---- Pausing with the button while the phone is away -----------------------
+// What holding the button does then: true pauses, false resumes. Only a pause made that same way is undone; if the
+// phone had paused it (or wasn't capturing), the first hold keeps it paused, so a hold never starts photos unexpectedly.
+// pauseAway: see KotobaLens.ino (1 = paused on the clip while the phone was away).
+static inline bool awayHoldPauses(bool paused, uint8_t pauseAway) { return !(paused && pauseAway == 1); }
+
+// ---- Photos from the card, until the phone says it has them ----------------
+// How long to wait for that before sending the same photo again: 1 minute, then 2, 4 and at most 5.
+static inline uint32_t cardAckWaitMs(uint8_t tries) { return tries >= 3 ? 300000UL : 60000UL << tries; }
+
 // ---- Change detection --------------------------------------------------
 // RGB565 pixels (2 bytes each, high byte first) -> 0-255 brightness.
 static void rgb565ToGray(const uint8_t *px, size_t count, uint8_t *out) {

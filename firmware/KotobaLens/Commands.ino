@@ -39,6 +39,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
   }
   videoApplyConfig(doc);
   voiceApplyConfig(doc);
+  phoneAcks = cfgB(doc, "ack", false);         // (an older app doesn't send it)
   bool burst = cfgB(doc, "burst", cfg.burst), sdq = cfgB(doc, "sdQueue", cfg.sdQueue);
   uint16_t away = cfgU16(doc, "awayMin", cfg.awayMin);
   if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
@@ -78,6 +79,7 @@ void handleCommand(const uint8_t *d, size_t n) {
       break;
     case CMD_CAPTURE: captureNow(REASON_REQUEST); break;
     case CMD_PAUSE:
+      phoneListens = true;
       if (pauseAway) {
         // The phone is back after a pause or resume made on the clip (voice or button) while it was away. The
         // clip's choice wins: it keeps its state and tells the app, which follows it, instead of the other way round.

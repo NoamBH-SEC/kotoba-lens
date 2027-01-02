@@ -10,6 +10,7 @@ import com.kotobalens.audio.Speech
 import com.kotobalens.data.Card
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
+import com.kotobalens.data.str
 import org.json.JSONObject
 
 /** A day's recap in Learn, as it was made. [error]: why there is none. */
@@ -33,7 +34,7 @@ class DayTexts(private val s: Settings, private val store: Store, private val ge
             val photo = entries.firstOrNull { it.ja == c.sentence && it.photo.isNotBlank() }?.photo ?: ""
             if (store.addCard(c.copy(id = System.currentTimeMillis() + i, photo = photo))) added++
         }
-        val rec = Recap(o.optString("recap"), o.optString("recap_reading"), o.optString("recap_english"), added)
+        val rec = Recap(o.str("recap"), o.str("recap_reading"), o.str("recap_english"), added)
         store.add(Entry(System.currentTimeMillis(), "recap", rec.ja, rec.reading, rec.en, model = r.model))
         return rec
     }
@@ -62,8 +63,8 @@ class DayTexts(private val s: Settings, private val store: Store, private val ge
         val r = gemini.generate(sys, listOf(Part.Text(user)), temperature = 0.3, maxTokens = Gemini.MAX_TOKENS_LONG)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) return null to r.error.ifBlank { "The answer couldn't be read" }
-        val saved = JSONObject().put("ja", o.optString("corrected", text)).put("reading", o.optString("reading"))
-            .put("en", o.optString("en")).put("mine", text).put("notes", o.optJSONArray("notes")).put("edited", true)
+        val saved = JSONObject().put("ja", o.str("corrected", text)).put("reading", o.str("reading"))
+            .put("en", o.str("en")).put("mine", text).put("notes", o.optJSONArray("notes")).put("edited", true)
         store.saveJournal(day, saved)
         return saved to ""
     }

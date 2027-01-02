@@ -23,13 +23,21 @@ class Store(ctx: Context) {
         private val keptLines = HashMap<String, java.lang.ref.SoftReference<Kept<List<Line>>>>()
         /** How the photo of where something was put is named. */
         private const val THING = "thing_"
+
+        // The names of everything in a backup, the same as in the app's own folder
+        internal const val CARDS = "cards.jsonl"
+        internal const val MEMORIES = "memories.jsonl"
+        internal const val THINGS = "things.jsonl"
+        internal val HISTORY_NAME = Regex("history/\\d{4}-\\d{2}-\\d{2}\\.jsonl")
+        internal val DAY_NAME = Regex("summaries/\\d{4}-\\d{2}-\\d{2}\\.txt|journal/\\d{4}-\\d{2}-\\d{2}\\.json")
+        internal val PICTURE_NAME = Regex("photos/\\d{1,19}\\.jpg|things/thing_\\d{1,19}\\.jpg|webpics/web_\\d{1,19}(_\\d{1,9})?\\.(jpg|png)")
     }
 
     private val root = ctx.filesDir
     val photos = File(root, "photos").apply { mkdirs() }
     /** Photos of where you put things: apart from the others, so clearing out old photos never removes them. */
     private val thingPhotos = File(root, "things").apply { mkdirs() }
-    private val thingsFile = File(root, "things.jsonl")
+    private val thingsFile = File(root, THINGS)
     val audio = File(root, "audio").apply { mkdirs() }
     /** Pictures from the web chosen for flashcards. */
     val webPics = File(root, "webpics").apply { mkdirs() }
@@ -43,8 +51,8 @@ class Store(ctx: Context) {
     }
     private val history = File(root, "history").apply { mkdirs() }
     private val summaries = File(root, "summaries").apply { mkdirs() }
-    private val memoriesFile = File(root, "memories.jsonl")
-    private val cardsFile = File(root, "cards.jsonl")
+    private val memoriesFile = File(root, MEMORIES)
+    private val cardsFile = File(root, CARDS)
 
     fun today(): String = LocalDate.now().toString()
     fun dayOf(t: Long): String = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().toString()
@@ -69,6 +77,19 @@ class Store(ctx: Context) {
     fun add(e: Entry) {
         synchronized(lock) { File(history, dayOf(e.time) + ".jsonl").appendText(e.toJson().toString() + "\n") }
         changed()
+    }
+
+    /**
+     * Puts [e], with its sentence, in place of the plain line saved for the same photo from the clip's card. False if
+     * that line is gone: one you deleted meanwhile must not come back.
+     */
+    fun fillInAway(e: Entry): Boolean = synchronized(lock) {
+        val day = dayOf(e.time)
+        val all = entries(day)
+        val at = all.indexOfFirst { it.time == e.time && it.kind == "away" && it.photo == e.photo && it.ja.isBlank() && it.en.isBlank() }
+        if (at < 0) return false
+        rewrite(File(history, "$day.jsonl"), all.toMutableList().also { it[at] = e })
+        true
     }
 
     fun days(): List<String> = history.list()?.filter { it.endsWith(".jsonl") }
@@ -132,7 +153,7 @@ class Store(ctx: Context) {
      */
     fun saveJournalDraft(day: String, text: String, of: String): Boolean = synchronized(lock) {
         val o = journal(day) ?: return false
-        if (o.optString("ja") != of) return false
+        if (o.str("ja") != of) return false
         if (text == of) o.remove("draft") else o.put("draft", text)
         saveJournal(day, o)
         true
@@ -201,7 +222,7 @@ class Store(ctx: Context) {
     /** The dictionary forms and meanings in a sentence's word breakdown, so 飾る and "decorate" find 飾って. */
     private fun wordForms(words: String): String = if (words.isBlank()) "" else runCatching {
         val a = org.json.JSONArray(words)
-        (0 until a.length()).joinToString(" ") { i -> a.getJSONObject(i).let { it.optString("d") + " " + it.optString("dr") + " " + it.optString("m") } }
+        (0 until a.length()).joinToString(" ") { i -> a.getJSONObject(i).let { it.str("d") + " " + it.str("dr") + " " + it.str("m") } }
     }.getOrDefault("")
 
     // ---- Flashcards ----
@@ -231,6 +252,17 @@ class Store(ctx: Context) {
         saveCards(cards().map { if (it.id in ids) it.copy(exported = exported) else it })
     }
 
+    /**
+     * Deletes web pictures that no card uses any more. Not at once when a card is deleted, because of Undo, and not new
+     * ones: a picture is there a moment before its card says so. Returns how many.
+     */
+    fun cleanWebPictures(now: Long = System.currentTimeMillis()): Int = synchronized(lock) {
+        // (a card that can't be read isn't a deleted one: then nothing is removed)
+        if (cardsFile.exists() && cardsFile.readLines().count { it.isNotBlank() } != cards().size) return 0
+        val used = cards().map { it.webPic }.toSet()
+        webPics.listFiles()?.count { it.name !in used && it.lastModified() < now - 86_400_000L && it.delete() } ?: 0
+    }
+
     // ---- Photos and history manager (History → Photos and storage) ----
     fun photoTime(f: File): Long? = f.name.removeSuffix(".jpg").toLongOrNull()
 
@@ -250,7 +282,7 @@ class Store(ctx: Context) {
         return days().filter { it in first..last }
     }
 
-    /** Deletes history lines in [from, to) whose kind is in [kinds]. Returns how many. */
+    /** Deletes history lines in [from, to) whose kind is in [kinds], and the summaries of those days. Returns how many lines. */
     fun deleteEntries(from: Long, to: Long, kinds: Set<String>): Int = synchronized(lock) {
         var n = 0
         for (day in daysBetween(from, to)) {
@@ -258,7 +290,10 @@ class Store(ctx: Context) {
             val all = entries(day)
             val keep = all.filterNot { it.time in from until to && it.kind in kinds }
             n += all.size - keep.size
-            if (keep.size != all.size) rewrite(f, keep)
+            if (keep.size != all.size) {
+                rewrite(f, keep)
+                File(summaries, "$day.txt").delete()       // it tells what was in those lines (it can be written again from the rest)
+            }
         }
         n
     }
@@ -318,5 +353,81 @@ class Store(ctx: Context) {
         }
         audio.listFiles()?.forEach { if (it.lastModified() < System.currentTimeMillis() - 86_400_000L) it.delete() }
         if (removed > 0) changed()
+    }
+
+    // ---- Backup (Backup.kt). Restoring only adds: nothing here is replaced or removed ----
+    /** Every text file of yours, as its name in a backup. */
+    internal fun backupTexts(): List<String> = listOf(CARDS, MEMORIES, THINGS) +
+        listOf("history", "journal", "summaries").flatMap { d -> (File(root, d).list() ?: emptyArray()).sorted().map { "$d/$it" } }
+            .filter { HISTORY_NAME.matches(it) || DAY_NAME.matches(it) }
+    internal fun backupText(name: String): String? = synchronized(lock) { File(root, name).takeIf { it.exists() }?.readText() }
+
+    /** Every photo and picture, as its name in a backup, newest first. */
+    internal fun backupPictures(): List<Pair<String, File>> = listOf(webPics, thingPhotos, photos)
+        .flatMap { d -> (d.listFiles() ?: emptyArray()).sortedByDescending { it.name }.map { "${d.name}/${it.name}" to it } }
+        .filter { PICTURE_NAME.matches(it.first) }
+
+    private fun <T> readLines(text: String, read: (JSONObject) -> T): List<T> =
+        text.lineSequence().filter { it.isNotBlank() }.mapNotNull { runCatching { read(JSONObject(it)) }.getOrNull() }.toList()
+
+    /** Adds the lines of a day ([name]: history/<date>.jsonl) that aren't here. Returns how many. */
+    internal fun addHistory(name: String, text: String): Int = synchronized(lock) {
+        val f = File(root, name)
+        val here = entries(f.name.removeSuffix(".jsonl"))
+        val known = here.map { it.time to it.kind }.toHashSet()
+        val new = readLines(text) { Entry.from(it) }.filter { known.add(it.time to it.kind) }.map { it.copy(photo = Backup.photoName(it.photo)) }
+        if (new.isNotEmpty()) rewrite(f, (here + new).sortedBy { it.time })
+        new.size
+    }
+
+    /** A day's summary or diary, if that day has none here. */
+    internal fun addDayText(name: String, text: String): Boolean = synchronized(lock) {
+        val f = File(root, name)
+        if (f.exists() || text.isBlank() || f.name.endsWith(".json") && runCatching { JSONObject(text) }.isFailure) return false
+        TextFiles.writeAtomically(f, text)
+        changed()
+        true
+    }
+
+    internal fun addMemories(text: String): Int = synchronized(lock) {
+        val times = memories().map { it.time }.toHashSet()
+        val new = readLines(text) { Memory(it.getLong("time"), it.getString("text")) }.filter { times.add(it.time) }
+        if (new.isEmpty()) return 0
+        TextFiles.writeAtomically(memoriesFile, (memories() + new).sortedBy { it.time }.joinToString("") {
+            JSONObject().put("time", it.time).put("text", it.text).toString() + "\n" })
+        changed()
+        new.size
+    }
+
+    internal fun addThings(text: String): Int = synchronized(lock) {
+        val times = things().map { it.time }.toHashSet()
+        val new = readLines(text) { Thing(it.getLong("time"), it.getString("item"), it.optString("place"), it.optString("heard"),
+            Backup.photoName(it.optString("photo"))) }.filter { times.add(it.time) }
+        if (new.isEmpty()) return 0
+        writeThings(things() + new)
+        changed()
+        new.size
+    }
+
+    /** The cards whose word isn't in the list yet, as [addCard] does. */
+    internal fun addCards(text: String): Int = synchronized(lock) {
+        val here = cards()
+        val words = here.map { it.word }.toHashSet(); val ids = here.map { it.id }.toHashSet()
+        val new = readLines(text) { Card.from(it) }.filter { it.word.isNotBlank() && it.id !in ids && words.add(it.word) && ids.add(it.id) }
+            .map { it.copy(photo = Backup.photoName(it.photo), webPic = Backup.webName(it.webPic)) }
+        if (new.isNotEmpty()) saveCards((here + new).sortedBy { it.id })
+        new.size
+    }
+
+    /** A photo or picture that isn't here. [read] is only asked for it then. */
+    internal fun addPicture(name: String, read: () -> ByteArray): Boolean {
+        val f = File(root, name)
+        if (f.exists()) return false
+        val b = read()
+        // (a JPEG or a PNG, nothing else)
+        if (b.size < 4 || !(b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() || b[0] == 0x89.toByte() && b[1] == 0x50.toByte())) return false
+        TextFiles.writeAtomically(f, b)
+        changed()
+        return true
     }
 }

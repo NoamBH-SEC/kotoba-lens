@@ -198,6 +198,13 @@ volatile bool sdMountRequest = false;   // the web server asks; only the main lo
 // The web server only goes on once this is 0 again, so the card never disappears under a file it is reading.
 std::atomic<uint8_t> sdGone{0};
 uint16_t sdQueued = 0;
+// A photo from the card goes only once the phone listens: a message sent the moment it connects is lost. The app says
+// right after that whether to pause (CMD_PAUSE), which also decides if photos may go at all.
+bool phoneListens = false;
+bool phoneAcks = false;            // the app confirms photos sent over Bluetooth too (from 2.0.162 on, setting "ack")
+String sentSdPath;                 // sent over Bluetooth, and kept on the card until the phone says it has it
+uint8_t sentSdId = 0, sentSdTries = 0;
+uint32_t sentSdAt = 0;
 const uint32_t SD_RETRY_MS = 3UL * 60 * 60 * 1000;   // look for a card every 3 hours (or when asked)
 
 // Wi-Fi photo mode
@@ -392,6 +399,8 @@ void loop() {
   if (bleDisconnectPending) {                  // the phone dropped: finish what it was part of, here
     bleDisconnectPending = false;
     phoneDropped = true;
+    phoneListens = phoneAcks = false;          // the next connection starts over (an unconfirmed photo is sent again)
+    sentSdPath = ""; sentSdTries = 0;
     abortRecording();                          // talking / "Hi ESP": nothing to send it to; microphone back
     // A video keeps recording to the card and "Hi ESP" keeps listening, as before: they don't need the phone.
   }

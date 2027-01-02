@@ -17,6 +17,7 @@ import com.kotobalens.ble.Protocol
 import com.kotobalens.data.Card
 import com.kotobalens.data.Entry
 import com.kotobalens.data.Store
+import com.kotobalens.data.str
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,6 +69,12 @@ class Pipeline(
     private var lastPhoto: ByteArray? = null
     private var lastPhotoAt = 0L
 
+    /** What the clip sees now, to go with a question: the last photo, if it's fresh. Nothing while paused, and never again after that. */
+    private fun inView(): ByteArray? {
+        if (AppState.paused.value) lastPhoto = null
+        return lastPhoto?.takeIf { System.currentTimeMillis() - lastPhotoAt < 90_000 }
+    }
+
     // The open quiz question, if any
     private var quizQuestion = ""
     private var quizAnswer = ""
@@ -82,6 +89,8 @@ class Pipeline(
     // ------------------------------------------------------------ photos
     private var lastAwayDescribed = 0L
     private var lastAutoAt = 0L
+    /** When the photo came that was last spoken about by itself (see [staysQuiet]). */
+    private var lastSaidAt = 0L
 
     /**
      * Full-size photos (Wi-Fi mode) are made smaller for the AI; the full one is what gets saved.
@@ -103,7 +112,11 @@ class Pipeline(
     /** Automatic speech stays quiet: paused or stopped while the sentence was being made, or you're talking to it. */
     private fun quietNow() = AppState.paused.value || !AppState.capturing.value || AppState.talking()
 
-    suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0) {
+    /**
+     * [done] is called once the clip may forget a photo from its card: it's saved here, or never will be. Not called:
+     * the clip keeps it and sends it again later.
+     */
+    suspend fun onPhoto(original: ByteArray, reason: Int, takenAt: Long = 0, done: suspend () -> Unit = {}) {
         // Paused: nothing is looked at, saved or sent, "Keep every photo" included (a photo can still arrive if it
         // was on its way when you paused, or if the clip's button is pressed). Not capturing: only a press counts.
         if (AppState.paused.value) {
@@ -123,14 +136,17 @@ class Pipeline(
                     "can't be blurred is never sent or saved.")
                 if (reason == Protocol.REASON_BUTTON || reason == Protocol.REASON_REQUEST) beep(Protocol.BEEP_ERROR)
                 if (reason == Protocol.REASON_REQUEST) photoWaiter?.complete(null)
+                done()
                 return
             }
         }
         val jpeg = forAi(full)
         // Photos kept on the card while away follow the same rule: nothing while paused or not capturing
         if (reason == Protocol.REASON_QUEUED) {
-            if (AppState.paused.value || (!AppState.capturing.value && !AppState.keepCardPhotos)) { AppState.log("A photo from the card was dropped (paused)"); return }
-            onAwayPhoto(full, jpeg, takenAt); return
+            if (AppState.paused.value || (!AppState.capturing.value && !AppState.keepCardPhotos)) {
+                AppState.log("A photo from the card wasn't used: paused"); return
+            }
+            onAwayPhoto(full, jpeg, takenAt, done); return
         }
         if (AppState.paused.value) return            // (paused while its faces were being blurred)
         if (reason == Protocol.REASON_REQUEST) photoWaiter?.let { w ->      // asked for by the assistant: no sentence about it
@@ -165,22 +181,23 @@ class Pipeline(
     /**
      * A photo the clip kept on its microSD card while the phone was away. It's old news, so nothing is
      * spoken: it goes into History (with a sentence, if that setting is on) for the recap and journal.
-     * At most one sentence per 3 minutes of away time, to save the free allowance.
+     * At most one sentence per 3 minutes of away time, to save the free allowance. The photo is saved first: the
+     * sentence is added when there is one, so nothing is lost without internet or when the free calls are used up.
      */
-    private suspend fun onAwayPhoto(full: ByteArray, jpeg: ByteArray, takenAt: Long) {
+    private suspend fun onAwayPhoto(full: ByteArray, jpeg: ByteArray, takenAt: Long, done: suspend () -> Unit) {
         val time = if (takenAt > 1_700_000_000L) takenAt * 1000 else System.currentTimeMillis()
         // The clip sends a photo again if it didn't hear that the phone has it: already in History, so skip it
         if (takenAt > 1_700_000_000L && store.entries(store.dayOf(time)).any { it.time == time }) {
-            AppState.log("A photo from the card was already here; skipped"); return
+            AppState.log("A photo from the card was already here; skipped"); done(); return
         }
-        val kept = if (s.keepAllPhotos) store.savePhoto(full, time) else ""
+        val kept = if (s.keepAllPhotos || s.savePhotos) store.savePhoto(full, time) else ""
+        if (kept.isNotEmpty()) store.add(Entry(time, "away", "", "", "", photo = kept))
+        done()
         busy.withLock {
             try {
                 if (s.describeAway && kotlin.math.abs(time - lastAwayDescribed) >= 180_000) {
                     lastAwayDescribed = time
                     describe(jpeg, pressed = false, silent = true, time = time, full = full, kept = kept)
-                } else if (s.savePhotos || kept.isNotEmpty()) {
-                    store.add(Entry(time, "away", "", "", "", photo = kept.ifEmpty { store.savePhoto(full, time) }))
                 }
             } finally { status("") }
         }
@@ -227,22 +244,29 @@ class Pipeline(
         val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
         if (o == null) {
             if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }
+            else if (silent && kept.isNotEmpty()) AppState.log("No sentence for a photo from the card; the photo is in History")
             return
         }
-        val ja = o.optString("sentence").trim()
-        val note = o.optString("note").trim()
+        if (!pressed && !silent && staysQuiet(o.optBoolean("changed", true), s.maxQuietSec, time - lastSaidAt)) {
+            AppState.log("Nothing new in view, staying quiet")
+            return
+        }
+        val ja = o.str("sentence").trim()
+        val note = o.str("note").trim()
         if (ja.isEmpty() && note.isEmpty()) return
         val now = time
         val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, now) else "" }
         val wordsJson = o.optJSONArray("words")?.toString() ?: ""
         val practice = vocab?.let { ankiProgress.noteUsed(it.weak, ja, wordsJson) } ?: ""
         val e = Entry(now, if (silent) "away" else if (note.isNotEmpty()) "sign" else "narrate",
-            ja, o.optString("reading"), o.optString("english"), note, "", r.model, photo, wordsJson, practice, o.optString("seen").take(400))
-        store.add(e)
+            ja, o.str("reading"), o.str("english"), note, "", r.model, photo, wordsJson, practice, o.str("seen").take(400))
+        // (a photo from the card is in History already, as long as you didn't delete it meanwhile)
+        if (silent && kept.isNotEmpty()) { if (!store.fillInAway(e)) return } else store.add(e)
         saveCard(o.optJSONObject("card"), photo)
         if (silent) return
         AppState.last.value = e
         if (!pressed && quietNow()) return
+        lastSaidAt = time
 
         val online = !o.optBoolean("offline")
         // English first, Japanese first, or Japanese only (Settings); the note is a tip about a sign or menu
@@ -263,16 +287,18 @@ class Pipeline(
         val (o, r) = ask(sys, listOf(Part.Image(jpeg), Part.Text(user)), offlinePhoto = jpeg)
         if (o == null) {
             if (pressed) { beep(Protocol.BEEP_ERROR); AppState.log("Couldn't describe: ${r.error}") }
+            else if (silent && kept.isNotEmpty()) AppState.log("No sentence for a photo from the card; the photo is in History")
             return
         }
-        val say = o.optString("say").trim()
+        val say = o.str("say").trim()
         if (say.isEmpty()) return
         if (!pressed && !silent && !o.optBoolean("changed", true)) {
             AppState.log("Nothing new in view, staying quiet")
             return
         }
         val photo = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, time) else "" }
-        val e = Entry(time, if (silent) "away" else "assistant", "", "", say, "", "", r.model, photo, seen = o.optString("seen").take(400))
+        val e = Entry(time, if (silent) "away" else "assistant", "", "", say, "", "", r.model, photo, seen = o.str("seen").take(400))
+        if (silent && kept.isNotEmpty()) { store.fillInAway(e); return }
         store.add(e)
         if (silent) return
         AppState.last.value = e
@@ -294,14 +320,14 @@ class Pipeline(
         val r = gemini.generate(sys, listOf(Part.Image(jpeg), Part.Text(user)))
         val o = if (r.ok) Gemini.parseJson(r.text) else null
         if (o == null) { beep(Protocol.BEEP_ERROR); AppState.log(r.error); return }
-        quizQuestion = o.optString("question")
-        quizAnswer = o.optString("answer") + " (" + o.optString("answer_reading") + ", " + o.optString("answer_english") + ")"
-        quizSay = listOf(Say(o.optString("answer"), false), Say(o.optString("answer_english"), true))
+        quizQuestion = o.str("question")
+        quizAnswer = o.str("answer") + " (" + o.str("answer_reading") + ", " + o.str("answer_english") + ")"
+        quizSay = listOf(Say(o.str("answer"), false), Say(o.str("answer_english"), true))
         quizCard = o.optJSONObject("card")
         quizPhoto = kept.ifEmpty { if (s.savePhotos) store.savePhoto(full, System.currentTimeMillis()) else "" }
-        AppState.quizQuestion.value = quizQuestion + "  (" + o.optString("question_english") + ")"
+        AppState.quizQuestion.value = quizQuestion + "  (" + o.str("question_english") + ")"
         val says = ArrayList<Say>()
-        val hint = o.optString("hint")
+        val hint = o.str("hint")
         if (hint.isNotBlank()) says.add(Say("Look at $hint.", true))
         says.add(Say(quizQuestion, false))
         status("Asking…")
@@ -392,18 +418,18 @@ class Pipeline(
         AppState.talkStepTo("understanding")
         val pcm = if (codec == Protocol.CODEC_MULAW) Codec.decodeMuLaw(data, rate) else Codec.fromRaw(data, rate)
         val wav = Codec.toWav(pcm)
-        val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
+        val view = inView()
         val waiting = AppState.pending.value != null        // answering "Add it?" comes before anything else
         val practice = if (wake || assistantMode || waiting) "" else practiceOpen()
         if (practice == "conversation") { conversationTurn(Part.Audio(wav), opening = false); return }
         val learner = practice == "pronunciation" || (!wake && !waiting && !assistantMode && s.extras && quizQuestion.isNotEmpty())
-        if (!learner) { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = !assistantMode); return }
+        if (!learner) { assistant.turn(Part.Audio(wav), view, null, japanese = !assistantMode); return }
         if (practice == "pronunciation") AppState.practiceAt = System.currentTimeMillis()
-        val (sys, user) = Prompts.voice(s, store.recentForAi(5), store.memories(), quizQuestion, quizAnswer, photoFresh,
+        val (sys, user) = Prompts.voice(s, store.recentForAi(5), store.memories(), quizQuestion, quizAnswer, view != null,
             pronounce = if (practice == "pronunciation") pronounceTarget else null)
         val parts = ArrayList<Part>()
         parts.add(Part.Audio(wav))
-        if (photoFresh) lastPhoto?.let { parts.add(Part.Image(it)) }
+        if (view != null) parts.add(Part.Image(view))
         parts.add(Part.Text(user))
         val r = gemini.generate(sys, parts, json = true, search = s.search, temperature = 0.5)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
@@ -413,29 +439,29 @@ class Pipeline(
             AppState.talkStepTo(if (r.noConnection) "Talking needs internet." else "Couldn't get an answer: ${r.error}")
             return
         }
-        val intent = o.optString("intent")
-        val heard = o.optString("heard")
+        val intent = o.str("intent")
+        val heard = o.str("heard")
         AppState.log("Heard: \"${AppLog.hide(heard)}\" → $intent")
         // Not for practice after all (a timer, the calendar, where something is): the assistant takes it, and says what it did
         if (assistant.setIfClear(heard)) return
-        if (intent == "assistant") { assistant.turn(Part.Audio(wav), lastPhoto.takeIf { photoFresh }, null, japanese = true); return }
+        if (intent == "assistant") { assistant.turn(Part.Audio(wav), view, null, japanese = true); return }
         if (command(intent, heard)) return
 
         if (intent == "repeat") { AppState.talkAdd(heard, "(saying the last sentence again, slowly)"); speech.repeatSlowly(); return }
 
-        val remember = o.optString("remember").trim()
+        val remember = o.str("remember").trim()
         if (remember.isNotEmpty()) {
             store.addMemory(remember)
             AppState.log("Remembered: ${AppLog.hide(remember)}")
         }
         val now = System.currentTimeMillis()
-        val ja = o.optString("say_ja").trim()
-        val en = o.optString("say_en").trim()
-        val e = Entry(now, "voice", ja, o.optString("reading"), o.optString("meaning"),
+        val ja = o.str("say_ja").trim()
+        val en = o.str("say_en").trim()
+        val e = Entry(now, "voice", ja, o.str("reading"), o.str("meaning"),
             en + (if (!o.isNull("score")) "  (score ${o.optInt("score")})" else ""), heard, r.model)
         store.add(e)
         AppState.last.value = e
-        val photo = if (photoFresh && s.savePhotos) lastPhoto?.let { store.savePhoto(it, now) } ?: "" else ""
+        val photo = if (view != null && s.savePhotos) store.savePhoto(view, now) else ""
         saveCard(o.optJSONObject("card"), photo)
         if (intent == "quiz_answer") clearQuiz()
         AppState.talkAdd(heard, ja.ifEmpty { en.ifEmpty { if (remember.isNotEmpty()) "OK, I'll remember that." else "" } },
@@ -510,13 +536,13 @@ class Pipeline(
     private suspend fun conversationTurn(input: Part?, opening: Boolean, typed: String = "") {
         AppState.practiceAt = System.currentTimeMillis()
         status("Thinking of a reply…")
-        val photoFresh = lastPhoto != null && System.currentTimeMillis() - lastPhotoAt < 90_000
+        val view = inView()
         val history = AppState.conversation.value
         val vocab = if (s.useAnkiProgress) ankiProgress.forPrompt() else null
-        val (sys, user) = Prompts.conversation(s, history, photoFresh, opening || history.isEmpty() && input == null, vocab)
+        val (sys, user) = Prompts.conversation(s, history, view != null, opening || history.isEmpty() && input == null, vocab)
         val parts = ArrayList<Part>()
         if (input != null) parts.add(input)
-        if (photoFresh && (opening || history.size < 2)) lastPhoto?.let { parts.add(Part.Image(it)) }
+        if (view != null && (opening || history.size < 2)) parts.add(Part.Image(view))
         parts.add(Part.Text(user))
         val r = gemini.generate(sys, parts, temperature = 0.8)
         val o = if (r.ok) Gemini.parseJson(r.text) else null
@@ -525,25 +551,25 @@ class Pipeline(
             if (input is Part.Audio) AppState.talkStepTo("Couldn't get an answer: ${r.error}")
             return
         }
-        val heard = typed.ifBlank { o.optString("heard") }
+        val heard = typed.ifBlank { o.str("heard") }
         if (input != null && assistant.setIfClear(heard)) return
-        val reply = o.optString("reply")
+        val reply = o.str("reply")
         val lines = ArrayList(history)
         if (heard.isNotBlank()) lines.add("You" to heard)
-        val better = o.optString("better")
+        val better = o.str("better")
         if (better.isNotBlank()) lines.add("Better" to better)
-        lines.add("Partner" to reply + "  (" + o.optString("reply_english") + ")")
+        lines.add("Partner" to reply + "  (" + o.str("reply_english") + ")")
         AppState.conversation.value = lines
-        if (input is Part.Audio) AppState.talkAdd(heard, reply, o.optString("reply_english"))
+        if (input is Part.Audio) AppState.talkAdd(heard, reply, o.str("reply_english"))
         val now = System.currentTimeMillis()
-        store.add(Entry(now, "conversation", reply, o.optString("reply_reading"), o.optString("reply_english"),
-            listOf(o.optString("correction"), better).filter { it.isNotBlank() }.joinToString(" → "), heard, r.model))
+        store.add(Entry(now, "conversation", reply, o.str("reply_reading"), o.str("reply_english"),
+            listOf(o.str("correction"), better).filter { it.isNotBlank() }.joinToString(" → "), heard, r.model))
         val says = ArrayList<Say>()
-        if (o.optString("correction").isNotBlank()) says.add(Say(o.optString("correction"), true))
+        if (o.str("correction").isNotBlank()) says.add(Say(o.str("correction"), true))
         if (better.isNotBlank()) says.add(Say(better, false))
         when (s.englishMode) {
-            1 -> { says.add(Say(o.optString("reply_english"), true)); says.add(Say(reply, false)) }
-            2 -> { says.add(Say(reply, false)); says.add(Say(o.optString("reply_english"), true)) }
+            1 -> { says.add(Say(o.str("reply_english"), true)); says.add(Say(reply, false)) }
+            2 -> { says.add(Say(reply, false)); says.add(Say(o.str("reply_english"), true)) }
             else -> says.add(Say(reply, false))
         }
         status("Speaking…")
@@ -552,6 +578,16 @@ class Pipeline(
     }
 
     companion object {
+        /** A photo can come a little sooner than "Speak at least every" says: it still counts as that one. */
+        private const val QUIET_SLACK_MS = 10_000L
+
+        /**
+         * An automatic photo that shows nothing new ([changed] false) gets no sentence, unless it's time for one anyway
+         * ("Speak at least every", [maxQuietSec], 0: never). [sinceSaid]: between that photo and the last one spoken about.
+         */
+        internal fun staysQuiet(changed: Boolean, maxQuietSec: Int, sinceSaid: Long): Boolean =
+            !changed && (maxQuietSec <= 0 || sinceSaid < maxQuietSec * 1000L - QUIET_SLACK_MS)
+
         /** What to say after a recording was to start or stop. [said]: the clip's answer (Protocol.EV_VIDEO), null if none came. */
         internal fun videoReply(start: Boolean, was: Boolean, said: Int?, recording: Boolean): String = when {
             start && (said == 1 || said == null && recording) -> "Started recording video"
