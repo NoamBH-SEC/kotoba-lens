@@ -7,7 +7,7 @@ bool sendRaw(const uint8_t *d, size_t n) {
   if (!secured || !txChar) return false;
   for (int tries = 0; tries < NOTIFY_RETRIES; tries++) {
     if (!secured) return false;
-    if (txChar->notify(d, n, connHandle)) return true;
+    if (txChar->notify(d, n, connHandle)) { loopAliveAt = millis(); return true; }
     delay(NOTIFY_RETRY_MS);
   }
   return false;
@@ -102,7 +102,7 @@ void sendStatus() {
   uint8_t buf[STATUS_JSON_MAX + 1];
   size_t n = strlen(js);
   static bool toldBig = false;
-  if (!toldBig && n + 1 > maxPayload()) {      // a notification can't be longer than one packet
+  if (!toldBig && phoneHeard && n + 1 > maxPayload()) {      // a notification can't be longer than one packet
     toldBig = true;
     char m[90];
     snprintf(m, sizeof m, "Warning: status text is %u bytes, more than one Bluetooth packet (%u)", (unsigned)n + 1, maxPayload());

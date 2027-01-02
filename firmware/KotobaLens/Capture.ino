@@ -49,7 +49,7 @@ void captureNow(uint8_t reason) {
 void autoCheck() {
   // Without the phone, keep looking only if photos can wait on a microSD card.
   bool away = !secured;
-  if (away && !(cfg.sdQueue && sdReady())) return;
+  if (away && !(cfg.sdQueue && sdReady() && !cardCounting())) return;
   if (paused || !cfg.autoMode || otaActive || talking() || vidRun) return;
   // A change must show on two checks in a row before it counts (one odd frame, like the camera adjusting its
   // exposure or a flicker, doesn't). While resting, a first sighting is checked again soon rather than in minutes.

@@ -55,6 +55,7 @@
 #define LOG_KEEP_LEN              120        // ...each cut to this length
 #define NOTIFY_RETRIES            200        // a full Bluetooth buffer is retried this many times...
 #define NOTIFY_RETRY_MS           3          // ...this far apart (600 ms at most)
+#define UNPAIRED_MAX_MS           60000UL    // a connection that hasn't paired by then is ended (pairing itself times out at 30 s)
 #define PAIRING_WINDOW_MS         120000UL   // holding the button 6 s opens pairing for this long
 #define SD_QUEUE_MAX              400        // photos kept on the card while the phone is away
 #define SD_PHOTO_MAX              400000     // a queued photo bigger than this is treated as damaged

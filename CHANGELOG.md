@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. Version numbers match the releases on GitHub (`v2.0.N`, where N is the build number). To go back to an earlier version, see "Versions, and going back" in `README.md`.
 
-## 2.0.162
+## 2.0.164
 
 The app and the clip changed: update the app first, then the clip.
 
@@ -15,6 +15,13 @@ The app and the clip changed: update the app first, then the clip.
 
 - **Holding the button for 2 seconds pauses it also when the phone is away.** It only gave the error beep, and with a memory card in, it went on taking photos. Another hold resumes, but only after a pause made that way: if the phone had paused it, the first hold keeps it paused.
 - **Photos from the card are deleted only when the app says it has them**, and are sent only once the app is listening. The first one after a reconnect could get lost.
+- **A power cut costs only about the last 10 seconds of a video.** The card listed it as empty until the recording was finished, so an empty battery or a crash lost the whole file.
+- **If the clip ever hangs, it restarts itself** after 5 minutes and says so in the log.
+- If the camera stops giving pictures during a video, it is switched off and on, and the recording goes on in a new file. A new video never replaces an older one with the same name.
+- A full memory card isn't mistaken for a missing one, and "Check microSD card now" notices a card that was taken out.
+- Changing a speaker or battery setting, or installing the speech model, in the first 3 minutes after an update no longer brings the old version back. A running video is finished properly before such a restart.
+- A device that connects over Bluetooth but never pairs is disconnected after a minute; it kept your phone out and the clip awake.
+- Less work for the clip's memory while recording, and fewer camera restarts when memory is short. Wi-Fi problems are logged with their real reason.
 
 **Fixed in the app**
 

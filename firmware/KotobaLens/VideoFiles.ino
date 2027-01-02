@@ -328,7 +328,9 @@ static void fastLoop(void *) {
     }
     if (spare >= 0 && !fastLetGo) FD_SET(ls, &rd);
     timeval tv = {0, sending ? 10000 : 100000};
-    if (select(top + 1, &rd, &wr, nullptr, &tv) <= 0) continue;
+    int some = select(top + 1, &rd, &wr, nullptr, &tv);
+    if (some < 0) vTaskDelay(pdMS_TO_TICKS(50));              // (never a loop without a pause: it would starve the rest)
+    if (some <= 0) continue;
     if (spare >= 0 && FD_ISSET(ls, &rd)) {
       sockaddr_in who = {}; socklen_t len = sizeof who;
       int fd = accept(ls, (sockaddr *)&who, &len);
@@ -339,7 +341,7 @@ static void fastLoop(void *) {
         c.fd = fd; c.askLen = 0; c.asked = false; c.have = c.sent = 0; c.lastAt = millis();
         c.closing = false; c.push.start(ntohs(who.sin_port));
         if (!fastFrom) { fastFrom = c.lastAt | 1; fastLowest = SIZE_MAX; }
-      }
+      } else vTaskDelay(pdMS_TO_TICKS(sending ? 2 : 50));     // all network sockets are in use; the caller keeps waiting
     }
     for (int i = 0; i < FAST_CONNS; i++) {
       FastConn &c = fast[i];

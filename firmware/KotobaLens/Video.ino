@@ -25,6 +25,7 @@
 
 volatile bool vidRun = false;          // the camera is running in video mode
 volatile bool vidRec = false;          // recording to the card
+volatile bool modelBusy = false;       // the speech model is being installed (hModel)
 volatile int vidStreamers = 0;         // live viewers over Wi-Fi
 
 static uint8_t vidQuality = 12;        // JPEG quality: lower = sharper, bigger files
@@ -60,6 +61,7 @@ static volatile uint32_t latestSeq = 0;
 static SemaphoreHandle_t latestMux = nullptr;
 static volatile float vidFps = 0;
 static int64_t vidPrevTs = 0;
+static volatile uint32_t vidFrameAt = 0;       // when the camera last gave a picture (millis)
 static uint32_t vidIdleAt = 0;
 
 // ---- Recording
@@ -105,6 +107,7 @@ static void cardFreeTask(void *) {
 void cardFreeRefresh() {
   if (cardFreeBusy || !sdMounted || wifiOnly) return;   // (Wi-Fi only: the count would keep the files waiting)
   cardFreeBusy = true;
+  cardFreeMb = -1;                               // (it may be another card)
   if (xTaskCreatePinnedToCore(cardFreeTask, "cardfree", 4096, nullptr, 3, nullptr, 0) != pdPASS) cardFreeBusy = false;
 }
 bool cardCounting() { return cardFreeBusy; }     // the card answers nothing else meanwhile
@@ -115,7 +118,6 @@ void sdDropGone() {
 
 // ---- The web server (VideoWeb.ino, VideoFiles.ino)
 static volatile bool webQuit = false;   // the servers are being stopped: requests under way give up
-volatile bool modelBusy = false;
 volatile uint32_t modelRestartAt = 0;
 
 static bool wasLive = false;
@@ -237,12 +239,15 @@ static void vidCaptureTask(void *) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) { vTaskDelay(2); continue; }
     int64_t ts = tsUs(fb);
+    vidFrameAt = millis();
     if (vidPrevTs && ts > vidPrevTs) {
       float inst = 1e6f / (float)(ts - vidPrevTs);
       vidFps = vidFps == 0 ? inst : vidFps * 0.9f + inst * 0.1f;
     }
     vidPrevTs = ts;
-    publishLatest(fb->buf, fb->len, ts);
+    // With nobody watching live, a copy now and then is enough (for a photo during a video): copying every
+    // picture twice kept the slow memory busy, which the recording needs
+    if (vidStreamers > 0 || ts - latestTs > 300000) publishLatest(fb->buf, fb->len, ts);
     if (vidRecOpen) recPushFrame(fb->buf, fb->len, ts);
     esp_camera_fb_return(fb);
   }
@@ -335,6 +340,7 @@ static void vidWriterTask(void *own) {
       size_t pos = recFile.position();
       recFile.seek(0);
       recFile.write(h, AVI_HDR_LEN);
+      recFile.flush();                           // without this the card still lists the file as empty after a power cut
       recFile.seek(pos);
     }
   }
@@ -382,8 +388,9 @@ static bool vidEngineStart() {
   vidRun = true;                       // (for cpuUpdate; cleared again if the camera fails)
   cpuUpdate();
   if (!vidCameraInit()) { esp_camera_deinit(); vidRun = false; cpuUpdate(); return false; }
-  latestLen = 0;
+  latestLen = 0; latestTs = 0;
   vidFps = 0; vidPrevTs = 0;
+  vidFrameAt = millis();
   vidTaskQuit = false;
   xEventGroupClearBits(vidEvents, VEV_CAP_EXIT);
   if (xTaskCreatePinnedToCore(vidCaptureTask, "vidcap", 4096, nullptr, 4, nullptr, 0) != pdPASS) {
@@ -497,6 +504,11 @@ static void recCheckStalled() {
 
 void videoStartRecording(bool fromButton) {
   if (vidRec || otaActive) return;
+  if (modelBusy) {                               // the clip restarts when it's in
+    sendLog("Video: the speech model is being installed; try again in a minute");
+    sendEvent(EV_VIDEO, 3); beepKind(3);
+    return;
+  }
   for (int i = 0; i < 250 && recLc.busy(); i++) { recCheckStalled(); if (recLc.busy()) delay(20); }   // (5 s: it's often nearly done)
   if (recLc.busy()) {                            // the last recording is still being saved (or cleaned up)
     sendLog("Video: the last recording is still being saved; try again in a moment");
@@ -531,11 +543,14 @@ void videoStartRecording(bool fromButton) {
   if (!ring || !recIdx) { recRollBack("Not enough memory for video", 3); return; }
   uint32_t epoch = nowEpoch();
   char path[sizeof recPath];
-  if (epoch) snprintf(path, sizeof path, "/video/V_%010lu.avi", (unsigned long)epoch);
-  else {
-    uint16_t n = prefs.getUShort("vnum", 0) + 1;
+  // Never over an older video: the numbers start again after a USB install, and the clock can be set back.
+  // (Not checked while the free space is being counted: the card doesn't answer then.)
+  if (epoch) {
+    do snprintf(path, sizeof path, "/video/V_%010lu.avi", (unsigned long)epoch++); while (!cardFreeBusy && card().exists(path));
+  } else {
+    uint16_t n = prefs.getUShort("vnum", 0);
+    do snprintf(path, sizeof path, "/video/N_%05u.avi", (unsigned)++n); while (!cardFreeBusy && card().exists(path));
     prefs.putUShort("vnum", n);
-    snprintf(path, sizeof path, "/video/N_%05u.avi", (unsigned)n);
   }
   recFile = card().open(path, FILE_WRITE);
   if (!recFile) { recRollBack("Couldn't create a video file on the card", 4); return; }
@@ -625,6 +640,27 @@ void videoCameraChanged() {
   if (vidRun && !vidRec) vidEngineStop();       // videoLoop starts it again while someone is watching
 }
 
+static void recFreeAfterRoll() {        // the next file didn't start: the kept buffers aren't needed
+  if (!vidRec && ring && recLc.mayFreeBuffers()) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; recLc.buffersFreed(); }
+}
+
+// The camera can stop giving pictures (a loose cable, a fault in its driver); a recording then went on as sound only.
+// It is switched off and on again, and a recording goes on in a new file. Only once in a row: if there was no picture
+// since the last time either, the recording stops.
+static void videoCheckCamera() {
+  uint32_t at = vidFrameAt;                      // (read before the time: the capture task keeps changing it)
+  if (!vidRun || vidCapStalled || millis() - at < 12000) return;
+  bool rec = vidRec, again = rec && recVideoStarted;
+  if (again) { vidRolling = true; videoStopRecording(nullptr); }
+  else if (rec) videoStopRecording("stopped: the camera gives no pictures");
+  sendLog("Video: the camera stopped giving pictures; switching it off and on");
+  vidEngineStop();                               // (videoLoop starts it again for someone watching live)
+  if (!again) return;
+  videoStartRecording(false);
+  vidRolling = false;
+  recFreeAfterRoll();
+}
+
 void videoStopAll() {
   recStopFully = true;
   videoStopRecording("stopped");
@@ -637,6 +673,7 @@ void videoLoop() {
   static bool cardBad = false;                   // the card failed while its file was still open: let go of it after
   recCheckStalled();
   if (cardBad && !recFileBusy()) { cardBad = false; sdUnmount(); }
+  videoCheckCamera();
   if (vidCapStalled && (xEventGroupGetBits(vidEvents) & VEV_CAP_EXIT)) vidEngineFinishStop();
   if (cardFreeCountMs >= 0) {
     char m[90];
@@ -692,7 +729,7 @@ void videoLoop() {
     videoStopRecording(nullptr);
     videoStartRecording(false);                  // refused (and reported) if the last file is still saving
     vidRolling = false;
-    if (!vidRec && ring && recLc.mayFreeBuffers()) { free(ring); ring = nullptr; free(recIdx); recIdx = nullptr; recLc.buffersFreed(); }
+    recFreeAfterRoll();
     return;
   }
   if (secured && millis() - lastVidStatus > 10000) { lastVidStatus = millis(); sendStatus(); }
