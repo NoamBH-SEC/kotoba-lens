@@ -53,6 +53,7 @@ import com.kotobalens.data.Store
 import com.kotobalens.media.TimeLapse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -130,7 +131,11 @@ fun StorageScreen(onBack: () -> Unit) {
     // Saving and opening a backup, wherever you choose (asked for here: a row that scrolls away would lose the answer)
     var restoring by remember { mutableStateOf<Uri?>(null) }
     val saveTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) StorageJobs.scope.launch { StorageJobs.run("Making the backup…") { makeBackup(ctx.applicationContext, store, uri) } }
+        // (another job may have started meanwhile, such as the daily compressing: after that one, never silently not at all)
+        if (uri != null) StorageJobs.scope.launch {
+            StorageJobs.busy.first { !it }
+            StorageJobs.run("Making the backup…") { makeBackup(ctx.applicationContext, store, uri) }
+        }
     }
     val openFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoring = it }
 
@@ -300,7 +305,10 @@ fun StorageScreen(onBack: () -> Unit) {
                 Button(onClick = {
                     restoring = null
                     val settings = withSettings
-                    StorageJobs.scope.launch { StorageJobs.run("Restoring the backup…") { restoreBackup(ctx.applicationContext, store, uri, settings) } }
+                    StorageJobs.scope.launch {
+                        StorageJobs.busy.first { !it }
+                        StorageJobs.run("Restoring the backup…") { restoreBackup(ctx.applicationContext, store, uri, settings) }
+                    }
                 }) { Text("Restore") }
             },
             dismissButton = { TextButton(onClick = { restoring = null }) { Text("Cancel") } },
