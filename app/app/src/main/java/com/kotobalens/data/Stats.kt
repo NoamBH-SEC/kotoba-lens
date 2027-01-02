@@ -25,7 +25,7 @@ class Stats(
             val words = LinkedHashSet<String>()
             for (e in entries) if (e.words.isNotBlank()) runCatching {
                 val a = JSONArray(e.words)
-                for (i in 0 until a.length()) a.getJSONObject(i).let { o -> o.optString("d").ifBlank { o.optString("w") } }.let { if (it.isNotBlank()) words.add(it) }
+                for (i in 0 until a.length()) a.getJSONObject(i).let { o -> o.str("d").ifBlank { o.str("w") } }.let { if (it.isNotBlank()) words.add(it) }
             }
             return Facts(entries.count { it.kind in heard && it.ja.isNotBlank() }, entries.count { it.heard.isNotBlank() },
                 entries.mapNotNull { SCORE.find(it.note)?.groupValues?.get(1)?.toIntOrNull() }, words)

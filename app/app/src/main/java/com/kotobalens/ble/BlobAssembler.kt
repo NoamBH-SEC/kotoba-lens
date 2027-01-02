@@ -13,7 +13,7 @@ import java.util.zip.CRC32
  */
 class BlobAssembler(private val onProblem: (String) -> Unit = {}) {
     sealed class Done {
-        class Photo(val jpeg: ByteArray, val reason: Int, val diff: Int, val takenAt: Long) : Done()
+        class Photo(val id: Int, val jpeg: ByteArray, val reason: Int, val diff: Int, val takenAt: Long) : Done()
         class Mic(val data: ByteArray, val rate: Int, val codec: Int, val purpose: Int) : Done()
     }
 
@@ -71,7 +71,7 @@ class BlobAssembler(private val onProblem: (String) -> Unit = {}) {
                     val reason = b.meta.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
                     val diff = b.meta.getOrNull(1)?.toInt()?.and(0xFF) ?: 0
                     val takenAt = if (b.meta.size >= 6) get32(b.meta, 2) else 0L
-                    Done.Photo(b.buf, reason, diff, takenAt)
+                    Done.Photo(b.id, b.buf, reason, diff, takenAt)
                 } else {
                     val rate = if (b.meta.size >= 2) get16(b.meta, 0) else 16000
                     val codec = b.meta.getOrNull(2)?.toInt()?.and(0xFF) ?: Protocol.CODEC_MULAW

@@ -70,6 +70,7 @@ class NarratorService : Service(), BleClient.Listener {
         private const val NOTIFICATION_ID = 1
         private const val PRIVACY_NOTIFICATION_ID = 4101
         private const val CANNOT_RUN_ID = 4102
+        private const val BATTERY_NOTIFICATION_ID = 4103
         private val CLIP_ACTIONS = setOf("describe", "talk", "conversation")
         private const val RECONNECT_GRACE_MS = 60_000L
     }
@@ -176,6 +177,7 @@ class NarratorService : Service(), BleClient.Listener {
             while (true) {
                 runCatching { store.cleanUp(settings.historyDays) }
                     .onFailure { AppState.log("Couldn't clean up old history: ${it.message}") }
+                runCatching { store.cleanWebPictures() }
                 if (settings.compressAuto) compressNow(store, settings)
                 delay(24 * 60 * 60_000L)
             }
@@ -521,21 +523,22 @@ class NarratorService : Service(), BleClient.Listener {
         }
     }
 
-    override fun onPhoto(jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long) {
+    override fun onPhoto(id: Int, jpeg: ByteArray, reason: Int, diff: Int, takenAt: Long) {
         AppState.log("Photo ${jpeg.size / 1024} KB (" + when (reason) {
             Protocol.REASON_BUTTON -> "button"; Protocol.REASON_REQUEST -> "app"
             Protocol.REASON_QUEUED -> "taken while away"; else -> "auto, change $diff"
         } + ")")
-        work { pipeline.onPhoto(jpeg, reason, takenAt) }
+        // One from the card is deleted there only once it's safe here (older clips ignore this for Bluetooth)
+        work { pipeline.onPhoto(jpeg, reason, takenAt) { if (reason == Protocol.REASON_QUEUED) ble?.command(Protocol.CMD_PHOTO_DONE, id.toByte()) } }
     }
 
     override fun onPhotoReady(id: Int, len: Int, reason: Int, diff: Int, takenAt: Long) {
         work {
             val jpeg = wifi.fetch(id, len)
             if (jpeg == null) { AppState.log("Couldn't fetch a photo over Wi-Fi"); return@work }
-            ble?.command(Protocol.CMD_PHOTO_DONE, id.toByte())
+            if (reason != Protocol.REASON_QUEUED) ble?.command(Protocol.CMD_PHOTO_DONE, id.toByte())
             AppState.log("Photo over Wi-Fi")
-            onPhoto(jpeg, reason, diff, takenAt)
+            onPhoto(id, jpeg, reason, diff, takenAt)
         }
     }
 
@@ -551,6 +554,29 @@ class NarratorService : Service(), BleClient.Listener {
             else "The recording was too short. Tap Talk and speak, then tap Stop.")
         else AppState.talkStepTo("understanding")
         work { pipeline.onVoice(data, rate, codec, wake) }
+    }
+
+    private val batteryWatch = BatteryWatch()
+
+    /**
+     * The clip's battery is getting low: a notification, and said out loud if the clip is talking to you anyway (not
+     * while paused or not capturing: you may be somewhere quiet). Taken back once it has been charged.
+     */
+    private fun checkBattery(percent: Int, millivolts: Int) {
+        val was = batteryWatch.low
+        val warn = batteryWatch.reading(percent, millivolts, android.os.SystemClock.elapsedRealtime())
+        val nm = getSystemService(NotificationManager::class.java)
+        if (was && !batteryWatch.low) nm.cancel(BATTERY_NOTIFICATION_ID)
+        if (warn == null || !settings.batteryWarning) return
+        val text = BatteryWatch.text(warn)
+        AppState.log(text)
+        nm.createNotificationChannel(NotificationChannel("battery", "Clip battery", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(BATTERY_NOTIFICATION_ID, Notification.Builder(this, "battery").setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Charge the clip").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open).setAutoCancel(true).build())
+        if (AppState.capturing.value && !AppState.paused.value && !AppState.talking())
+            work { speech.speak(listOf(com.kotobalens.audio.Say(text.replace("%", " percent"), true)), online = false) }
     }
 
     /** A short buzz: the clip heard "Hi ESP" (with no speaker on it, nothing else says so). */
@@ -630,6 +656,7 @@ class NarratorService : Service(), BleClient.Listener {
             if (o.optBoolean("divider")) {
                 AppState.battery.value = o.optInt("bat", -1)
                 AppState.batteryMv.value = o.optInt("mv", 0)
+                checkBattery(AppState.battery.value, AppState.batteryMv.value)
             }
             AppState.clipHasSpeaker.value = o.optBoolean("speaker")
             AppState.clipHasMic.value = o.optBoolean("mic")

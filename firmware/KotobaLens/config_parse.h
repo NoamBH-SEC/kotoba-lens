@@ -212,7 +212,7 @@ static const CfgRule CFG_RULES[] = {
   {"nvad", CK_BOOL, 0, 0},             {"ww", CK_INT, 0, 6},
   {"vres", CK_INT, 0, 8},              {"vflip", CK_BOOL, 0, 0},           {"hmirror", CK_BOOL, 0, 0},
   {"vhz", CK_INT, 50, 60},             {"vexp", CK_INT, 0, 2},             {"vpic", CK_BOOL, 0, 0},
-  {"flip", CK_BOOL, 0, 0},             {"epoch", CK_INT, 0, 4294967295.0},
+  {"flip", CK_BOOL, 0, 0},             {"epoch", CK_INT, 0, 4294967295.0}, {"ack", CK_BOOL, 0, 0},
 };
 
 // Checks every known setting in an already parsed document. False with a message in err.

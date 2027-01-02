@@ -39,7 +39,7 @@
 #define CMD_SD_CHECK     0x1F  // look for a microSD card now
 #define CMD_WIFI_SET     0x20  // [ssid length u8][ssid][password length u8][password]
 #define CMD_WIFI         0x21  // [on u8] use Wi-Fi for photos (only while the phone is connected)
-#define CMD_PHOTO_DONE   0x22  // [id] the phone has the Wi-Fi photo; a queued one is deleted from the card
+#define CMD_PHOTO_DONE   0x22  // [id] the phone has the photo (Wi-Fi, or a queued one over Bluetooth); a queued one is deleted from the card
 #define CMD_VIDEO        0x23  // [action u8]: VIDEO_STOP, VIDEO_START, VIDEO_NEW_KEY or VIDEO_WIFI_ONLY
 
 #define CMD_SPK_STOP     0x24  // stop the speech that is playing or waiting (firmware before 2.0.160 ignores it)

@@ -20,6 +20,22 @@ TEST(time_limits_end_and_stay_ended) {
   CHECK(limitActive(0xFFFFFF00u, 0x00000101u));        // across millis() wrapping round
 }
 
+// Holding the button while the phone is away: pausing always works, and nothing but your own pause is undone by it.
+TEST(a_hold_without_the_phone_pauses) {
+  CHECK(awayHoldPauses(false, 0));      // taking photos: pause
+  CHECK(awayHoldPauses(false, 2));      // resumed on the clip before: pause again
+  CHECK(!awayHoldPauses(true, 1));      // paused on the clip: resume
+  CHECK(awayHoldPauses(true, 0));       // paused by the phone, or not capturing: stays paused
+}
+
+TEST(an_unconfirmed_card_photo_is_sent_again_less_and_less_often) {
+  CHECK_EQ(cardAckWaitMs(0), 60000u);
+  CHECK_EQ(cardAckWaitMs(1), 120000u);
+  CHECK_EQ(cardAckWaitMs(2), 240000u);
+  CHECK_EQ(cardAckWaitMs(3), 300000u);
+  CHECK_EQ(cardAckWaitMs(255), 300000u);
+}
+
 static std::string hex(const uint8_t *h) { char s[65]; for (int i = 0; i < 32; i++) sprintf(s + 2 * i, "%02x", h[i]); return s; }
 
 TEST(only_the_owner_or_an_open_pairing_window_gets_in) {

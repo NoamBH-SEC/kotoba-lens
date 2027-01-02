@@ -284,5 +284,8 @@ class ScreensTest {
     @Test fun settingsWifi() = page("wifi")
     @Test fun settingsPrivacy() = page("privacy")
     @Test @Config(qualifiers = "w400dp-h2200dp-xhdpi") fun video() { tab(Nav.CLIP); shoot("video") { com.kotobalens.video.VideoScreen({}) } }
-    @Test @Config(qualifiers = "w400dp-h1800dp-xhdpi") fun storage() { tab(Nav.HISTORY); shoot("storage") { StorageScreen({}) }; says("Files on the clip") }
+    @Test @Config(qualifiers = "w400dp-h1800dp-xhdpi") fun storage() {
+        tab(Nav.HISTORY); shoot("storage") { StorageScreen({}) }; says("Files on the clip"); says("Back up everything")
+    }
+    @Test fun settingsHardware() { page("hardware"); says("Warn when the battery is low") }
 }

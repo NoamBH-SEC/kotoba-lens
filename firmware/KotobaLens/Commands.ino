@@ -39,6 +39,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
   }
   videoApplyConfig(doc);
   voiceApplyConfig(doc);
+  phoneAcks = cfgB(doc, "ack", false);         // (an older app doesn't send it)
   bool burst = cfgB(doc, "burst", cfg.burst), sdq = cfgB(doc, "sdQueue", cfg.sdQueue);
   uint16_t away = cfgU16(doc, "awayMin", cfg.awayMin);
   if (burst != cfg.burst || sdq != cfg.sdQueue || away != cfg.awayMin) {   // kept for the next start
@@ -58,7 +59,7 @@ bool applyConfig(const uint8_t *d, size_t n) {
     prefs.putBool("auto", cfg.autoMode); prefs.putUShort("rest", cfg.restMin);
     prefs.putUShort("restchk", cfg.restCheckMin);
   }
-  if (!cfg.camSleep) cameraStart();
+  if (!cfg.camSleep && !paused) cameraStart();
   bool spk = cfgB(doc, "speaker", speakerFitted), div = cfgB(doc, "divider", dividerFitted);
   if (spk == speakerFitted && div == dividerFitted) return false;
   prefs.putBool("spk", spk);
@@ -71,13 +72,13 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_SET_CONFIG:
       if (applyConfig(d + 1, n - 1)) {
         sendLog("Speaker/battery setting changed: restarting the clip");
-        delay(500);
-        ESP.restart();
+        restartClip();
       }
       sendStatus();
       break;
     case CMD_CAPTURE: captureNow(REASON_REQUEST); break;
     case CMD_PAUSE:
+      phoneListens = true;
       if (pauseAway) {
         // The phone is back after a pause or resume made on the clip (voice or button) while it was away. The
         // clip's choice wins: it keeps its state and tells the app, which follows it, instead of the other way round.
@@ -148,7 +149,7 @@ void handleCommand(const uint8_t *d, size_t n) {
     case CMD_OTA_END: if (otaActive) otaFinish(); break;
     case CMD_OTA_ABORT: otaReset(); break;
     case CMD_GET_STATUS: readBattery(); sendStatus(); break;
-    case CMD_SLEEP: goToSleep(); break;
+    case CMD_SLEEP: confirmFirmware(); goToSleep(); break;
     case CMD_SD_CHECK: sdCheckNow(); break;
     case CMD_WIFI_SET:
       if (n >= 3) {

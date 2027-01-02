@@ -240,6 +240,9 @@ class Settings private constructor(ctx: Context) {
     var speakerFitted: Boolean get() = b("speakerFitted", false); set(v) = edit { putBoolean("speakerFitted", v) }
     var batteryFitted: Boolean get() = b("batteryFitted", false); set(v) = edit { putBoolean("batteryFitted", v) }
 
+    /** Warn when the clip's battery is low (BatteryWatch). Needs the battery wires. */
+    var batteryWarning: Boolean get() = b("batteryWarning", true); set(v) = edit { putBoolean("batteryWarning", v) }
+
     // ---- Appearance ----
     /** "dark" (default), "light" or "system" (follow the phone's setting). */
     var theme: String get() = s("theme", "dark"); set(v) = edit { putString("theme", v) }
@@ -296,6 +299,11 @@ class Settings private constructor(ctx: Context) {
     var capturing: Boolean get() = b("capturing", false); set(v) = edit { putBoolean("capturing", v) }
     var keepScreenOn: Boolean get() = b("keepScreenOn", false); set(v) = edit { putBoolean("keepScreenOn", v) }
 
+    // ---- Backup (data/Backup.kt) ----
+    fun forBackup(): JSONObject = com.kotobalens.data.SettingsBackup.write(p)
+    /** Returns how many settings were set. */
+    fun fromBackup(o: JSONObject): Int { var n = 0; edit { n = com.kotobalens.data.SettingsBackup.read(o, p, this) }; return n }
+
     fun visionModelList() = visionModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     fun ttsModelList() = ttsModels.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
@@ -321,6 +329,7 @@ class Settings private constructor(ctx: Context) {
         if (videoRes <= 6 || newer) put("vres", videoRes.coerceIn(ClipLimits.vres)) else if (firmware.isNotEmpty()) put("vres", 1)
         if (newer) { put("vhz", mainsHz.coerceIn(ClipLimits.vhz)); put("vexp", videoLight.coerceIn(ClipLimits.vexp)); put("vpic", videoDenoise) }
         put("vflip", flipVertical); put("hmirror", flipHorizontal)
+        put("ack", true)                                  // the app confirms each photo from the card (older clips ignore it)
         put("epoch", System.currentTimeMillis() / 1000)   // sets the clip's clock for photo time stamps
     }.toString()
 

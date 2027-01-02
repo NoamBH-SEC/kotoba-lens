@@ -59,7 +59,14 @@ void handleButton(ButtonEvent e) {
     if (vidRec) videoStopRecording("stopped with the button"); else videoStartRecording(true);
     return;
   }
-  if (!secured) { beepKind(3); return; }
+  if (!secured) {                              // no phone: of the rest, only pausing works
+    if (e == BTN_HOLD_SHORT) {
+      bool p = awayHoldPauses(paused, pauseAway);
+      setPausedFromClip(p);
+      sendLog(p ? "Paused with the button" : "Resumed with the button");   // (kept for the app's log until the phone is back)
+    } else beepKind(3);
+    return;
+  }
   switch (e) {
     case BTN_SINGLE:
       if (talking()) { stopRecording(); break; }

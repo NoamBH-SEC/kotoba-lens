@@ -22,7 +22,10 @@ static void cameraPins(camera_config_t &c) {
 
 bool cameraStart() {
   if (vidRun) return false;          // the camera is busy with video
-  bool wantHi = wifiPhotos();
+  // Full size didn't fit in memory a moment ago: the normal size for 5 minutes, not a new attempt at every check
+  static uint32_t hiFailedAt = 0;
+  if (hiFailedAt && millis() - hiFailedAt > 300000) hiFailedAt = 0;
+  bool wantHi = wifiPhotos() && !hiFailedAt;
   if (camOn && camHi == wantHi) return true;
   if (camOn) { esp_camera_deinit(); camOn = false; }
   camera_config_t c = {};
@@ -37,7 +40,7 @@ bool cameraStart() {
   if (camErr != ESP_OK && wantHi) {             // full size didn't fit: try the normal size before giving up
     c.frame_size = FRAMESIZE_VGA; c.jpeg_quality = 12;
     camErr = esp_camera_init(&c);
-    if (camErr == ESP_OK) wantHi = false;
+    if (camErr == ESP_OK) { wantHi = false; hiFailedAt = millis() | 1; }
   }
   if (camErr != ESP_OK) {
     static uint32_t told = 0;
