@@ -106,7 +106,8 @@ class BackupTest {
         newPhone()
         val daily = java.time.LocalDateTime.now().minusDays(3).withNano(0)
         val zone = java.time.ZoneId.systemDefault()
-        val list = listOf(Reminder(11, false, "over", now - 86_400_000), Reminder(12, false, "vitamins", ReminderList.millis(daily, zone), daily.toString(), "daily"))
+        val list = listOf(Reminder(11, false, "over", now - 86_400_000),
+            Reminder(12, false, "vitamins", ReminderList.millis(daily, zone), daily.toString(), "daily"))
         val r = restore(zip(info, "reminders.json" to ReminderList.write(list), "end" to ""))
         assertEquals("", r.problem)
         val got = Reminders.list.value.single()
